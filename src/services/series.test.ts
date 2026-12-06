@@ -187,16 +187,35 @@ describe('splitSeriesIcs', () => {
     expect(starts(created!)).not.toContain('2026-05-04T11:00:00.000Z')
   })
 
-  it('carries the overrides that fall after the cut into the new series', () => {
-    const jan19 = new Date('2026-01-19T09:00:00Z')
-    const { truncated, created } = splitSeriesIcs(SERIES, 's1', jan19, {
-      title: 'Reunion', start: new Date('2026-01-19T09:00:00Z'), end: new Date('2026-01-19T10:00:00Z'),
+  it('leaves the overrides before the cut behind and carries the ones after it', () => {
+    const withLater = SERIES.replace(
+      'END:VCALENDAR',
+      ['BEGIN:VEVENT', 'UID:s1', 'DTSTAMP:20260101T000000Z',
+       'RECURRENCE-ID;TZID=Europe/Madrid:20260202T100000',
+       'DTSTART;TZID=Europe/Madrid:20260202T160000', 'DTEND;TZID=Europe/Madrid:20260202T170000',
+       'SUMMARY:Tarde', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'),
+    )
+    const jan26 = new Date('2026-01-26T09:00:00Z')
+    const { truncated, created } = splitSeriesIcs(withLater, 's1', jan26, {
+      title: 'Reunion', start: jan26, end: new Date('2026-01-26T10:00:00Z'), allDay: false,
+    }, 'new-uid')
+    expect(lines(truncated!, /^RECURRENCE-ID/)).toEqual(['RECURRENCE-ID;TZID=Europe/Madrid:20260119T100000'])
+    // The later exception keeps its own time and only its slot moves with the series.
+    expect(lines(created!, /^RECURRENCE-ID/)).toEqual(['RECURRENCE-ID;TZID=Europe/Madrid:20260202T100000'])
+    const moved = parseEvents(created!, 'h').find((e) => e.title === 'Tarde')
+    expect(moved?.start.toISOString()).toBe('2026-02-02T15:00:00.000Z')
+  })
+
+  it('does not carry the override of the event being edited: it is the new DTSTART', () => {
+    const { created } = splitSeriesIcs(SERIES, 's1', new Date('2026-01-19T09:00:00Z'), {
+      title: 'Desde aqui', start: new Date('2026-01-19T15:00:00Z'), end: new Date('2026-01-19T16:00:00Z'),
       allDay: false,
     }, 'new-uid')
-    expect(lines(truncated!, /^RECURRENCE-ID/)).toEqual([]) // the 19 Jan override stays behind
-    expect(lines(created!, /^RECURRENCE-ID/)).toEqual(['RECURRENCE-ID;TZID=Europe/Madrid:20260119T100000'])
-    const moved = parseEvents(created!, 'h').find((e) => e.title === 'Reunion movida')
-    expect(moved?.start.toISOString()).toBe('2026-01-19T15:00:00.000Z')
+    expect(lines(created!, /^RECURRENCE-ID/)).toEqual([])
+    const instances = parseEvents(created!, 'h')
+    expect(instances).toHaveLength(4)
+    expect(instances[0].start.toISOString()).toBe('2026-01-19T15:00:00.000Z')
+    expect(instances[0].title).toBe('Desde aqui')
   })
 
   it('carries the EXDATEs after the cut and leaves the earlier ones behind', () => {
@@ -216,6 +235,28 @@ describe('splitSeriesIcs', () => {
       title: 'x', start: new Date('2026-01-05T11:00:00Z'), end: new Date('2026-01-05T12:00:00Z'), allDay: false,
     }, 'new-uid')
     expect(split).toEqual({ truncated: null, created: null })
+  })
+})
+
+describe('editing the same event twice', () => {
+  it('keeps the second edit on that event alone', () => {
+    const jan26 = new Date('2026-01-26T09:00:00Z')
+    const first = overrideInstanceIcs(SERIES, 's1', jan26, {
+      title: 'Editado', start: new Date('2026-01-26T11:00:00Z'), end: new Date('2026-01-26T12:00:00Z'), allDay: false,
+    })
+    // The reload parses the object again: the edited event must still know the
+    // series and its slot, or the next save would fall back to the whole series.
+    const edited = parseEvents(first, 'h').find((e) => e.title === 'Editado')!
+    expect(edited.seriesUid).toBe('s1')
+    expect(edited.recurrenceId?.toISOString()).toBe('2026-01-26T09:00:00.000Z')
+    const second = overrideInstanceIcs(first, edited.seriesUid!, edited.recurrenceId!, {
+      title: 'Editado otra vez', start: new Date('2026-01-26T14:00:00Z'), end: new Date('2026-01-26T15:00:00Z'), allDay: false,
+    })
+    const before = starts(first)
+    const after = starts(second)
+    expect(after.filter((s) => !before.includes(s))).toEqual(['2026-01-26T14:00:00.000Z'])
+    expect(after).toHaveLength(before.length)
+    expect(lines(second, /^DTSTART;TZID=Europe\/Madrid:20260105T100000/)).toHaveLength(1)
   })
 })
 
