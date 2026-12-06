@@ -99,26 +99,18 @@
         </select>
       </label>
 
-      <!-- The scope choices replace the action row instead of floating over
-           it: a popup anchored to a button at the bottom of a scrolling dialog
-           could be clipped or land outside the viewport. -->
-      <div v-if="saveMenuOpen" class="scope-choices">
-        <p class="scope-question">{{ t('Save this event, or every event in the series?') }}</p>
-        <button :disabled="saving" @click="saveWithScope('this')">{{ t('Save this event only') }}</button>
-        <button :disabled="saving" @click="saveWithScope('following')">{{ t('Save this and following events') }}</button>
-        <button :disabled="saving" @click="saveWithScope('all')">{{ t('Save all events') }}</button>
-        <button :disabled="saving" class="scope-cancel" @click="saveMenuOpen = false">{{ t('Cancel') }}</button>
-      </div>
+      <ScopeDialog
+        v-if="scopeMode"
+        :title="scopeTitle"
+        :question="scopeQuestion"
+        :options="scopeOptions"
+        :confirm-label="scopeConfirm"
+        :busy="saving"
+        @confirm="onScope"
+        @cancel="scopeMode = null"
+      />
 
-      <div v-else-if="deleteMenuOpen" class="scope-choices">
-        <p class="scope-question">{{ t('Delete which events?') }}</p>
-        <button class="danger" :disabled="saving" @click="handleDeleteOccurrence">{{ t('Delete this event') }}</button>
-        <button class="danger" :disabled="saving" @click="handleDeleteFollowing">{{ t('Delete this and following events') }}</button>
-        <button class="danger" :disabled="saving" @click="handleDelete">{{ t('Delete all events') }}</button>
-        <button :disabled="saving" class="scope-cancel" @click="deleteMenuOpen = false">{{ t('Cancel') }}</button>
-      </div>
-
-      <div v-else class="actions">
+      <div v-if="!scopeMode" class="actions">
         <template v-if="!isNew">
           <button
             v-if="!event?.seriesUid"
@@ -130,7 +122,7 @@
             v-else
             class="danger"
             :disabled="saving"
-            @click="deleteMenuOpen = true"
+            @click="scopeMode = 'delete'"
           >{{ t('Delete') }}</button>
         </template>
         <span class="spacer" />
@@ -147,6 +139,7 @@
 import { reactive, ref, computed, watch } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import { newEventHref } from '@/services/caldav'
+import ScopeDialog from './ScopeDialog.vue'
 import type { Calendar, CalendarEvent } from '@/services/caldav'
 import { useI18n } from '@/composables/useI18n'
 import { DAY_NAMES, getNthWeekday, parseRrule, buildRrule as buildRruleUtil } from '@/utils/rrule'
@@ -180,13 +173,33 @@ const emit = defineEmits<{
 }>()
 
 const isNew = computed(() => !props.event)
-// The menus are per dialog: opening another event must not inherit them.
-const deleteMenuOpen = ref(false)
-const saveMenuOpen = ref(false)
-watch(() => props.event, () => {
-  deleteMenuOpen.value = false
-  saveMenuOpen.value = false
-})
+// Which scope question is open, if any. It is per dialog: opening another
+// event must not inherit it.
+const scopeMode = ref<'save' | 'delete' | null>(null)
+watch(() => props.event, () => { scopeMode.value = null })
+
+const scopeOptions = computed(() => [
+  { id: 'this', label: t('This event'), hint: t('Only this event changes. The rest of the series stays as it is.') },
+  { id: 'following', label: t('This and following events'), hint: t('This event and the ones after it change. The earlier ones stay.') },
+  { id: 'all', label: t('All events'), hint: t('The whole series changes, earlier events included.') },
+])
+const scopeTitle = computed(() => scopeMode.value === 'delete' ? t('Delete events') : t('Save changes'))
+const scopeQuestion = computed(() => scopeMode.value === 'delete'
+  ? t('Which events do you want to delete?')
+  : t('Which events should the change apply to?'))
+const scopeConfirm = computed(() => scopeMode.value === 'delete' ? t('Delete') : t('Save'))
+
+function onScope(id: string) {
+  const mode = scopeMode.value
+  scopeMode.value = null
+  if (mode === 'delete') {
+    if (id === 'this') handleDeleteOccurrence()
+    else if (id === 'following') handleDeleteFollowing()
+    else handleDelete()
+    return
+  }
+  saveWithScope(id as 'this' | 'following' | 'all')
+}
 const isSeriesEvent = computed(() => !isNew.value && !!props.event?.seriesUid)
 
 const weekDayLabels: Record<string, string> = {
@@ -350,7 +363,7 @@ function handleSave() {
 
   // An event of a series needs a scope before anything is written.
   if (isSeriesEvent.value) {
-    saveMenuOpen.value = true
+    scopeMode.value = 'save'
     return
   }
   const updated = buildUpdatedEvent(dates.start, dates.end)
@@ -362,7 +375,6 @@ function saveWithScope(scope: 'this' | 'following' | 'all') {
   if (!dates) return
   const updated = buildUpdatedEvent(dates.start, dates.end)
   if (!updated) return
-  saveMenuOpen.value = false
   if (scope === 'this') emit('update-instance', updated)
   else if (scope === 'following') emit('update-following', updated)
   else emit('update', updated)
@@ -477,122 +489,6 @@ textarea {
 
 .spacer {
   flex: 1;
-}
-
-.scope-choices {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  margin-top: 0.5rem;
-  padding: 0.75rem;
-  border: 1px solid var(--oc-role-outline-variant, #ddd);
-  border-radius: 6px;
-  background: var(--oc-role-surface-container, #f7f7f7);
-}
-
-.scope-choices .scope-question {
-  margin: 0 0 0.25rem;
-  font-weight: 600;
-}
-
-.scope-choices button {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: left;
-}
-
-.scope-choices .scope-cancel {
-  background: transparent;
-  border: none;
-  color: var(--oc-role-on-surface-variant, #555);
-}
-
-button {
-  padding: 0.4rem 1rem;
-  border-radius: 4px;
-  border: 1px solid var(--oc-role-outline-variant, #ccc);
-  cursor: pointer;
-  font-size: 0.9rem;
-  font-family: inherit;
-  background: var(--oc-role-surface-container-high, #f0f0f0);
-  color: var(--oc-role-on-surface, #1a1a1a);
-}
-
-button:hover {
-  background: var(--oc-role-surface-container-highest, #e0e0e0);
-}
-
-button.primary {
-  background: var(--oc-role-primary, #0082c9);
-  color: var(--oc-role-on-primary, #fff);
-  border-color: transparent;
-}
-
-button.primary:hover {
-  opacity: 0.9;
-}
-
-button.danger {
-  background: var(--oc-role-error, #e9322d);
-  color: var(--oc-role-on-error, #fff);
-  border-color: transparent;
-}
-
-button.danger:hover {
-  opacity: 0.9;
-}
-
-.error-msg {
-  color: var(--oc-role-error, #e9322d);
-  font-size: 0.85rem;
-  margin: 0;
-}
-
-.repeat-monthly {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-
-.repeat-days {
-  display: flex;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-}
-
-.day-label {
-  display: flex;
-  flex-direction: row !important;
-  align-items: center;
-  gap: 0.2rem;
-  font-size: 0.85rem;
-  font-weight: normal;
-  color: inherit;
-  cursor: pointer;
-}
-
-.repeat-end {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.repeat-end label {
-  flex-direction: row;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.count-input {
-  width: 4.5rem;
-}
-
-.series-note {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--oc-role-on-surface-variant, #888);
-  font-style: italic;
 }
 
 .event-dialog {
