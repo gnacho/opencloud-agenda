@@ -797,12 +797,16 @@ export function splitSeriesIcs(
       // describe anything under the new one.
       continue
     }
-    moved.updatePropertyWithValue('uid', newUid)
-    for (const name of ['recurrence-id', 'dtstart', 'dtend'] as const) {
-      const prop = moved.getFirstProperty(name)
-      const value = prop?.getFirstValue() as ICAL.Time | undefined
-      if (prop && value) prop.setValue(shiftTime(value, delta))
+    if (rid.toJSDate().getTime() === cutoff.getTime()) {
+      // The event being edited is now the new series' DTSTART: its override
+      // would be a second copy of the same instance.
+      continue
     }
+    moved.updatePropertyWithValue('uid', newUid)
+    // The slot moves with the series; the time the user gave that event keeps
+    // being its own (like any other edit of a single event).
+    const movedRid = moved.getFirstProperty('recurrence-id')
+    if (movedRid) movedRid.setValue(shiftTime(movedRid.getFirstValue() as ICAL.Time, delta))
     created.addSubcomponent(moved)
   }
 
