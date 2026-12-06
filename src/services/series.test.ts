@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { patchSeriesIcs, excludeOccurrenceIcs, parseEvents, CalDavClient } from './caldav'
+import { patchSeriesIcs, excludeOccurrenceIcs, truncateSeriesIcs, parseEvents, CalDavClient } from './caldav'
 
 // Regression tests for editing and deleting inside a recurring series
 // (review 2026-12). Each one failed before the fix.
@@ -76,6 +76,56 @@ describe('excludeOccurrenceIcs', () => {
   })
 })
 
+describe('truncateSeriesIcs', () => {
+  // 19 Jan is the moved occurrence's RECURRENCE-ID: 10:00 Madrid = 09:00Z.
+  const rid = new Date('2026-01-19T09:00:00Z')
+
+  it('keeps what happened before the cut and stops the rule there', () => {
+    const out = truncateSeriesIcs(SERIES, 's1', rid, false)!
+    expect(out).not.toBeNull()
+    expect(lines(out, /^RRULE:FREQ=WEEKLY/)).toEqual(['RRULE:FREQ=WEEKLY;UNTIL=20260119T085959Z'])
+    expect(starts(out)).toEqual(['2026-01-05T09:00:00.000Z']) // 12 Jan was already excluded
+    expect(lines(out, /^RECURRENCE-ID/)).toEqual([]) // the moved 19 Jan is gone too
+    expect(out).toContain('TRIGGER:-PT10M') // untouched properties survive
+    expect(out).toContain('BEGIN:VTIMEZONE')
+  })
+
+  it('drops EXDATEs at or after the cut, which no longer describe anything', () => {
+    // 12 Jan is an EXDATE and the cut is exactly there.
+    const out = truncateSeriesIcs(SERIES, 's1', new Date('2026-01-12T09:00:00Z'), false)!
+    expect(lines(out, /^EXDATE/)).toEqual([])
+    expect(starts(out)).toEqual(['2026-01-05T09:00:00.000Z'])
+  })
+
+  it('removes RDATEs after the cut instead of reintroducing them', () => {
+    const withRdate = SERIES.replace(
+      'RRULE:FREQ=WEEKLY;COUNT=6',
+      'RRULE:FREQ=WEEKLY;COUNT=6\r\nRDATE;TZID=Europe/Madrid:20260220T100000\r\nRDATE;TZID=Europe/Madrid:20260115T100000',
+    )
+    const out = truncateSeriesIcs(withRdate, 's1', rid, false)!
+    const rdates = lines(out, /^RDATE/)
+    expect(rdates).toEqual(['RDATE;TZID=Europe/Madrid:20260115T100000'])
+    expect(starts(out)).toContain('2026-01-15T09:00:00.000Z')
+  })
+
+  it('returns null when the cut is the first instance', () => {
+    expect(truncateSeriesIcs(SERIES, 's1', new Date('2026-01-05T09:00:00Z'), false)).toBeNull()
+  })
+
+  it('writes a DATE UNTIL for an all-day series', () => {
+    const allDay = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:x',
+      'BEGIN:VEVENT', 'UID:ad', 'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260105', 'DTEND;VALUE=DATE:20260106', 'RRULE:FREQ=WEEKLY;COUNT=4',
+      'SUMMARY:Semana', 'END:VEVENT', 'END:VCALENDAR', '',
+    ].join('\r\n')
+    const out = truncateSeriesIcs(allDay, 'ad', new Date(2026, 0, 19), true)!
+    expect(lines(out, /^RRULE:FREQ=WEEKLY/)).toEqual(['RRULE:FREQ=WEEKLY;UNTIL=20260118'])
+    const kept = parseEvents(out, 'h').map((e) => e.start.getTime())
+    expect(kept).toEqual([new Date(2026, 0, 5).getTime(), new Date(2026, 0, 12).getTime()])
+  })
+})
+
 describe('CalDavClient conditional writes', () => {
   afterEach(() => vi.unstubAllGlobals())
   const href = 'https://cloud.example/caldav/u/cal/s1.ics'
@@ -114,6 +164,32 @@ describe('CalDavClient conditional writes', () => {
     await c.saveEvent({ uid: 'n1', title: 'x', allDay: false, calendarHref: 'https://cloud.example/caldav/u/cal/n1.ics',
       start: new Date('2026-01-26T09:00:00Z'), end: new Date('2026-01-26T10:00:00Z') })
     expect(calls[0].headers['If-None-Match']).toBe('*')
+  })
+
+  it('"this and following" truncates with If-Match instead of deleting', async () => {
+    const calls = stubFetch()
+    const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
+    await c.deleteSeriesFrom(href, {
+      uid: 's1_3', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
+      start: new Date('2026-01-19T15:00:00Z'), end: new Date('2026-01-19T16:00:00Z'),
+      recurrenceId: new Date('2026-01-19T09:00:00Z'),
+    })
+    const put = calls.find((c) => c.method === 'PUT')
+    expect(put?.headers['If-Match']).toBe('"v1"')
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+  })
+
+  it('"this and following" deletes the object when the cut is the first instance', async () => {
+    const calls = stubFetch()
+    const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
+    await c.deleteSeriesFrom(href, {
+      uid: 's1_1', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
+      start: new Date('2026-01-05T09:00:00Z'), end: new Date('2026-01-05T10:00:00Z'),
+      recurrenceId: new Date('2026-01-05T09:00:00Z'),
+    })
+    const del = calls.find((c) => c.method === 'DELETE')
+    expect(del?.headers['If-Match']).toBe('"v1"')
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
   it('creating a calendar whose name is taken retries under another name', async () => {

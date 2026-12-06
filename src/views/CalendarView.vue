@@ -138,6 +138,7 @@
       @update="handleUpdate"
       @delete="handleDelete"
       @delete-occurrence="handleDeleteOccurrence"
+      @delete-following="handleDeleteFollowing"
       @close="dialogOpen = false"
     />
   </div>
@@ -189,6 +190,7 @@ const {
   updateEvent,
   deleteEvent,
   deleteOccurrence,
+  deleteSeriesFrom,
 } = useCalendar()
 
 // --- subscriptions ---
@@ -589,6 +591,18 @@ async function handleDeleteOccurrence(event: CalendarEvent) {
   saving.value = true
   try {
     await deleteOccurrence(event)
+    dialogOpen.value = false
+  } catch (e: unknown) {
+    alert(e instanceof Error ? e.message : String(e))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleDeleteFollowing(event: CalendarEvent) {
+  saving.value = true
+  try {
+    await deleteSeriesFrom(event)
     dialogOpen.value = false
   } catch (e: unknown) {
     alert(e instanceof Error ? e.message : String(e))

@@ -523,6 +523,82 @@ export function excludeOccurrenceIcs(
   return comp.toString()
 }
 
+/**
+ * Truncate a series so it ends before `cutoff`, an occurrence's
+ * RECURRENCE-ID (not where it was moved to).
+ *
+ * The rule gets an UNTIL just before the cut and its COUNT is dropped: the
+ * resulting instance set is the same, and UNTIL is what says "stop here".
+ * `UNTIL` is UTC for a date-time series and a DATE for an all-day one, as RFC
+ * 5545 requires. Overrides, EXDATEs and RDATEs at or after the cut no longer
+ * describe anything and go with it.
+ *
+ * Returns null when the cut is the first instance: nothing would remain, so
+ * the caller deletes the whole object instead.
+ */
+export function truncateSeriesIcs(
+  existingIcs: string,
+  seriesUid: string,
+  cutoff: Date,
+  allDay: boolean,
+): string | null {
+  const comp = new ICAL.Component(ICAL.parse(existingIcs))
+  const vevent = editableEvent(comp, seriesUid)
+  if (!vevent) throw new Error('No VEVENT found in calendar data')
+  const masterStart = vevent.getFirstProperty('dtstart')?.getFirstValue() as ICAL.Time | undefined
+  if (!masterStart || cutoff.getTime() <= masterStart.toJSDate().getTime()) return null
+
+  const before = (t: ICAL.Time) => t.toJSDate().getTime() < cutoff.getTime()
+
+  const rrule = vevent.getFirstProperty('rrule')
+  if (rrule) {
+    const recur = rrule.getFirstValue() as ICAL.Recur
+    recur.count = null
+    recur.until = allDay
+      ? ICAL.Time.fromDateString(localDateStamp(new Date(cutoff.getTime() - 86_400_000)))
+      : ICAL.Time.fromJSDate(new Date(cutoff.getTime() - 1000), true)
+    vevent.updatePropertyWithValue('rrule', recur)
+  }
+
+  // EXDATEs are leaves of the rule; those at or after the cut vanished with it.
+  // RDATEs after the cut would reintroduce instances the user just removed.
+  for (const name of ['exdate', 'rdate'] as const) {
+    const kept: { time: ICAL.Time; tzid: string | null }[] = []
+    for (const prop of vevent.getAllProperties(name)) {
+      const rawTzid = prop.getParameter('tzid')
+      const tzid = typeof rawTzid === 'string' ? rawTzid : null
+      for (const time of prop.getValues() as ICAL.Time[]) {
+        if (before(time)) kept.push({ time, tzid })
+      }
+    }
+    // ical.js has no per-property removal, and rebuilding the values with
+    // addPropertyWithValue drops the TZID parameter (a floating EXDATE means
+    // local time, not the series' zone), so the parameter travels with them.
+    vevent.removeAllProperties(name)
+    const byZone = new Map<string | null, ICAL.Time[]>()
+    for (const { time, tzid } of kept) {
+      const key = tzid
+      byZone.set(key, [...(byZone.get(key) ?? []), time])
+    }
+    for (const [tzid, times] of byZone) {
+      const prop = new ICAL.Property(name, vevent)
+      prop.setValues(times)
+      if (tzid) prop.setParameter('tzid', tzid)
+      vevent.addProperty(prop)
+    }
+  }
+
+  const uid = vevent.getFirstPropertyValue('uid')
+  for (const override of comp.getAllSubcomponents('vevent')) {
+    if (override === vevent) continue
+    const rid = override.getFirstPropertyValue('recurrence-id') as ICAL.Time | null
+    if (rid && override.getFirstPropertyValue('uid') === uid && !before(rid)) {
+      comp.removeSubcomponent(override)
+    }
+  }
+  return comp.toString()
+}
+
 // ---------- CalDAV client ----------
 
 // URL of a new event resource inside a calendar collection. The name is
@@ -795,6 +871,27 @@ export class CalDavClient {
       throw new Error('Failed to parse existing calendar data')
     }
     await this.request('PUT', href, modifiedIcs, conditionalWrite(etag))
+  }
+
+  // "This and following": truncate the series before the occurrence, or delete
+  // the whole object when the occurrence is the first instance.
+  async deleteSeriesFrom(href: string, event: CalendarEvent): Promise<void> {
+    const getRes = await this.request('GET', href)
+    const etag = getRes.headers.get('ETag')
+    const icsText = await getRes.text()
+    let truncated: string | null
+    try {
+      truncated = truncateSeriesIcs(
+        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start, event.allDay,
+      )
+    } catch {
+      throw new Error('Failed to parse existing calendar data')
+    }
+    if (truncated === null) {
+      await this.request('DELETE', href, undefined, conditionalWrite(etag))
+      return
+    }
+    await this.request('PUT', href, truncated, conditionalWrite(etag))
   }
 }
 
