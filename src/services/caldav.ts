@@ -169,7 +169,7 @@ function localDateStamp(d: Date): string {
 // Replacing the property (instead of updating its value) also drops a stale
 // TZID or VALUE parameter when the event switches between timed all-day and
 // between zones.
-function setDateProperty(vevent: ICAL.Component, name: string, value: ICAL.Time, zone?: string): void {
+function setDateProperty(vevent: ICAL.Component, name: string, value: ICAL.Time, zone?: string | null): void {
   const prop = new ICAL.Property(name)
   prop.setValue(value)
   if (zone) prop.setParameter('tzid', zone)
@@ -383,6 +383,53 @@ function shiftTime(t: ICAL.Time, ms: number): ICAL.Time {
   return c
 }
 
+/** Title, description and location: the fields this app owns on a VEVENT. */
+function applyEditableFields(vevent: ICAL.Component, fields: SeriesFields): void {
+  vevent.updatePropertyWithValue('summary', fields.title)
+  vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true))
+  for (const [name, value] of [['description', fields.description], ['location', fields.location]] as const) {
+    if (value) vevent.updatePropertyWithValue(name, value)
+    else vevent.removeProperty(name)
+  }
+}
+
+/** Write DTSTART/DTEND for an absolute start and end, zone and all-day aware. */
+function applyAbsoluteTimes(comp: ICAL.Component, vevent: ICAL.Component, fields: SeriesFields): void {
+  const zone = fields.allDay ? '' : userTimeZone()
+  const usesZone = zone !== '' && zone !== 'UTC'
+  vevent.removeProperty('duration')
+  if (fields.allDay) {
+    setDateProperty(vevent, 'dtstart', ICAL.Time.fromDateString(localDateStamp(fields.start)))
+    setDateProperty(vevent, 'dtend', ICAL.Time.fromDateString(localDateStamp(fields.end)))
+  } else if (usesZone) {
+    ensureVTimeZone(comp, zone)
+    setDateProperty(vevent, 'dtstart', floatingTime(localCompact(zone, fields.start.getTime())), zone)
+    setDateProperty(vevent, 'dtend', floatingTime(localCompact(zone, fields.end.getTime())), zone)
+  } else {
+    setDateProperty(vevent, 'dtstart', ICAL.Time.fromJSDate(fields.start, true))
+    setDateProperty(vevent, 'dtend', ICAL.Time.fromJSDate(fields.end, true))
+  }
+}
+
+/** TZID parameter of a date property, when it has one. */
+function tzidOf(prop: ICAL.Property | null | undefined): string | null {
+  const raw = prop?.getParameter('tzid')
+  return typeof raw === 'string' && raw ? raw : null
+}
+
+/** Instances the rule yields strictly before `cutoff`, capped for safety. */
+function countInstancesBefore(recur: ICAL.Recur, start: ICAL.Time, cutoff: Date): number {
+  const it = recur.iterator(start)
+  let used = 0
+  for (let i = 0; i < 10000; i++) {
+    const next = it.next()
+    if (!next) break
+    if (next.toJSDate().getTime() >= cutoff.getTime()) break
+    used++
+  }
+  return used
+}
+
 export interface SeriesFields {
   title: string
   description?: string
@@ -417,13 +464,7 @@ export function patchSeriesIcs(
   const comp = new ICAL.Component(ICAL.parse(existingIcs))
   const vevent = editableEvent(comp, seriesUid)
   if (!vevent) throw new Error('No VEVENT found in calendar data')
-
-  vevent.updatePropertyWithValue('summary', fields.title)
-  vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true))
-  for (const [name, value] of [['description', fields.description], ['location', fields.location]] as const) {
-    if (value) vevent.updatePropertyWithValue(name, value)
-    else vevent.removeProperty(name)
-  }
+  applyEditableFields(vevent, fields)
 
   const startProp = vevent.getFirstProperty('dtstart')
   const masterStart = startProp?.getFirstValue() as ICAL.Time | undefined
@@ -540,13 +581,15 @@ export function truncateSeriesIcs(
   existingIcs: string,
   seriesUid: string,
   cutoff: Date,
-  allDay: boolean,
 ): string | null {
   const comp = new ICAL.Component(ICAL.parse(existingIcs))
   const vevent = editableEvent(comp, seriesUid)
   if (!vevent) throw new Error('No VEVENT found in calendar data')
   const masterStart = vevent.getFirstProperty('dtstart')?.getFirstValue() as ICAL.Time | undefined
   if (!masterStart || cutoff.getTime() <= masterStart.toJSDate().getTime()) return null
+  // UNTIL must have the same kind as the series' DTSTART, whatever the event
+  // being edited says: an all-day series is truncated with a DATE.
+  const allDay = masterStart.isDate
 
   const before = (t: ICAL.Time) => t.toJSDate().getTime() < cutoff.getTime()
 
@@ -597,6 +640,173 @@ export function truncateSeriesIcs(
     }
   }
   return comp.toString()
+}
+
+/**
+ * Write an edit that applies to one event of a series only, as an override
+ * VEVENT keyed by the event's RECURRENCE-ID (its slot in the rule, not where
+ * it is currently displayed). The series master is left untouched, and an
+ * override that already existed for that slot is replaced.
+ */
+export function overrideInstanceIcs(
+  existingIcs: string,
+  seriesUid: string,
+  recurrenceId: Date,
+  fields: SeriesFields,
+): string {
+  const comp = new ICAL.Component(ICAL.parse(existingIcs))
+  const master = editableEvent(comp, seriesUid)
+  if (!master) throw new Error('No VEVENT found in calendar data')
+  const masterStart = master.getFirstProperty('dtstart')
+  const uid = master.getFirstPropertyValue('uid') as string
+
+  for (const override of comp.getAllSubcomponents('vevent')) {
+    const rid = override.getFirstPropertyValue('recurrence-id') as ICAL.Time | null
+    if (!rid || override === master) continue
+    const same = rid.isDate
+      ? localDateStamp(rid.toJSDate()) === localDateStamp(recurrenceId)
+      : rid.toJSDate().getTime() === recurrenceId.getTime()
+    if (same) comp.removeSubcomponent(override)
+  }
+
+  const override = new ICAL.Component('vevent')
+  override.updatePropertyWithValue('uid', uid)
+  applyEditableFields(override, fields)
+  applyAbsoluteTimes(comp, override, fields)
+
+  const tzid = tzidOf(masterStart)
+  const ridProp = new ICAL.Property('recurrence-id')
+  if (masterStart?.getFirstValue() && (masterStart.getFirstValue() as ICAL.Time).isDate) {
+    ridProp.setValue(ICAL.Time.fromDateString(localDateStamp(recurrenceId)))
+  } else if (tzid) {
+    ridProp.setValue(floatingTime(localCompact(tzid, recurrenceId.getTime())))
+    ridProp.setParameter('tzid', tzid)
+  } else {
+    ridProp.setValue(ICAL.Time.fromJSDate(recurrenceId, true))
+  }
+  override.addProperty(ridProp)
+  comp.addSubcomponent(override)
+  return comp.toString()
+}
+
+export interface SplitSeries {
+  /** The original object, cut before the event. Null when nothing remains. */
+  truncated: string | null
+  /** The new object with the remaining events. Null when there is no split. */
+  created: string | null
+}
+
+/**
+ * Split a series at `cutoff` (an event's RECURRENCE-ID) to apply an edit to
+ * that event and the ones after it.
+ *
+ * The old object keeps what happened before the cut (truncateSeriesIcs). A new
+ * object starts there under a new UID: its DTSTART is the old master moved by
+ * the same offset the event was moved by, the rule keeps its UNTIL or drops
+ * the COUNT instances already used, and the EXDATEs, RDATEs and overrides from
+ * the cut on travel with it, shifted like the series. Cutting at the first
+ * event leaves nothing behind, so the result is a plain series edit.
+ */
+export function splitSeriesIcs(
+  existingIcs: string,
+  seriesUid: string,
+  cutoff: Date,
+  fields: SeriesFields,
+  newUid: string,
+): SplitSeries {
+  const truncated = truncateSeriesIcs(existingIcs, seriesUid, cutoff)
+  if (truncated === null) return { truncated: null, created: null }
+
+  const comp = new ICAL.Component(ICAL.parse(existingIcs))
+  const master = editableEvent(comp, seriesUid)
+  if (!master) throw new Error('No VEVENT found in calendar data')
+  const startProp = master.getFirstProperty('dtstart')
+  const masterStart = startProp?.getFirstValue() as ICAL.Time | undefined
+  if (!masterStart) throw new Error('A recurring series needs a DTSTART')
+
+  const uid = master.getFirstPropertyValue('uid') as string
+  // The offset applied to the remaining series is the event's new start minus
+  // its slot in the rule, so a rule that already had that event moved keeps
+  // matching.
+  const delta = fields.start.getTime() - cutoff.getTime()
+  const duration = fields.end.getTime() - fields.start.getTime()
+
+  const created = new ICAL.Component(['vcalendar', [], []])
+  created.updatePropertyWithValue('version', '2.0')
+  created.updatePropertyWithValue('prodid', String(comp.getFirstPropertyValue('prodid') ?? '-//davcloud//EN'))
+  for (const tz of comp.getAllSubcomponents('vtimezone')) created.addSubcomponent(tz)
+
+  const next = new ICAL.Component('vevent')
+  next.updatePropertyWithValue('uid', newUid)
+  applyEditableFields(next, fields)
+  if (fields.allDay !== masterStart.isDate) {
+    applyAbsoluteTimes(created, next, fields)
+  } else {
+    // The new series starts at the event being edited (its slot plus the
+    // offset), not at the old master's date: the events before the cut stay
+    // in the original object.
+    const tzid = tzidOf(startProp)
+    const slot = masterStart.isDate
+      ? ICAL.Time.fromDateString(localDateStamp(cutoff))
+      : tzid
+        ? floatingTime(localCompact(tzid, cutoff.getTime()))
+        : ICAL.Time.fromJSDate(cutoff, true)
+    const newStart = shiftTime(slot, delta)
+    setDateProperty(next, 'dtstart', newStart, tzid)
+    setDateProperty(next, 'dtend', shiftTime(newStart, duration))
+  }
+
+  const masterRule = master.getFirstProperty('rrule')?.getFirstValue() as ICAL.Recur | undefined
+  const rule = fields.rrule ?? masterRule?.toString()
+  if (rule) {
+    const recur = ICAL.Recur.fromString(rule)
+    // Only trim the part already lived when the pattern itself was not
+    // changed: a new rule starts counting from the new DTSTART.
+    if (masterRule && rule === masterRule.toString() && typeof recur.count === 'number') {
+      const used = countInstancesBefore(masterRule, masterStart, cutoff)
+      recur.count = Math.max(1, recur.count - used)
+    }
+    next.updatePropertyWithValue('rrule', recur)
+  }
+
+  const carryTimes = (name: 'exdate' | 'rdate') => {
+    for (const prop of master.getAllProperties(name)) {
+      const tzid = tzidOf(prop)
+      const kept = (prop.getValues() as ICAL.Time[])
+        .filter((t) => t.toJSDate().getTime() >= cutoff.getTime())
+        .map((t) => shiftTime(t, delta))
+      if (!kept.length) continue
+      const np = new ICAL.Property(name, next)
+      np.setValues(kept)
+      if (tzid) np.setParameter('tzid', tzid)
+      next.addProperty(np)
+    }
+  }
+  carryTimes('exdate')
+  carryTimes('rdate')
+  created.addSubcomponent(next)
+
+  for (const override of comp.getAllSubcomponents('vevent')) {
+    if (override === master) continue
+    const rid = override.getFirstPropertyValue('recurrence-id') as ICAL.Time | null
+    if (!rid || override.getFirstPropertyValue('uid') !== uid) continue
+    if (rid.toJSDate().getTime() < cutoff.getTime()) continue
+    const moved = new ICAL.Component(override.toJSON())
+    if (fields.allDay !== masterStart.isDate) {
+      // The remaining series changed kind: an override of the old kind cannot
+      // describe anything under the new one.
+      continue
+    }
+    moved.updatePropertyWithValue('uid', newUid)
+    for (const name of ['recurrence-id', 'dtstart', 'dtend'] as const) {
+      const prop = moved.getFirstProperty(name)
+      const value = prop?.getFirstValue() as ICAL.Time | undefined
+      if (prop && value) prop.setValue(shiftTime(value, delta))
+    }
+    created.addSubcomponent(moved)
+  }
+
+  return { truncated, created: created.toString() }
 }
 
 // ---------- CalDAV client ----------
@@ -873,6 +1083,50 @@ export class CalDavClient {
     await this.request('PUT', href, modifiedIcs, conditionalWrite(etag))
   }
 
+  // "This event": write an override for the event's slot, master untouched.
+  async updateInstance(href: string, event: CalendarEvent, fields: SeriesFields): Promise<void> {
+    const getRes = await this.request('GET', href)
+    const etag = getRes.headers.get('ETag')
+    const icsText = await getRes.text()
+    let modified: string
+    try {
+      modified = overrideInstanceIcs(
+        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start, fields,
+      )
+    } catch {
+      throw new Error('Failed to parse existing calendar data')
+    }
+    await this.request('PUT', href, modified, conditionalWrite(etag))
+  }
+
+  // "This and following": split the series at the event. Cutting at the first
+  // event leaves nothing behind, so that case is a plain series edit.
+  async updateSeriesFrom(
+    href: string,
+    calendarHref: string,
+    event: CalendarEvent,
+    fields: SeriesFields,
+    newUid: string,
+  ): Promise<void> {
+    const getRes = await this.request('GET', href)
+    const etag = getRes.headers.get('ETag')
+    const icsText = await getRes.text()
+    let split: SplitSeries
+    try {
+      split = splitSeriesIcs(
+        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start, fields, newUid,
+      )
+    } catch {
+      throw new Error('Failed to parse existing calendar data')
+    }
+    if (split.truncated === null || split.created === null) {
+      await this.request('PUT', href, patchSeriesIcs(icsText, event.seriesUid ?? event.uid, fields, event.start), conditionalWrite(etag))
+      return
+    }
+    await this.request('PUT', href, split.truncated, conditionalWrite(etag))
+    await this.request('PUT', newEventHref(calendarHref, newUid), split.created, { 'If-None-Match': '*' })
+  }
+
   // "This and following": truncate the series before the occurrence, or delete
   // the whole object when the occurrence is the first instance.
   async deleteSeriesFrom(href: string, event: CalendarEvent): Promise<void> {
@@ -882,7 +1136,7 @@ export class CalDavClient {
     let truncated: string | null
     try {
       truncated = truncateSeriesIcs(
-        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start, event.allDay,
+        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start,
       )
     } catch {
       throw new Error('Failed to parse existing calendar data')
