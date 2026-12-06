@@ -178,7 +178,9 @@ export function useCalendar() {
     } else if (event.seriesUid) {
       // Recurring event occurrence — patch the master ICS, preserving properties we don't touch.
       const c = await getClient()
-      const newEtag = await c.patchRecurringEvent(event.calendarHref, {
+      // The occurrence as loaded tells patchRecurringEvent how far it moved,
+      // so the whole series moves by that much (not to the occurrence's date).
+      const newEtag = await c.patchRecurringEvent(event.calendarHref, event.seriesUid, {
         title: event.title,
         description: event.description,
         location: event.location,
@@ -186,7 +188,7 @@ export function useCalendar() {
         end: event.end,
         allDay: event.allDay,
         rrule: event.rrule,
-      })
+      }, original?.start)
       // Apply time deltas so drag/resize is reflected immediately without a reload.
       const startDelta = original ? event.start.getTime() - original.start.getTime() : 0
       const endDelta = original ? event.end.getTime() - original.end.getTime() : 0
@@ -242,7 +244,7 @@ export function useCalendar() {
 
   async function deleteOccurrence(event: CalendarEvent): Promise<void> {
     const c = await getClient()
-    await c.deleteOccurrence(event.calendarHref, event.start, event.allDay)
+    await c.deleteOccurrence(event.calendarHref, event)
     // Remove this occurrence; clear ETags on remaining series occurrences
     // because the master ICS was modified (EXDATE added) and the ETag changed.
     // Without this, a subsequent "Delete series" would send a stale If-Match → 412.
