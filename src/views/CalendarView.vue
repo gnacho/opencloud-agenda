@@ -136,6 +136,8 @@
       :saving="saving"
       @save="handleCreate"
       @update="handleUpdate"
+      @update-instance="handleUpdateInstance"
+      @update-following="handleUpdateFollowing"
       @delete="handleDelete"
       @delete-occurrence="handleDeleteOccurrence"
       @delete-following="handleDeleteFollowing"
@@ -188,6 +190,8 @@ const {
   renameCalendar,
   createEvent,
   updateEvent,
+  updateInstance,
+  updateSeriesFrom,
   deleteEvent,
   deleteOccurrence,
   deleteSeriesFrom,
@@ -567,6 +571,30 @@ async function handleUpdate(event: CalendarEvent) {
   saving.value = true
   try {
     await updateEvent(event)
+    dialogOpen.value = false
+  } catch (e: unknown) {
+    alert(e instanceof Error ? e.message : String(e))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleUpdateInstance(event: CalendarEvent) {
+  saving.value = true
+  try {
+    await updateInstance(event)
+    dialogOpen.value = false
+  } catch (e: unknown) {
+    alert(e instanceof Error ? e.message : String(e))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleUpdateFollowing(event: CalendarEvent) {
+  saving.value = true
+  try {
+    await updateSeriesFrom(event)
     dialogOpen.value = false
   } catch (e: unknown) {
     alert(e instanceof Error ? e.message : String(e))

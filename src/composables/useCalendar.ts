@@ -1,6 +1,6 @@
 import { ref, watch } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
-import { CalDavClient, type Calendar, type CalendarEvent } from '@/services/caldav'
+import { CalDavClient, type Calendar, type CalendarEvent, type SeriesFields } from '@/services/caldav'
 import { useAuth } from './useAuth'
 
 export function useCalendar() {
@@ -265,6 +265,39 @@ export function useCalendar() {
       .map(e => e.seriesUid === event.seriesUid ? { ...e, etag: undefined } : e)
   }
 
+  // The fields this app owns on an event, in the shape the series helpers take.
+  function seriesFields(event: CalendarEvent): SeriesFields {
+    return {
+      title: event.title,
+      description: event.description,
+      location: event.location,
+      start: event.start,
+      end: event.end,
+      allDay: event.allDay,
+      rrule: event.rrule,
+    }
+  }
+
+  // A series edit can create or remove objects, so the range is reloaded
+  // instead of patched in place.
+  async function reloadRange(): Promise<void> {
+    if (viewStart.value && viewEnd.value) {
+      await loadEvents(viewStart.value, viewEnd.value)
+    }
+  }
+
+  async function updateInstance(event: CalendarEvent): Promise<void> {
+    const c = await getClient()
+    await c.updateInstance(event.calendarHref, event, seriesFields(event))
+    await reloadRange()
+  }
+
+  async function updateSeriesFrom(event: CalendarEvent): Promise<void> {
+    const c = await getClient()
+    await c.updateSeriesFrom(event.calendarHref, event.calendarHref, event, seriesFields(event), uuidv4())
+    await reloadRange()
+  }
+
   // Load on mount and re-load when user or token changes.
   // immediate:true replaces the onMounted call in CalendarView so there is
   // exactly one initialisation path and no concurrent getAppToken() calls.
@@ -300,6 +333,8 @@ export function useCalendar() {
     createCalendar,
     createEvent,
     updateEvent,
+    updateInstance,
+    updateSeriesFrom,
     deleteEvent,
     deleteOccurrence,
     deleteSeriesFrom,

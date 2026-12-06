@@ -104,7 +104,7 @@
           <button v-if="!event?.seriesUid" class="danger" :disabled="saving" @click="handleDelete">{{ t('Delete') }}</button>
           <!-- A series needs three answers, not two: one occurrence, this one
                and everything after it, or the whole series. -->
-          <div v-else class="delete-menu-wrap">
+          <div v-else class="popup-menu-wrap">
             <button
               class="danger"
               :disabled="saving"
@@ -112,7 +112,7 @@
               :aria-expanded="deleteMenuOpen"
               @click="deleteMenuOpen = !deleteMenuOpen"
             >{{ t('Delete…') }}</button>
-            <div v-if="deleteMenuOpen" class="delete-menu" role="menu">
+            <div v-if="deleteMenuOpen" class="popup-menu" role="menu">
               <button role="menuitem" :disabled="saving" @click="handleDeleteOccurrence">{{ t('Delete this event') }}</button>
               <button role="menuitem" :disabled="saving" @click="handleDeleteFollowing">{{ t('Delete this and following events') }}</button>
               <button role="menuitem" :disabled="saving" @click="handleDelete">{{ t('Delete all events') }}</button>
@@ -121,7 +121,21 @@
         </template>
         <span class="spacer" />
         <button :disabled="saving" @click="$emit('close')">{{ t('Cancel') }}</button>
-        <button class="primary" :disabled="saving" @click="handleSave">{{ saving ? t('Saving…') : t('Save') }}</button>
+        <div v-if="isSeriesEvent" class="popup-menu-wrap">
+          <button
+            class="primary"
+            :disabled="saving"
+            aria-haspopup="true"
+            :aria-expanded="saveMenuOpen"
+            @click="saveMenuOpen = !saveMenuOpen"
+          >{{ saving ? t('Saving…') : t('Save…') }}</button>
+          <div v-if="saveMenuOpen" class="popup-menu" role="menu">
+            <button role="menuitem" :disabled="saving" @click="saveWithScope('this')">{{ t('Save this event only') }}</button>
+            <button role="menuitem" :disabled="saving" @click="saveWithScope('following')">{{ t('Save this and following events') }}</button>
+            <button role="menuitem" :disabled="saving" @click="saveWithScope('all')">{{ t('Save all events') }}</button>
+          </div>
+        </div>
+        <button v-else class="primary" :disabled="saving" @click="handleSave">{{ saving ? t('Saving…') : t('Save') }}</button>
       </div>
 
       <p v-if="saveError" class="error-msg">{{ saveError }}</p>
@@ -157,6 +171,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'save', event: Omit<CalendarEvent, 'uid' | 'calendarHref' | 'etag'> & { calendarHref: string }): void
   (e: 'update', event: CalendarEvent): void
+  (e: 'update-instance', event: CalendarEvent): void
+  (e: 'update-following', event: CalendarEvent): void
   (e: 'delete', event: CalendarEvent): void
   (e: 'delete-occurrence', event: CalendarEvent): void
   (e: 'delete-following', event: CalendarEvent): void
@@ -164,9 +180,14 @@ const emit = defineEmits<{
 }>()
 
 const isNew = computed(() => !props.event)
-// The delete menu is per dialog: opening another event must not inherit it.
+// The menus are per dialog: opening another event must not inherit them.
 const deleteMenuOpen = ref(false)
-watch(() => props.event, () => { deleteMenuOpen.value = false })
+const saveMenuOpen = ref(false)
+watch(() => props.event, () => {
+  deleteMenuOpen.value = false
+  saveMenuOpen.value = false
+})
+const isSeriesEvent = computed(() => !isNew.value && !!props.event?.seriesUid)
 
 const weekDayLabels: Record<string, string> = {
   MO: t('Mo'), TU: t('Tu'), WE: t('We'), TH: t('Th'),
@@ -268,55 +289,83 @@ function parseDates() {
   return parseFormDates(form)
 }
 
-function handleSave() {
+function validateForm(): { start: Date; end: Date } | null {
   saveError.value = null
-  if (!form.title.trim()) { saveError.value = t('Title is required.'); return }
+  if (!form.title.trim()) { saveError.value = t('Title is required.'); return null }
   const { start, end } = parseDates()
   // Checks validity, not just the order: an empty field yields an Invalid Date,
   // which compares false against everything and used to reach the ICS builder.
   const dateError = validateFormDates(start, end)
-  if (dateError) { saveError.value = t(dateError); return }
-  if (!form.calendarHref) { saveError.value = t('Please select a calendar.'); return }
+  if (dateError) { saveError.value = t(dateError); return null }
+  if (!form.calendarHref) { saveError.value = t('Please select a calendar.'); return null }
+  return { start, end }
+}
+
+function buildUpdatedEvent(start: Date, end: Date): CalendarEvent | null {
+  // Compute the target calendarHref: if the user picked a different calendar,
+  // build a new .ics URL in that collection. The file name is a fresh UUID —
+  // the UID comes from the stored ICS and must not end up in the path.
+  const currentCal = findCalendarByHref(props.calendars, props.event!.calendarHref)
+  const calendarChanged = form.calendarHref !== currentCal?.href
+
+  if (calendarChanged && props.event!.seriesUid) {
+    saveError.value = t('Moving recurring events between calendars is not supported.')
+    return null
+  }
+
+  const newCalendarHref = calendarChanged
+    ? newEventHref(form.calendarHref, uuidv4())
+    : props.event!.calendarHref
+
+  return {
+    ...props.event!,
+    title: form.title.trim(),
+    start,
+    end,
+    allDay: form.allDay,
+    location: form.location || undefined,
+    description: form.description || undefined,
+    calendarHref: newCalendarHref,
+    rrule: buildRrule(),
+  }
+}
+
+function handleSave() {
+  const dates = validateForm()
+  if (!dates) return
 
   if (isNew.value) {
     emit('save', {
       title: form.title.trim(),
-      start,
-      end,
+      start: dates.start,
+      end: dates.end,
       allDay: form.allDay,
       location: form.location || undefined,
       description: form.description || undefined,
       calendarHref: form.calendarHref,
       rrule: buildRrule(),
     })
-  } else {
-    // Compute the target calendarHref: if the user picked a different calendar,
-    // build a new .ics URL in that collection. The file name is a fresh UUID —
-    // the UID comes from the stored ICS and must not end up in the path.
-    const currentCal = findCalendarByHref(props.calendars, props.event!.calendarHref)
-    const calendarChanged = form.calendarHref !== currentCal?.href
-
-    if (calendarChanged && props.event!.seriesUid) {
-      saveError.value = t('Moving recurring events between calendars is not supported.')
-      return
-    }
-
-    const newCalendarHref = calendarChanged
-      ? newEventHref(form.calendarHref, uuidv4())
-      : props.event!.calendarHref
-
-    emit('update', {
-      ...props.event!,
-      title: form.title.trim(),
-      start,
-      end,
-      allDay: form.allDay,
-      location: form.location || undefined,
-      description: form.description || undefined,
-      calendarHref: newCalendarHref,
-      rrule: buildRrule(),
-    })
+    return
   }
+
+  // An event of a series needs a scope before anything is written.
+  if (isSeriesEvent.value) {
+    saveMenuOpen.value = true
+    return
+  }
+  const updated = buildUpdatedEvent(dates.start, dates.end)
+  if (updated) emit('update', updated)
+}
+
+function saveWithScope(scope: 'this' | 'following' | 'all') {
+  const dates = validateForm()
+  if (!dates) return
+  const updated = buildUpdatedEvent(dates.start, dates.end)
+  if (!updated) return
+  saveMenuOpen.value = false
+  if (scope === 'this') emit('update-instance', updated)
+  else if (scope === 'following') emit('update-following', updated)
+  else emit('update', updated)
 }
 
 function handleDelete() {
@@ -426,11 +475,11 @@ textarea {
   flex: 1;
 }
 
-.delete-menu-wrap {
+.popup-menu-wrap {
   position: relative;
 }
 
-.delete-menu {
+.popup-menu {
   position: absolute;
   bottom: calc(100% + 0.35rem);
   left: 0;
@@ -445,7 +494,7 @@ textarea {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
 }
 
-.delete-menu button {
+.popup-menu button {
   justify-content: flex-start;
   text-align: left;
   background: transparent;
@@ -453,7 +502,7 @@ textarea {
   color: var(--oc-role-on-surface, #1a1a1a);
 }
 
-.delete-menu button:hover {
+.popup-menu button:hover {
   background: var(--oc-role-surface-container, #f0f0f0);
 }
 
