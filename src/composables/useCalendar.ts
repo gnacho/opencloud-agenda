@@ -292,6 +292,16 @@ export function useCalendar() {
     await reloadRange()
   }
 
+  // Move or resize the whole series, measured from the event as it was before
+  // the change: the caller has it, so this does not depend on finding it again
+  // in the list by id (a stale or renamed id would silently move the series to
+  // the wrong place).
+  async function moveSeries(event: CalendarEvent, originalStart: Date): Promise<void> {
+    const c = await getClient()
+    await c.patchRecurringEvent(event.calendarHref, event.seriesUid ?? event.uid, seriesFields(event), originalStart)
+    await reloadRange()
+  }
+
   async function updateSeriesFrom(event: CalendarEvent): Promise<void> {
     const c = await getClient()
     await c.updateSeriesFrom(event.calendarHref, event, seriesFields(event), uuidv4())
@@ -335,6 +345,7 @@ export function useCalendar() {
     updateEvent,
     updateInstance,
     updateSeriesFrom,
+    moveSeries,
     deleteEvent,
     deleteOccurrence,
     deleteSeriesFrom,

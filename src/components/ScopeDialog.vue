@@ -1,0 +1,167 @@
+<template>
+  <div class="scope-overlay" @click.self="$emit('cancel')">
+    <div class="scope-card" role="dialog" aria-modal="true" :aria-label="title">
+      <h3>{{ title }}</h3>
+      <p class="scope-question">{{ question }}</p>
+
+      <label v-for="option in options" :key="option.id" class="scope-option">
+        <input v-model="choice" type="radio" :value="option.id" :disabled="busy" />
+        <span class="scope-option-text">
+          <strong>{{ option.label }}</strong>
+          <small v-if="option.hint">{{ option.hint }}</small>
+        </span>
+      </label>
+
+      <p v-if="error" class="scope-error">{{ error }}</p>
+
+      <div class="scope-actions">
+        <button type="button" :disabled="busy" @click="$emit('cancel')">{{ t('Cancel') }}</button>
+        <button type="button" class="primary" :disabled="busy || !choice" @click="confirm">
+          {{ busy ? t('Applying…') : confirmLabel }}
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { useI18n } from '@/composables/useI18n'
+
+export interface ScopeOption {
+  id: string
+  label: string
+  hint?: string
+}
+
+const props = defineProps<{
+  title: string
+  question: string
+  options: ScopeOption[]
+  confirmLabel: string
+  /** The scope chosen in a previous run, if any: the user often repeats it. */
+  initial?: string
+  busy?: boolean
+  error?: string | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'confirm', id: string): void
+  (e: 'cancel'): void
+}>()
+
+const { t } = useI18n()
+// The answer is remembered for the session: repeating the same scope on the
+// next event should not cost a second decision.
+let lastChoice: string | null = null
+const choice = ref<string>(props.initial ?? lastChoice ?? props.options[0]?.id ?? '')
+
+// New options (another event) must not keep a stale choice.
+watch(() => props.options, (opts) => {
+  if (!opts.some((o) => o.id === choice.value)) choice.value = opts[0]?.id ?? ''
+})
+
+function confirm() {
+  if (!choice.value) return
+  lastChoice = choice.value
+  emit('confirm', choice.value)
+}
+</script>
+
+<style scoped>
+.scope-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.scope-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 420px;
+  max-width: 95vw;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 1.25rem;
+  border-radius: 8px;
+  background: var(--oc-role-surface, #fff);
+  color: var(--oc-role-on-surface, #1a1a1a);
+  box-shadow: 0 4px 32px rgba(0, 0, 0, 0.35);
+}
+
+.scope-card h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.scope-question {
+  margin: 0;
+}
+
+.scope-option {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--oc-role-outline-variant, #ddd);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.scope-option:has(input:checked) {
+  border-color: var(--oc-role-primary, #0d6efd);
+  background: var(--oc-role-surface-container, #f3f6fb);
+}
+
+.scope-option input {
+  margin-top: 0.15rem;
+}
+
+.scope-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.scope-option-text small {
+  opacity: 0.75;
+}
+
+.scope-error {
+  margin: 0;
+  color: var(--oc-role-error, #b00020);
+}
+
+.scope-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.scope-actions button {
+  padding: 0.45rem 1rem;
+  border: 1px solid var(--oc-role-outline-variant, #ccc);
+  border-radius: 6px;
+  background: var(--oc-role-surface, #fff);
+  color: inherit;
+  cursor: pointer;
+}
+
+.scope-actions button.primary {
+  border-color: var(--oc-role-primary, #0d6efd);
+  background: var(--oc-role-primary, #0d6efd);
+  color: var(--oc-role-on-primary, #fff);
+}
+
+.scope-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+</style>
