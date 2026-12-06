@@ -27,6 +27,10 @@ export function sanitizeSubscriptions(raw: unknown): IcsSubscription[] {
     if (!s || typeof s !== 'object') return []
     const { id, url, name, color, enabled } = s as Record<string, unknown>
     if (typeof id !== 'string' || typeof url !== 'string' || typeof name !== 'string') return []
+    // Same rule as the "Add subscription" dialog: only http(s) feeds. The URL
+    // is shown in the share dialog and its QR code, so a javascript: or data:
+    // value written into the file by another client must not get that far.
+    if (!/^https?:\/\//i.test(url.trim())) return []
     return [{ id, url, name, color: safeColor(color) ?? DEFAULT_COLOR, enabled: enabled !== false }]
   })
 }
