@@ -294,7 +294,7 @@ export function useCalendar() {
 
   async function updateSeriesFrom(event: CalendarEvent): Promise<void> {
     const c = await getClient()
-    await c.updateSeriesFrom(event.calendarHref, event.calendarHref, event, seriesFields(event), uuidv4())
+    await c.updateSeriesFrom(event.calendarHref, event, seriesFields(event), uuidv4())
     await reloadRange()
   }
 

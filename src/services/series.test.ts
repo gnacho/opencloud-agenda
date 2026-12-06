@@ -310,7 +310,7 @@ describe('CalDavClient conditional writes', () => {
       return new Response(null, { status: 201, headers: { ETag: '"v2"' } })
     }))
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
-    await c.updateSeriesFrom(href, href, {
+    await c.updateSeriesFrom(href, {
       uid: 's1_4', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
       start: new Date('2026-01-26T09:00:00Z'), end: new Date('2026-01-26T10:00:00Z'),
       recurrenceId: new Date('2026-01-26T09:00:00Z'),
@@ -321,14 +321,15 @@ describe('CalDavClient conditional writes', () => {
     expect(puts).toHaveLength(2)
     expect(puts[0].url).toBe(href)
     expect(puts[0].headers['If-Match']).toBe('"v1"')
-    expect(puts[1].url).toContain('new-uid')
+    // The new object goes in the collection, not inside the series resource.
+    expect(puts[1].url).toBe('https://cloud.example/caldav/u/cal/new-uid.ics')
     expect(puts[1].headers['If-None-Match']).toBe('*')
   })
 
   it('"this and following" on the first event just moves the series', async () => {
     const calls = stubFetch()
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
-    await c.updateSeriesFrom(href, href, {
+    await c.updateSeriesFrom(href, {
       uid: 's1_1', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
       start: new Date('2026-01-05T09:00:00Z'), end: new Date('2026-01-05T10:00:00Z'),
       recurrenceId: new Date('2026-01-05T09:00:00Z'),

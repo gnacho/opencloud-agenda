@@ -813,6 +813,11 @@ export function splitSeriesIcs(
 
 // URL of a new event resource inside a calendar collection. The name is
 // percent-encoded so it always stays a single path segment of the collection.
+/** The collection a resource belongs to: its href without the last segment. */
+export function collectionOf(href: string): string {
+  return href.replace(/[^/]*$/, '')
+}
+
 export function newEventHref(calendarHref: string, name: string): string {
   return `${calendarHref.replace(/\/$/, '')}/${encodeURIComponent(name)}.ics`
 }
@@ -1100,10 +1105,12 @@ export class CalDavClient {
   }
 
   // "This and following": split the series at the event. Cutting at the first
-  // event leaves nothing behind, so that case is a plain series edit.
+  // event leaves nothing behind, so that case is a plain series edit. `href` is
+  // the event's resource, so the collection the new object goes in is its
+  // parent path (a series object for an event of a series, a collection for a
+  // single one).
   async updateSeriesFrom(
     href: string,
-    calendarHref: string,
     event: CalendarEvent,
     fields: SeriesFields,
     newUid: string,
@@ -1124,7 +1131,7 @@ export class CalDavClient {
       return
     }
     await this.request('PUT', href, split.truncated, conditionalWrite(etag))
-    await this.request('PUT', newEventHref(calendarHref, newUid), split.created, { 'If-None-Match': '*' })
+    await this.request('PUT', newEventHref(collectionOf(href), newUid), split.created, { 'If-None-Match': '*' })
   }
 
   // "This and following": truncate the series before the occurrence, or delete

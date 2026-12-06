@@ -99,43 +99,43 @@
         </select>
       </label>
 
-      <div class="actions">
+      <!-- The scope choices replace the action row instead of floating over
+           it: a popup anchored to a button at the bottom of a scrolling dialog
+           could be clipped or land outside the viewport. -->
+      <div v-if="saveMenuOpen" class="scope-choices">
+        <p class="scope-question">{{ t('Save this event, or every event in the series?') }}</p>
+        <button :disabled="saving" @click="saveWithScope('this')">{{ t('Save this event only') }}</button>
+        <button :disabled="saving" @click="saveWithScope('following')">{{ t('Save this and following events') }}</button>
+        <button :disabled="saving" @click="saveWithScope('all')">{{ t('Save all events') }}</button>
+        <button :disabled="saving" class="scope-cancel" @click="saveMenuOpen = false">{{ t('Cancel') }}</button>
+      </div>
+
+      <div v-else-if="deleteMenuOpen" class="scope-choices">
+        <p class="scope-question">{{ t('Delete which events?') }}</p>
+        <button class="danger" :disabled="saving" @click="handleDeleteOccurrence">{{ t('Delete this event') }}</button>
+        <button class="danger" :disabled="saving" @click="handleDeleteFollowing">{{ t('Delete this and following events') }}</button>
+        <button class="danger" :disabled="saving" @click="handleDelete">{{ t('Delete all events') }}</button>
+        <button :disabled="saving" class="scope-cancel" @click="deleteMenuOpen = false">{{ t('Cancel') }}</button>
+      </div>
+
+      <div v-else class="actions">
         <template v-if="!isNew">
-          <button v-if="!event?.seriesUid" class="danger" :disabled="saving" @click="handleDelete">{{ t('Delete') }}</button>
-          <!-- A series needs three answers, not two: one occurrence, this one
-               and everything after it, or the whole series. -->
-          <div v-else class="popup-menu-wrap">
-            <button
-              class="danger"
-              :disabled="saving"
-              aria-haspopup="true"
-              :aria-expanded="deleteMenuOpen"
-              @click="deleteMenuOpen = !deleteMenuOpen"
-            >{{ t('Delete…') }}</button>
-            <div v-if="deleteMenuOpen" class="popup-menu" role="menu">
-              <button role="menuitem" :disabled="saving" @click="handleDeleteOccurrence">{{ t('Delete this event') }}</button>
-              <button role="menuitem" :disabled="saving" @click="handleDeleteFollowing">{{ t('Delete this and following events') }}</button>
-              <button role="menuitem" :disabled="saving" @click="handleDelete">{{ t('Delete all events') }}</button>
-            </div>
-          </div>
+          <button
+            v-if="!event?.seriesUid"
+            class="danger"
+            :disabled="saving"
+            @click="handleDelete"
+          >{{ t('Delete') }}</button>
+          <button
+            v-else
+            class="danger"
+            :disabled="saving"
+            @click="deleteMenuOpen = true"
+          >{{ t('Delete') }}</button>
         </template>
         <span class="spacer" />
         <button :disabled="saving" @click="$emit('close')">{{ t('Cancel') }}</button>
-        <div v-if="isSeriesEvent" class="popup-menu-wrap">
-          <button
-            class="primary"
-            :disabled="saving"
-            aria-haspopup="true"
-            :aria-expanded="saveMenuOpen"
-            @click="saveMenuOpen = !saveMenuOpen"
-          >{{ saving ? t('Saving…') : t('Save…') }}</button>
-          <div v-if="saveMenuOpen" class="popup-menu" role="menu">
-            <button role="menuitem" :disabled="saving" @click="saveWithScope('this')">{{ t('Save this event only') }}</button>
-            <button role="menuitem" :disabled="saving" @click="saveWithScope('following')">{{ t('Save this and following events') }}</button>
-            <button role="menuitem" :disabled="saving" @click="saveWithScope('all')">{{ t('Save all events') }}</button>
-          </div>
-        </div>
-        <button v-else class="primary" :disabled="saving" @click="handleSave">{{ saving ? t('Saving…') : t('Save') }}</button>
+        <button class="primary" :disabled="saving" @click="handleSave">{{ saving ? t('Saving…') : t('Save') }}</button>
       </div>
 
       <p v-if="saveError" class="error-msg">{{ saveError }}</p>
@@ -387,8 +387,12 @@ function handleDeleteFollowing() {
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
   display: flex;
-  align-items: center;
+  /* flex-start plus margin:auto on the dialog: centred when it fits, scrollable
+     from the top when it does not, instead of being cut at both ends. */
+  align-items: flex-start;
   justify-content: center;
+  padding: 1rem;
+  overflow-y: auto;
   z-index: 1000;
 }
 
@@ -475,35 +479,32 @@ textarea {
   flex: 1;
 }
 
-.popup-menu-wrap {
-  position: relative;
-}
-
-.popup-menu {
-  position: absolute;
-  bottom: calc(100% + 0.35rem);
-  left: 0;
-  z-index: 10;
+.scope-choices {
   display: flex;
   flex-direction: column;
-  min-width: 15rem;
-  padding: 0.25rem;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+  padding: 0.75rem;
   border: 1px solid var(--oc-role-outline-variant, #ddd);
   border-radius: 6px;
-  background: var(--oc-role-surface, #fff);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  background: var(--oc-role-surface-container, #f7f7f7);
 }
 
-.popup-menu button {
+.scope-choices .scope-question {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+}
+
+.scope-choices button {
+  width: 100%;
   justify-content: flex-start;
   text-align: left;
-  background: transparent;
-  border: none;
-  color: var(--oc-role-on-surface, #1a1a1a);
 }
 
-.popup-menu button:hover {
-  background: var(--oc-role-surface-container, #f0f0f0);
+.scope-choices .scope-cancel {
+  background: transparent;
+  border: none;
+  color: var(--oc-role-on-surface-variant, #555);
 }
 
 button {
@@ -595,7 +596,6 @@ button.danger:hover {
 }
 
 .event-dialog {
-  max-height: 90vh;
-  overflow-y: auto;
+  margin: auto;
 }
 </style>

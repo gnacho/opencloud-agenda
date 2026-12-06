@@ -124,6 +124,18 @@
       @close="subscriptionDialogOpen = false"
     />
 
+    <!-- A move or resize of an event in a series needs a scope, like saving -->
+    <div v-if="movePrompt" class="scope-overlay">
+      <div class="scope-dialog" role="dialog" aria-modal="true">
+        <h3>{{ t('Move event') }}</h3>
+        <p>{{ t('Apply this change to every event of the series?') }}</p>
+        <button @click="applyMoveScope('this')">{{ t('This event') }}</button>
+        <button @click="applyMoveScope('following')">{{ t('This and following events') }}</button>
+        <button @click="applyMoveScope('all')">{{ t('All events') }}</button>
+        <button class="scope-cancel" @click="cancelMoveScope">{{ t('Cancel') }}</button>
+      </div>
+    </div>
+
     <!-- Event dialog -->
     <EventDialog
       v-if="dialogOpen"
@@ -509,6 +521,10 @@ const calendarOptions = computed<CalendarOptions>(() => ({
       end: info.event.end ?? new Date(info.event.start!.getTime() + 3600 * 1000),
       allDay: info.event.allDay,
     }
+    if (ev.seriesUid) {
+      promptMoveScope(updated, () => info.revert())
+      return
+    }
     try {
       await updateEvent(updated)
     } catch (e: unknown) {
@@ -523,6 +539,10 @@ const calendarOptions = computed<CalendarOptions>(() => ({
       start: info.event.start!,
       end: info.event.end!,
       allDay: info.event.allDay,
+    }
+    if (ev.seriesUid) {
+      promptMoveScope(updated, () => info.revert())
+      return
     }
     try {
       await updateEvent(updated)
@@ -545,6 +565,34 @@ const calendarOptions = computed<CalendarOptions>(() => ({
     hour12: false,
   },
 }))
+
+// --- move/resize scope ---
+// Dragging an event of a series used to rewrite the whole series. Ask first,
+// the same way saving and deleting do.
+const movePrompt = ref<{ event: CalendarEvent; revert: () => void } | null>(null)
+
+function promptMoveScope(event: CalendarEvent, revert: () => void) {
+  movePrompt.value = { event, revert }
+}
+
+async function applyMoveScope(scope: 'this' | 'following' | 'all') {
+  const pending = movePrompt.value
+  if (!pending) return
+  movePrompt.value = null
+  try {
+    if (scope === 'this') await updateInstance(pending.event)
+    else if (scope === 'following') await updateSeriesFrom(pending.event)
+    else await updateEvent(pending.event)
+  } catch (e: unknown) {
+    pending.revert()
+    alert(e instanceof Error ? e.message : String(e))
+  }
+}
+
+function cancelMoveScope() {
+  movePrompt.value?.revert()
+  movePrompt.value = null
+}
 
 // --- handlers ---
 // The dialog stays open until the server confirms: closing it before the await
@@ -1061,6 +1109,50 @@ watch(calendars, () => {
 :deep(.fc-icon-plus::before)  { content: '+' !important; }
 :deep(.fc-icon-x::before)     { content: '×' !important; }
 
+
+.scope-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.scope-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: 360px;
+  max-width: 95vw;
+  padding: 1.25rem;
+  border-radius: 8px;
+  background: var(--oc-role-surface, #fff);
+  color: var(--oc-role-on-surface, #1a1a1a);
+  box-shadow: 0 4px 32px rgba(0, 0, 0, 0.35);
+}
+
+.scope-dialog h3 {
+  margin: 0;
+}
+
+.scope-dialog p {
+  margin: 0 0 0.5rem;
+}
+
+.scope-dialog button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.scope-dialog .scope-cancel {
+  background: transparent;
+  border: none;
+  color: var(--oc-role-on-surface-variant, #555);
+}
 </style>
 
 <!-- Not scoped: the tooltip is mounted on <body>, outside this component's subtree. -->
