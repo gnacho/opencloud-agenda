@@ -15,6 +15,9 @@ export interface CalendarEvent {
   calendarHref: string // full URL of the .ics resource
   etag?: string
   rrule?: string
+  // Original start of an occurrence (its RECURRENCE-ID): differs from `start`
+  // when the occurrence was moved. EXDATE and overrides are keyed on it.
+  recurrenceId?: Date
 }
 
 export interface Calendar {
@@ -337,6 +340,7 @@ export function parseEvents(
             rrule: rruleStr,
             calendarHref,
             etag,
+            recurrenceId: next.toJSDate(),
           })
         }
       } else {
@@ -364,6 +368,159 @@ export function parseEvents(
   }
 
   return results
+}
+
+// ---------- editing a recurring series ----------
+
+/** Shift a date or date-time by `ms`, keeping its zone and DATE-ness. */
+function shiftTime(t: ICAL.Time, ms: number): ICAL.Time {
+  const c = t.clone()
+  if (t.isDate) {
+    c.adjust(Math.round(ms / 86_400_000), 0, 0, 0)
+  } else {
+    c.adjust(0, 0, 0, Math.round(ms / 1000))
+  }
+  return c
+}
+
+export interface SeriesFields {
+  title: string
+  description?: string
+  location?: string
+  start: Date
+  end: Date
+  allDay: boolean
+  rrule?: string
+}
+
+/**
+ * Apply an edit made on one occurrence to its series.
+ *
+ * `originalStart` is the start of the occurrence as it was loaded. The series
+ * master moves by the same offset the user moved the occurrence; its own
+ * DTSTART is not replaced by the occurrence's. Writing the occurrence start
+ * into the master (the previous behaviour) made the series begin at the
+ * occurrence that was edited, so renaming the tenth meeting of a weekly
+ * series erased the nine before it. EXDATEs and the RECURRENCE-IDs of
+ * overrides move with the series so they keep pointing at their instances.
+ *
+ * Times keep their TZID: the previous code put a UTC value under the old
+ * TZID parameter ("DTSTART;TZID=Europe/Madrid:20260302T090000Z"), which RFC
+ * 5545 forbids and other parsers reject.
+ */
+export function patchSeriesIcs(
+  existingIcs: string,
+  seriesUid: string,
+  fields: SeriesFields,
+  originalStart?: Date,
+): string {
+  const comp = new ICAL.Component(ICAL.parse(existingIcs))
+  const vevent = editableEvent(comp, seriesUid)
+  if (!vevent) throw new Error('No VEVENT found in calendar data')
+
+  vevent.updatePropertyWithValue('summary', fields.title)
+  vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true))
+  for (const [name, value] of [['description', fields.description], ['location', fields.location]] as const) {
+    if (value) vevent.updatePropertyWithValue(name, value)
+    else vevent.removeProperty(name)
+  }
+
+  const startProp = vevent.getFirstProperty('dtstart')
+  const masterStart = startProp?.getFirstValue() as ICAL.Time | undefined
+  if (startProp && masterStart) {
+    const from = originalStart ?? masterStart.toJSDate()
+    const delta = fields.start.getTime() - from.getTime()
+    const duration = fields.end.getTime() - fields.start.getTime()
+    const masterEnd = new ICAL.Event(vevent).endDate
+    const oldDuration = masterEnd ? masterEnd.toJSDate().getTime() - masterStart.toJSDate().getTime() : duration
+
+    if (fields.allDay !== masterStart.isDate) {
+      // Switching between all-day and timed: rewrite both dates, as a single
+      // event edit does. EXDATEs of the old kind can no longer match, so they
+      // go with it.
+      const newStart = new Date(masterStart.toJSDate().getTime() + delta)
+      const newEnd = new Date(newStart.getTime() + duration)
+      const zone = fields.allDay ? '' : userTimeZone()
+      const usesZone = zone !== '' && zone !== 'UTC'
+      vevent.removeProperty('duration')
+      vevent.removeAllProperties('exdate')
+      if (fields.allDay) {
+        setDateProperty(vevent, 'dtstart', ICAL.Time.fromDateString(localDateStamp(newStart)))
+        setDateProperty(vevent, 'dtend', ICAL.Time.fromDateString(localDateStamp(newEnd)))
+      } else if (usesZone) {
+        ensureVTimeZone(comp, zone)
+        setDateProperty(vevent, 'dtstart', floatingTime(localCompact(zone, newStart.getTime())), zone)
+        setDateProperty(vevent, 'dtend', floatingTime(localCompact(zone, newEnd.getTime())), zone)
+      } else {
+        setDateProperty(vevent, 'dtstart', ICAL.Time.fromJSDate(newStart, true))
+        setDateProperty(vevent, 'dtend', ICAL.Time.fromJSDate(newEnd, true))
+      }
+    } else if (delta !== 0 || duration !== oldDuration) {
+      const newStart = shiftTime(masterStart, delta)
+      startProp.setValue(newStart) // keeps TZID / VALUE=DATE
+      const endProp = vevent.getFirstProperty('dtend')
+      if (endProp) {
+        endProp.setValue(shiftTime(newStart, duration))
+      } else if (vevent.getFirstProperty('duration')) {
+        vevent.updatePropertyWithValue('duration', ICAL.Duration.fromSeconds(Math.round(duration / 1000)))
+      }
+      if (delta !== 0) {
+        for (const ex of vevent.getAllProperties('exdate')) {
+          ex.setValues(ex.getValues().map((v: ICAL.Time) => shiftTime(v, delta)))
+        }
+        for (const override of comp.getAllSubcomponents('vevent')) {
+          const rid = override.getFirstProperty('recurrence-id')
+          if (rid && override.getFirstPropertyValue('uid') === vevent.getFirstPropertyValue('uid')) {
+            rid.setValue(shiftTime(rid.getFirstValue() as ICAL.Time, delta))
+          }
+        }
+      }
+    }
+  }
+
+  if (fields.rrule) {
+    vevent.updatePropertyWithValue('rrule', ICAL.Recur.fromString(fields.rrule))
+  } else if (fields.rrule === '') {
+    vevent.removeProperty('rrule')
+  }
+  if (vevent.getFirstProperty('last-modified')) {
+    vevent.updatePropertyWithValue('last-modified', ICAL.Time.fromJSDate(new Date(), true))
+  }
+  return comp.toString()
+}
+
+/**
+ * Remove one occurrence from a series: an EXDATE on the master for the
+ * occurrence's original start (its RECURRENCE-ID, not where it was moved to)
+ * and, if the occurrence had been edited, its override VEVENT. Keying the
+ * EXDATE on the moved start (the previous behaviour) left a moved occurrence
+ * in place and wrote an EXDATE matching no instance.
+ */
+export function excludeOccurrenceIcs(
+  existingIcs: string,
+  seriesUid: string,
+  recurrenceId: Date,
+  allDay: boolean,
+): string {
+  const comp = new ICAL.Component(ICAL.parse(existingIcs))
+  const vevent = editableEvent(comp, seriesUid)
+  if (!vevent) throw new Error('No VEVENT found in calendar data')
+  const uid = vevent.getFirstPropertyValue('uid')
+
+  for (const override of comp.getAllSubcomponents('vevent')) {
+    const rid = override.getFirstPropertyValue('recurrence-id') as ICAL.Time | null
+    if (!rid || override.getFirstPropertyValue('uid') !== uid) continue
+    const same = rid.isDate || allDay
+      ? localDateStamp(rid.toJSDate()) === localDateStamp(recurrenceId)
+      : rid.toJSDate().getTime() === recurrenceId.getTime()
+    if (same) comp.removeSubcomponent(override)
+  }
+
+  const exdate = allDay
+    ? ICAL.Time.fromDateString(localDateStamp(recurrenceId))
+    : ICAL.Time.fromJSDate(recurrenceId, true)
+  vevent.addPropertyWithValue('exdate', exdate)
+  return comp.toString()
 }
 
 // ---------- CalDAV client ----------
@@ -439,6 +596,7 @@ export class CalDavClient {
     <displayname/>
     <cs:getctag/>
     <oc:calendar-color/>
+    <x:calendar-color xmlns:x="http://apple.com/ns/ical/"/>
     <c:supported-calendar-component-set/>
   </prop>
 </propfind>`
@@ -501,7 +659,9 @@ export class CalDavClient {
     for (const response of responses) {
       const rawHref = getTagText(response, 'href')
       const href = rawHref && resolveHref(rawHref, calendarHref, scope)
-      if (!href || !href.endsWith('.ics')) continue
+      // Any member of the collection, whatever its name: other clients do not
+      // always end object names in .ics, and those events used to be skipped.
+      if (!href || href === scope) continue
 
       const etag = getTagText(response, 'getetag').replace(/"/g, '')
       const icsData = getTagText(response, 'calendar-data')
@@ -519,7 +679,8 @@ export class CalDavClient {
   // causing spurious 412s. If-Match is still used on DELETE where it matters most.
   async saveEvent(event: CalendarEvent): Promise<string | undefined> {
     const ics = buildIcs(event)
-    const res = await this.request('PUT', event.calendarHref, ics)
+    // A new event never replaces an object that already sits at that name.
+    const res = await this.request('PUT', event.calendarHref, ics, { 'If-None-Match': '*' })
     return res.headers.get('ETag')?.replace(/"/g, '') ?? undefined
   }
 
@@ -529,98 +690,69 @@ export class CalDavClient {
   // read from the old location and written to the new one.
   async updateEvent(sourceHref: string, event: CalendarEvent): Promise<string | undefined> {
     let existing: string | undefined
+    let etag: string | null = null
     try {
-      existing = await (await this.request('GET', sourceHref)).text()
+      const got = await this.request('GET', sourceHref)
+      etag = got.headers.get('ETag')
+      existing = await got.text()
     } catch {
       // Nothing readable to merge with (moved or deleted elsewhere): create.
       existing = undefined
     }
     const body = existing === undefined ? buildIcs(event) : mergeIcs(existing, event)
-    const res = await this.request('PUT', event.calendarHref, body)
+    const res = await this.request('PUT', event.calendarHref, body, conditionalWrite(sourceHref === event.calendarHref ? etag : null))
     return res.headers.get('ETag')?.replace(/"/g, '') ?? undefined
   }
 
   // MKCALENDAR: create a new calendar collection
   async createCalendar(name: string, color: string): Promise<Calendar> {
     const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'calendar'
-    const href = `${this.baseUrl}${slug}/`
+    // The colour goes in both namespaces: ownCloud's, which this app reads,
+    // and Apple's, which Thunderbird, DAVx5 and iOS read (Radicale stores it
+    // as ICAL:calendar-color).
     const body = `<?xml version="1.0" encoding="utf-8"?>
-<mkcalendar xmlns="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+<mkcalendar xmlns="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:x="http://apple.com/ns/ical/">
   <d:set>
     <d:prop>
       <d:displayname>${escapeXml(name.trim())}</d:displayname>
       <oc:calendar-color>${escapeXml(color)}</oc:calendar-color>
+      <x:calendar-color>${escapeXml(color)}</x:calendar-color>
     </d:prop>
   </d:set>
 </mkcalendar>`
-    await this.request('MKCALENDAR', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
+    // Two calendars whose names slug alike ("Trabajo", "trabajo!") or any
+    // non-Latin name (which slugs to "calendar") used to fail on the second
+    // one: the collection exists (405). Retry once under a suffixed name.
+    let href = `${this.baseUrl}${slug}/`
+    try {
+      await this.request('MKCALENDAR', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
+    } catch (e) {
+      if (!(e instanceof Error && /\b405\b/.test(e.message))) throw e
+      href = `${this.baseUrl}${slug}-${Math.random().toString(36).slice(2, 8)}/`
+      await this.request('MKCALENDAR', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
+    }
     return { href, displayName: name.trim(), color }
   }
 
-  // GET + patch fields + PUT back — preserves properties we don't explicitly overwrite.
-  // Used when editing a recurring event series.
+  // Edit a recurring series from one of its occurrences: GET, patch the master
+  // (see patchSeriesIcs), PUT back with If-Match so a change made meanwhile on
+  // another device is not overwritten (412 instead).
   async patchRecurringEvent(
     href: string,
-    fields: {
-      title: string
-      description?: string
-      location?: string
-      start?: Date
-      end?: Date
-      allDay?: boolean
-      rrule?: string
-    },
+    seriesUid: string,
+    fields: SeriesFields,
+    originalStart?: Date,
   ): Promise<string | undefined> {
     const getRes = await this.request('GET', href)
+    const etag = getRes.headers.get('ETag')
     const icsText = await getRes.text()
-
-    let jcal: unknown
+    let modifiedIcs: string
     try {
-      jcal = ICAL.parse(icsText)
+      modifiedIcs = patchSeriesIcs(icsText, seriesUid, fields, originalStart)
     } catch {
       throw new Error('Failed to parse existing calendar data')
     }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const comp = new ICAL.Component(jcal as any)
-    const vevent = comp.getFirstSubcomponent('vevent')
-    if (!vevent) throw new Error('No VEVENT found in calendar data')
-
-    vevent.updatePropertyWithValue('summary', fields.title)
-    vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true))
-
-    if (fields.description) {
-      vevent.updatePropertyWithValue('description', fields.description)
-    } else {
-      vevent.removeProperty('description')
-    }
-    if (fields.location) {
-      vevent.updatePropertyWithValue('location', fields.location)
-    } else {
-      vevent.removeProperty('location')
-    }
-
-    if (fields.start !== undefined && fields.end !== undefined) {
-      if (fields.allDay) {
-        const fmtDate = (d: Date) =>
-          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-        vevent.updatePropertyWithValue('dtstart', ICAL.Time.fromDateString(fmtDate(fields.start)))
-        vevent.updatePropertyWithValue('dtend', ICAL.Time.fromDateString(fmtDate(fields.end)))
-      } else {
-        vevent.updatePropertyWithValue('dtstart', ICAL.Time.fromJSDate(fields.start, true))
-        vevent.updatePropertyWithValue('dtend', ICAL.Time.fromJSDate(fields.end, true))
-      }
-    }
-
-    if (fields.rrule) {
-      vevent.updatePropertyWithValue('rrule', ICAL.Recur.fromString(fields.rrule))
-    } else if (fields.rrule === '') {
-      vevent.removeProperty('rrule')
-    }
-    // fields.rrule === undefined → leave RRULE unchanged
-
-    const modifiedIcs = comp.toString()
-    const putRes = await this.request('PUT', href, modifiedIcs)
+    const putRes = await this.request('PUT', href, modifiedIcs, conditionalWrite(etag))
     return putRes.headers.get('ETag')?.replace(/"/g, '') ?? undefined
   }
 
@@ -649,36 +781,26 @@ export class CalDavClient {
     await this.request('DELETE', event.calendarHref, undefined, headers)
   }
 
-  // Add EXDATE to master ICS to exclude a single occurrence without touching the rest of the series.
-  async deleteOccurrence(href: string, occurrenceStart: Date, allDay: boolean): Promise<void> {
+  // Remove a single occurrence (see excludeOccurrenceIcs), conditionally.
+  async deleteOccurrence(href: string, event: CalendarEvent): Promise<void> {
     const getRes = await this.request('GET', href)
+    const etag = getRes.headers.get('ETag')
     const icsText = await getRes.text()
-
-    let jcal: unknown
+    let modifiedIcs: string
     try {
-      jcal = ICAL.parse(icsText)
+      modifiedIcs = excludeOccurrenceIcs(
+        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start, event.allDay,
+      )
     } catch {
       throw new Error('Failed to parse existing calendar data')
     }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const comp = new ICAL.Component(jcal as any)
-    const vevent = comp.getFirstSubcomponent('vevent')
-    if (!vevent) throw new Error('No VEVENT found in calendar data')
-
-    let exdate: ICAL.Time
-    if (allDay) {
-      const y = occurrenceStart.getFullYear()
-      const m = String(occurrenceStart.getMonth() + 1).padStart(2, '0')
-      const d = String(occurrenceStart.getDate()).padStart(2, '0')
-      exdate = ICAL.Time.fromDateString(`${y}-${m}-${d}`)
-    } else {
-      exdate = ICAL.Time.fromJSDate(occurrenceStart, true)
-    }
-
-    vevent.addPropertyWithValue('exdate', exdate)
-
-    const modifiedIcs = comp.toString()
-    await this.request('PUT', href, modifiedIcs)
+    await this.request('PUT', href, modifiedIcs, conditionalWrite(etag))
   }
+}
+
+// If-Match with the ETag the server sent with the GET the edit is based on.
+// It is the same resource read moments before, so its ETag is exactly what the
+// server compares against (unlike an ETag remembered from an earlier REPORT).
+function conditionalWrite(etag: string | null): Record<string, string> {
+  return etag ? { 'If-Match': etag } : {}
 }
