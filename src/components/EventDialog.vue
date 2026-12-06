@@ -101,8 +101,23 @@
 
       <div class="actions">
         <template v-if="!isNew">
-          <button v-if="event?.seriesUid" class="danger" :disabled="saving" @click="handleDeleteOccurrence">{{ t('Delete occurrence') }}</button>
-          <button class="danger" :disabled="saving" @click="handleDelete">{{ event?.seriesUid ? t('Delete series') : t('Delete') }}</button>
+          <button v-if="!event?.seriesUid" class="danger" :disabled="saving" @click="handleDelete">{{ t('Delete') }}</button>
+          <!-- A series needs three answers, not two: one occurrence, this one
+               and everything after it, or the whole series. -->
+          <div v-else class="delete-menu-wrap">
+            <button
+              class="danger"
+              :disabled="saving"
+              aria-haspopup="true"
+              :aria-expanded="deleteMenuOpen"
+              @click="deleteMenuOpen = !deleteMenuOpen"
+            >{{ t('Delete…') }}</button>
+            <div v-if="deleteMenuOpen" class="delete-menu" role="menu">
+              <button role="menuitem" :disabled="saving" @click="handleDeleteOccurrence">{{ t('Delete this event') }}</button>
+              <button role="menuitem" :disabled="saving" @click="handleDeleteFollowing">{{ t('Delete this and following events') }}</button>
+              <button role="menuitem" :disabled="saving" @click="handleDelete">{{ t('Delete all events') }}</button>
+            </div>
+          </div>
         </template>
         <span class="spacer" />
         <button :disabled="saving" @click="$emit('close')">{{ t('Cancel') }}</button>
@@ -115,7 +130,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed } from 'vue'
+import { reactive, ref, computed, watch } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import { newEventHref } from '@/services/caldav'
 import type { Calendar, CalendarEvent } from '@/services/caldav'
@@ -144,10 +159,14 @@ const emit = defineEmits<{
   (e: 'update', event: CalendarEvent): void
   (e: 'delete', event: CalendarEvent): void
   (e: 'delete-occurrence', event: CalendarEvent): void
+  (e: 'delete-following', event: CalendarEvent): void
   (e: 'close'): void
 }>()
 
 const isNew = computed(() => !props.event)
+// The delete menu is per dialog: opening another event must not inherit it.
+const deleteMenuOpen = ref(false)
+watch(() => props.event, () => { deleteMenuOpen.value = false })
 
 const weekDayLabels: Record<string, string> = {
   MO: t('Mo'), TU: t('Tu'), WE: t('We'), TH: t('Th'),
@@ -307,6 +326,10 @@ function handleDelete() {
 function handleDeleteOccurrence() {
   if (props.event) emit('delete-occurrence', props.event)
 }
+
+function handleDeleteFollowing() {
+  if (props.event) emit('delete-following', props.event)
+}
 </script>
 
 <style scoped>
@@ -401,6 +424,37 @@ textarea {
 
 .spacer {
   flex: 1;
+}
+
+.delete-menu-wrap {
+  position: relative;
+}
+
+.delete-menu {
+  position: absolute;
+  bottom: calc(100% + 0.35rem);
+  left: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 15rem;
+  padding: 0.25rem;
+  border: 1px solid var(--oc-role-outline-variant, #ddd);
+  border-radius: 6px;
+  background: var(--oc-role-surface, #fff);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+.delete-menu button {
+  justify-content: flex-start;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--oc-role-on-surface, #1a1a1a);
+}
+
+.delete-menu button:hover {
+  background: var(--oc-role-surface-container, #f0f0f0);
 }
 
 button {

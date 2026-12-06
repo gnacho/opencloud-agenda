@@ -253,6 +253,18 @@ export function useCalendar() {
       .map(e => e.seriesUid === event.seriesUid ? { ...e, etag: undefined } : e)
   }
 
+  async function deleteSeriesFrom(event: CalendarEvent): Promise<void> {
+    const c = await getClient()
+    await c.deleteSeriesFrom(event.calendarHref, event)
+    // Everything from this occurrence on is gone (the series ends before it, or
+    // the object was deleted when it was the first instance). The occurrences
+    // that stay keep their ETag cleared: the master ICS changed under them.
+    const cutoff = (event.recurrenceId ?? event.start).getTime()
+    events.value = events.value
+      .filter(e => e.seriesUid !== event.seriesUid || (e.recurrenceId ?? e.start).getTime() < cutoff)
+      .map(e => e.seriesUid === event.seriesUid ? { ...e, etag: undefined } : e)
+  }
+
   // Load on mount and re-load when user or token changes.
   // immediate:true replaces the onMounted call in CalendarView so there is
   // exactly one initialisation path and no concurrent getAppToken() calls.
@@ -290,6 +302,7 @@ export function useCalendar() {
     updateEvent,
     deleteEvent,
     deleteOccurrence,
+    deleteSeriesFrom,
     renameCalendar,
   }
 }
