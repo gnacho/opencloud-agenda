@@ -40,3 +40,13 @@ jobs:
 
       - name: Test ICS proxy
         run: pnpm test:proxy
+
+      # Until now CI never built, so a build that only breaks under the bundler
+      # reached a release unseen. That is not hypothetical: the update check
+      # shipped reading a data: URI Vite had inlined, which no test in src/ can
+      # see because the tests do not run the bundler.
+      - name: Build
+        run: pnpm build
+
+      - name: Check the built bundle
+        run: pnpm verify:bundle

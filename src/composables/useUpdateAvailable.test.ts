@@ -40,6 +40,63 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+/**
+ * A fetch double that records the URL it was asked for.
+ *
+ * The shared `manifest()` helper takes no parameters, so TypeScript types its
+ * recorded calls as empty tuples and indexing them does not compile.
+ */
+function capturingFetch(body: unknown) {
+  const urls: string[] = []
+  const fetchImpl = vi.fn((input: RequestInfo | URL) => {
+    urls.push(String(input))
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(body) } as unknown as Response)
+  })
+  return { fetchImpl, urls }
+}
+
+describe('the URL it asks for when nobody passes one', () => {
+  // Every other test in this file injects `manifestUrl`, which is exactly how
+  // the production path went untested and shipped broken: Vite resolved
+  // `new URL('../manifest.json', import.meta.url)` at build time into a data
+  // URI holding a frozen copy of src/manifest.json, so the deployed app
+  // reported version 2.12.0 while the server was serving 2.15.0 and the banner
+  // could never appear.
+  //
+  // These assert the contract. They cannot catch the bug itself - it is created
+  // by the bundler, which the tests do not run - so `scripts/verify-bundle.mjs`
+  // checks the built output for the data URI and CI runs it after the build.
+
+  it('asks the server for a file called manifest.json', async () => {
+    const { fetchImpl, urls } = capturingFetch(v('2.14.3', 'js/a.mjs'))
+    await readSignature({ fetchImpl })
+
+    expect(urls[0].endsWith('manifest.json')).toBe(true)
+  })
+
+  it('does not ask for a copy baked into the bundle', async () => {
+    const { fetchImpl, urls } = capturingFetch(v('2.14.3', 'js/a.mjs'))
+    await readSignature({ fetchImpl })
+
+    // A data: URI never reaches the network, so the check would be comparing
+    // the build against itself forever and would always agree.
+    expect(urls[0]).not.toMatch(/^data:/)
+  })
+
+  it('looks one level up from the chunk, where OpenCloud puts the manifest', async () => {
+    const { fetchImpl, urls } = capturingFetch(v('2.14.3', 'js/a.mjs'))
+    await readSignature({ fetchImpl })
+
+    // The chunk is served from <app>/js/, so the manifest is in the parent
+    // directory. Resolved against this module's own URL, which under the test
+    // runner is the source file rather than a built chunk - hence asserting the
+    // shape of the resolution rather than a literal path.
+    const url = new URL(urls[0])
+    expect(url.pathname.endsWith('/manifest.json')).toBe(true)
+    expect(url.pathname.split('/').at(-2)).not.toBe('js')
+  })
+})
+
 describe('readSignature - what the server is serving', () => {
   it('asks the browser not to answer from its own cache', async () => {
     const fetchImpl = manifest(v('2.14.3', 'js/remoteEntry-DlmhBFzi.mjs'))
