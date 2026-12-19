@@ -84,24 +84,24 @@
 
       <label v-if="form.repeatFreq !== 'NONE'" class="row repeat-interval">
         {{ t('Every') }}
-        <input type="number" v-model.number="form.repeatInterval" min="1" max="99" class="count-input" @change="markRecurrenceEdited" />
+        <input v-model.number="form.repeatInterval" type="number" min="1" max="99" class="count-input" @change="markRecurrenceEdited" />
         {{ intervalUnitLabel }}
       </label>
 
       <div v-if="form.repeatFreq === 'MONTHLY'" class="repeat-monthly">
         <label class="row">
-          <input type="radio" v-model="form.monthlyType" value="DAYOFMONTH" @change="markRecurrenceEdited" />
+          <input v-model="form.monthlyType" type="radio" value="DAYOFMONTH" @change="markRecurrenceEdited" />
           {{ t('On day') }} {{ autoMonthDay }}
         </label>
         <label class="row">
-          <input type="radio" v-model="form.monthlyType" value="NTHWEEKDAY" @change="markRecurrenceEdited" />
+          <input v-model="form.monthlyType" type="radio" value="NTHWEEKDAY" @change="markRecurrenceEdited" />
           {{ t('On the') }} {{ autoNthWeekdayLabel }}
         </label>
       </div>
 
       <div v-if="form.repeatFreq === 'WEEKLY'" class="repeat-days">
         <label v-for="(label, day) in weekDayLabels" :key="day" class="day-label">
-          <input type="checkbox" :value="day" v-model="form.repeatDays" @change="markRecurrenceEdited" />
+          <input v-model="form.repeatDays" type="checkbox" :value="day" @change="markRecurrenceEdited" />
           {{ label }}
         </label>
       </div>
@@ -116,10 +116,10 @@
           </select>
         </label>
         <label v-if="form.repeatEndType === 'COUNT'" class="row">
-          <input type="number" v-model.number="form.repeatCount" min="1" max="999" class="count-input" @change="markRecurrenceEdited" />
+          <input v-model.number="form.repeatCount" type="number" min="1" max="999" class="count-input" @change="markRecurrenceEdited" />
           {{ t('times') }}
         </label>
-        <input v-if="form.repeatEndType === 'UNTIL'" type="date" v-model="form.repeatUntil" @change="markRecurrenceEdited" />
+        <input v-if="form.repeatEndType === 'UNTIL'" v-model="form.repeatUntil" type="date" @change="markRecurrenceEdited" />
       </div>
 
       <!-- Reminder - hidden when editing a recurring series: the series edit
@@ -195,7 +195,6 @@ import type { Calendar, CalendarEvent, Attendee } from '@/services/caldav'
 import { useI18n } from '@/composables/useI18n'
 import { useDialogA11y } from '@/composables/useDialogA11y'
 import {
-  DAY_NAMES,
   getNthWeekday,
   parseRrule,
   buildRrule as buildRruleUtil,
@@ -318,7 +317,7 @@ const ORDINALS = [t('1st'), t('2nd'), t('3rd'), t('4th')]
 function nthWeekdayLabel(byday: string): string {
   const m = byday.match(/^(-?\d+)([A-Z]{2})$/)
   if (!m) return byday
-  const n = parseInt(m[1])
+  const n = parseInt(m[1], 10)
   const day = DAY_LABELS[m[2]] ?? m[2]
   const ord = n === -1 ? t('Last') : (ORDINALS[n - 1] ?? `${n}.`)
   return `${ord} ${day}`

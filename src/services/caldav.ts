@@ -305,7 +305,6 @@ function xmlText(xml: string, tag: string): string {
   return m ? m[1].trim() : ''
 }
 
-
 export function buildIcs(event: Omit<CalendarEvent, 'calendarHref' | 'etag'>): string {
   // DTSTAMP always UTC datetime; date-only format for all-day DTSTART/DTEND
   const fmtUtc = (d: Date) => d.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'
@@ -437,7 +436,6 @@ export function mergeIcs(
   existingIcs: string,
   event: Omit<CalendarEvent, 'calendarHref' | 'etag'>,
 ): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let comp: ICAL.Component
   try {
     comp = new ICAL.Component(ICAL.parse(existingIcs))
@@ -516,7 +514,6 @@ export function mergeIcs(
   return comp.toString()
 }
 
-
 // Limits for recurrence expansion. One ical.js iterator step costs roughly
 // 5–10 µs, so the per-event cap alone still let a feed with many
 // FREQ=MINUTELY events from 1900 freeze the tab for minutes. The budget is
@@ -539,7 +536,6 @@ export function parseEvents(
   etag?: string,
   budget: ExpansionBudget = newExpansionBudget(),
 ): CalendarEvent[] {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let jcal: any
   try {
     jcal = ICAL.parse(icsText)
@@ -661,7 +657,6 @@ function normalizePercent(value: unknown): number {
 }
 
 export function parseTasks(icsText: string, calendarHref: string, etag?: string): CalendarTask[] {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let jcal: any
   try {
     jcal = ICAL.parse(icsText)

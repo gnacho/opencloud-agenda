@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:proxy": "node --test deploy/ics-proxy/"
+    "test:proxy": "node --test deploy/ics-proxy/",
+    "lint": "eslint . --max-warnings=0",
+    "lint:fix": "eslint . --fix"
   },
   "dependencies": {
     "@fullcalendar/core": "^6.1.22",
@@ -30,8 +32,10 @@
     "node": ">=22"
   },
   "devDependencies": {
+    "@opencloud-eu/eslint-config": "^9.0.0",
     "@types/node": "^22.20.8",
     "@vitejs/plugin-vue": "6.0.9",
+    "eslint": "^10.17.0",
     "happy-dom": "^21.0.4",
     "typescript": "6.0.3",
     "vite": "^8.4.4",

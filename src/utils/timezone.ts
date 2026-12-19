@@ -14,7 +14,6 @@
 // a single yearly RRULE is emitted, so the definition does not expire.
 
 const MINUTE_MS = 60_000
-const DAY_MS = 24 * 60 * 60 * 1000
 
 /** Years of transitions written when a zone has no stable yearly pattern. */
 const YEARS_BACK = 2

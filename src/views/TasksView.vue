@@ -66,7 +66,7 @@
       v-if="dialogOpen"
       :task="editingTask"
       :calendars="taskCalendars"
-      :activeCalendarHref="activeTaskCalendarHref"
+      :active-calendar-href="activeTaskCalendarHref"
       :saving="saving"
       @save="handleCreate"
       @update="handleUpdate"

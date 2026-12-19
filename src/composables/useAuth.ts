@@ -148,7 +148,9 @@ export function useAuth() {
     if (cached) return cached
 
     const inflight = tokenRequestsInFlight.get(id)
-    if (inflight) return inflight
+    // Awaited rather than returned bare, so two callers share one request
+    // and both see the same resolved token.
+    if (inflight) return await inflight
 
     const promise = (async () => {
       // Only delete expired agenda tokens — avoids revoking valid tokens

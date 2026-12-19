@@ -1,5 +1,5 @@
 <template>
-  <div class="calendar-view" ref="rootEl">
+  <div ref="rootEl" class="calendar-view">
     <!-- Sidebar: calendar list -->
     <aside class="sidebar">
       <div class="sidebar-header">
@@ -71,14 +71,14 @@
           />
           <input
             v-if="renamingHref === cal.href"
-            class="cal-rename-input"
+            ref="renameInputRef"
             v-model="renameValue"
+            class="cal-rename-input"
             :aria-label="labelFor('Rename “%{name}”', cal.displayName)"
             @keydown.enter.stop="commitRename(cal.href)"
             @keydown.escape.stop="renamingHref = null"
             @blur="commitRename(cal.href)"
             @click.stop
-            ref="renameInputRef"
           />
           <!-- A real button, not a span with a click handler: selecting a
                calendar has to work from the keyboard, and F2 is the rename
@@ -233,11 +233,11 @@
     <EventDialog
       v-if="dialogOpen"
       :event="editingEvent"
-      :defaultStart="pendingStart ?? undefined"
-      :defaultEnd="pendingEnd ?? undefined"
-      :defaultAllDay="pendingAllDay ?? undefined"
+      :default-start="pendingStart ?? undefined"
+      :default-end="pendingEnd ?? undefined"
+      :default-all-day="pendingAllDay ?? undefined"
       :calendars="eventCalendars"
-      :activeCalendarHref="activeCalendarHref"
+      :active-calendar-href="activeCalendarHref"
       :saving="saving"
       @save="handleCreate"
       @update="handleUpdate"
@@ -322,7 +322,6 @@ const { showErrorMessage } = useMessages()
 const {
   subscriptions,
   subscriptionEvents,
-  subscriptionErrors,
   fetchingSubscriptions,
   addSubscription,
   removeSubscription,
@@ -1531,7 +1530,6 @@ watch(calendars, () => {
 :deep(.fc-icon-minus::before) { content: '−' !important; }
 :deep(.fc-icon-plus::before)  { content: '+' !important; }
 :deep(.fc-icon-x::before)     { content: '×' !important; }
-
 
 </style>
 

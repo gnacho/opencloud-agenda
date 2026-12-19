@@ -96,7 +96,7 @@ export function useCalendar() {
    */
   async function getMutatingClient(href?: string): Promise<CalDavClient> {
     invalidateEvents(href)
-    return getClient()
+    return await getClient()
   }
 
   async function getClient(): Promise<CalDavClient> {
@@ -119,7 +119,7 @@ export function useCalendar() {
     clearAppToken()
     client = null
     lastLoadedUserId = ''
-    return getClient()
+    return await getClient()
   }
 
   function is401(e: unknown): boolean {
@@ -484,7 +484,6 @@ export function useCalendar() {
     partial: Omit<CalendarTask, 'uid' | 'calendarHref' | 'etag'>,
     calendarHref?: string,
   ): Promise<CalendarTask> {
-    const c = await getClient()
     const uid = uuidv4()
     const href = calendarHref ?? activeTaskCalendarHref.value
       ?? calendars.value.find((cal) => cal.supportsTasks === true)?.href
