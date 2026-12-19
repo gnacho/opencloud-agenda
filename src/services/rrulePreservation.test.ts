@@ -42,7 +42,7 @@ function rruleAfterTitleEdit(original: string): string | undefined {
     endType: parsed.endType,
     count: parsed.count,
     until: parsed.until,
-    startDate: '2026-03-06',
+    startDate: new Date('2026-03-06T09:00:00Z'),
     allDay: false,
   })
   return resolveRrule({ original, rebuilt, recurrenceEdited: false })
