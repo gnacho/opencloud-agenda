@@ -496,7 +496,57 @@ describe('CalDavClient — origin guard', () => {
     ))
     const calendars = await client().listCalendars()
     expect(calendars).toEqual([
-      { href: 'https://cloud.example/caldav/u1/personal/', displayName: 'Cal', color: undefined, ctag: undefined },
+      {
+        href: 'https://cloud.example/caldav/u1/personal/',
+        displayName: 'Cal',
+        color: undefined,
+        ctag: undefined,
+        supportsEvents: true,
+        // No supported-calendar-component-set in this response, so both are
+        // true: RFC 4791 5.2.3 makes "absent" mean "accepts everything".
+        supportsTasks: true,
+      },
+    ])
+  })
+
+  it('assumes every component type when the server advertises no component set', async () => {
+    // RFC 4791 5.2.3: "In the absence of this property, the server MUST accept
+    // all component types, and the client can assume that all component types
+    // are accepted." Defaulting tasks to false would hide the whole task view
+    // on any server that does not advertise the property, Radicale included,
+    // even though the VTODO would have been accepted.
+    fetchMock.mockResolvedValue(new Response(
+      `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+      `<d:response><d:href>/caldav/u1/silent/</d:href><d:propstat><d:prop>` +
+      `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
+      `<d:displayname>Silent</d:displayname>` +
+      `</d:prop></d:propstat></d:response></d:multistatus>`,
+      { status: 207 },
+    ))
+    const [calendar] = await client().listCalendars()
+    expect(calendar.supportsEvents).toBe(true)
+    expect(calendar.supportsTasks).toBe(true)
+  })
+
+  it('distinguishes a task list (VTODO, no VEVENT) from an events calendar', async () => {
+    const cal = (href: string, comps: string) =>
+      `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
+      `<d:displayname>Cal</d:displayname>` +
+      `<c:supported-calendar-component-set>${comps}</c:supported-calendar-component-set>` +
+      `</d:prop></d:propstat></d:response>`
+    fetchMock.mockResolvedValue(new Response(
+      `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+      cal('/caldav/u1/events/', '<c:comp name="VEVENT"/>') +
+      cal('/caldav/u1/tasks/', '<c:comp name="VTODO"/>') +
+      cal('/caldav/u1/both/', '<c:comp name="VEVENT"/><c:comp name="VTODO"/>') +
+      `</d:multistatus>`,
+      { status: 207 },
+    ))
+    const calendars = await client().listCalendars()
+    expect(calendars.map((c) => [c.href, c.supportsEvents, c.supportsTasks])).toEqual([
+      ['https://cloud.example/caldav/u1/events/', true, false],
+      ['https://cloud.example/caldav/u1/tasks/', false, true],
+      ['https://cloud.example/caldav/u1/both/', true, true],
     ])
   })
 })

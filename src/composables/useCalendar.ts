@@ -2,9 +2,11 @@ import { ref, watch } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import {
   CalDavClient,
+  newEventHref,
   paddedRange,
   type Calendar,
   type CalendarEvent,
+  type CalendarTask,
   type SeriesFields,
 } from '@/services/caldav'
 import { useAuth } from './useAuth'
@@ -21,7 +23,10 @@ export function useCalendar() {
   const error = ref<string | null>(null)
   const calendars = ref<Calendar[]>([])
   const events = ref<CalendarEvent[]>([])
+  const tasks = ref<CalendarTask[]>([])
+  const tasksLoading = ref(false)
   const activeCalendarHref = ref<string | null>(null)
+  const activeTaskCalendarHref = ref<string | null>(null)
   const hiddenCalendars = ref<Set<string>>(new Set())
 
   function toggleCalendar(href: string) {
@@ -45,10 +50,12 @@ export function useCalendar() {
   // id always wins, regardless of timing.
   let calendarsLoadId = 0
   let eventsLoadId = 0
+  let tasksLoadId = 0
   // In-flight CalDAV loads are aborted when a newer load supersedes them or on
   // user switch, so stale responses cannot even reach the parsing stage.
   let calendarsAborter: AbortController | null = null
   let eventsAborter: AbortController | null = null
+  let tasksAborter: AbortController | null = null
 
   // current view range (set by CalendarView whenever the FC view changes)
   const viewStart = ref<Date>(new Date())
@@ -144,8 +151,14 @@ export function useCalendar() {
         if (mySession !== session || id !== calendarsLoadId) return
         calendars.value = list
       }
-      if (calendars.value.length && !activeCalendarHref.value) {
-        activeCalendarHref.value = calendars.value[0].href
+      if (calendars.value.length) {
+        // Default each view to the first collection that actually serves it.
+        if (!activeCalendarHref.value) {
+          activeCalendarHref.value = calendars.value.find((cal) => cal.supportsEvents !== false)?.href ?? null
+        }
+        if (!activeTaskCalendarHref.value) {
+          activeTaskCalendarHref.value = calendars.value.find((cal) => cal.supportsTasks === true)?.href ?? null
+        }
       }
     } catch (e: unknown) {
       if (mySession !== session || id !== calendarsLoadId) return
@@ -170,6 +183,9 @@ export function useCalendar() {
       const { from: wantFrom, to: wantTo } = paddedRange(from, to)
       const all: CalendarEvent[] = []
       for (const cal of calendars.value) {
+        // A task list (VTODO-only) has no VEVENT to return: skip it instead of
+        // sending a REPORT that can only come back empty.
+        if (cal.supportsEvents === false) continue
         // The calendar colour is deliberately NOT copied onto the event here.
         // CalendarEvent.color is persisted as a COLOR property by buildIcs, so
         // baking it in wrote the calendar's colour into the stored .ics file —
@@ -210,6 +226,35 @@ export function useCalendar() {
       error.value = e instanceof Error ? e.message : String(e)
     } finally {
       if (mySession === session && id === eventsLoadId) loading.value = false
+    }
+  }
+
+  async function loadTasks() {
+    if (!calendars.value.length) return
+    const mySession = session
+    const id = ++tasksLoadId
+    tasksAborter?.abort()
+    tasksAborter = new AbortController()
+    const signal = tasksAborter.signal
+    tasksLoading.value = true
+    error.value = null
+    try {
+      const c = await getClient()
+      const all: CalendarTask[] = []
+      for (const cal of calendars.value) {
+        // Only collections that announce VTODO are queried; a plain events
+        // calendar has no tasks to return.
+        if (cal.supportsTasks !== true) continue
+        const list = await c.fetchTasks(cal.href, signal)
+        all.push(...list)
+      }
+      if (mySession !== session || id !== tasksLoadId) return
+      tasks.value = all
+    } catch (e: unknown) {
+      if (mySession !== session || id !== tasksLoadId) return
+      error.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      if (mySession === session && id === tasksLoadId) tasksLoading.value = false
     }
   }
 
@@ -429,6 +474,52 @@ export function useCalendar() {
       .map(e => e.seriesUid === event.seriesUid ? { ...e, etag: undefined } : e)
   }
 
+  async function saveTask(task: CalendarTask): Promise<CalendarTask> {
+    const c = await getClient()
+    const newEtag = await c.saveTask(task)
+    return { ...task, etag: newEtag ?? task.etag }
+  }
+
+  async function createTask(
+    partial: Omit<CalendarTask, 'uid' | 'calendarHref' | 'etag'>,
+    calendarHref?: string,
+  ): Promise<CalendarTask> {
+    const c = await getClient()
+    const uid = uuidv4()
+    const href = calendarHref ?? activeTaskCalendarHref.value
+      ?? calendars.value.find((cal) => cal.supportsTasks === true)?.href
+    if (!href) throw new Error('No task calendar available')
+    const task: CalendarTask = { ...partial, uid, calendarHref: newEventHref(href, uid) }
+    const saved = await saveTask(task)
+    tasks.value = [...tasks.value, saved]
+    return saved
+  }
+
+  async function updateTask(task: CalendarTask): Promise<void> {
+    const c = await getClient()
+    const newEtag = await c.updateTask(task)
+    tasks.value = tasks.value.map((t) => (t.uid === task.uid ? { ...task, etag: newEtag ?? task.etag } : t))
+  }
+
+  async function toggleTaskCompletion(task: CalendarTask): Promise<void> {
+    // Completion is a model-level flip: the ICS consistency (STATUS:COMPLETED +
+    // COMPLETED + PERCENT-COMPLETE:100) is enforced in mergeTaskIcs/buildTaskIcs.
+    const complete = task.status !== 'COMPLETED'
+    const updated: CalendarTask = {
+      ...task,
+      status: complete ? 'COMPLETED' : 'NEEDS-ACTION',
+      percentComplete: complete ? 100 : 0,
+      completedAt: complete ? new Date() : undefined,
+    }
+    await updateTask(updated)
+  }
+
+  async function deleteTask(task: CalendarTask): Promise<void> {
+    const c = await getClient()
+    await c.deleteTask(task)
+    tasks.value = tasks.value.filter((t) => t.uid !== task.uid)
+  }
+
   // The fields this app owns on an event, in the shape the series helpers take.
   function seriesFields(event: CalendarEvent): SeriesFields {
     return {
@@ -482,10 +573,13 @@ export function useCalendar() {
       session++
       calendarsAborter?.abort()
       eventsAborter?.abort()
+      tasksAborter?.abort()
       client = null
       calendars.value = []
       events.value = []
+      tasks.value = []
       activeCalendarHref.value = null
+      activeTaskCalendarHref.value = null
     }
     if (newUser) {
       await loadCalendars()
@@ -497,7 +591,10 @@ export function useCalendar() {
     error,
     calendars,
     events,
+    tasks,
+    tasksLoading,
     activeCalendarHref,
+    activeTaskCalendarHref,
     hiddenCalendars,
     toggleCalendar,
     viewStart,
@@ -505,6 +602,7 @@ export function useCalendar() {
     loadCalendars,
     loadEvents,
     invalidateEvents,
+    loadTasks,
     createCalendar,
     createEvent,
     updateEvent,
@@ -520,5 +618,9 @@ export function useCalendar() {
     deleteCalendar,
     importIcs,
     exportIcs,
+    createTask,
+    updateTask,
+    toggleTaskCompletion,
+    deleteTask,
   }
 }

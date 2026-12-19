@@ -14,6 +14,8 @@
         <button class="btn-new-event" @click="openNewEvent()">{{ t('+ New') }}</button>
       </div>
 
+      <ViewSwitcher active="calendar" />
+
       <EventSearch :search="searchEvents" @select="goToEvent" />
 
       <div class="calendars-header">
@@ -52,7 +54,7 @@
 
       <ul class="calendar-list">
         <li
-          v-for="cal in calendars"
+          v-for="cal in eventCalendars"
           :key="cal.href"
           :class="{ active: activeCalendarHref === cal.href }"
         >
@@ -234,7 +236,7 @@
       :defaultStart="pendingStart ?? undefined"
       :defaultEnd="pendingEnd ?? undefined"
       :defaultAllDay="pendingAllDay ?? undefined"
-      :calendars="calendars"
+      :calendars="eventCalendars"
       :activeCalendarHref="activeCalendarHref"
       :saving="saving"
       @save="handleCreate"
@@ -261,6 +263,7 @@ import interactionPlugin from '@fullcalendar/interaction'
 import deLocale from '@fullcalendar/core/locales/de'
 import esLocale from '@fullcalendar/core/locales/es'
 import EventDialog from '@/components/EventDialog.vue'
+import ViewSwitcher from '@/components/ViewSwitcher.vue'
 import ScopeDialog from '@/components/ScopeDialog.vue'
 import CalendarDialog from '@/components/CalendarDialog.vue'
 import EventSearch from '@/components/EventSearch.vue'
@@ -333,6 +336,10 @@ const {
 
 // Anything still on its way into the grid — CalDAV calendars or any feed.
 const busy = computed(() => loading.value || fetchingSubscriptions.value.size > 0)
+
+// The sidebar and the event dialog only offer collections that serve VEVENT;
+// a VTODO-only task list has no events to show or create.
+const eventCalendars = computed(() => calendars.value.filter((c) => c.supportsEvents !== false))
 
 const subscriptionDialogOpen = ref(false)
 const sharingSubscription = ref<IcsSubscription | null>(null)

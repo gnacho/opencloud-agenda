@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { buildIcs, type Calendar, type CalendarEvent } from '@/services/caldav'
+import { buildIcs, type Calendar, type CalendarEvent, type CalendarTask } from '@/services/caldav'
 
 const listCalendars = vi.fn()
 const fetchEvents = vi.fn()
@@ -7,6 +7,8 @@ const deleteEventFn = vi.fn()
 const putCalendarObject = vi.fn()
 const fetchCalendarObjects = vi.fn()
 const searchEventsFn = vi.fn()
+const fetchTasks = vi.fn()
+const updateTask = vi.fn()
 
 vi.mock('@/services/caldav', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/caldav')>()
@@ -19,6 +21,8 @@ vi.mock('@/services/caldav', async (importOriginal) => {
       putCalendarObject = putCalendarObject
       fetchCalendarObjects = fetchCalendarObjects
       searchEvents = searchEventsFn
+      fetchTasks = fetchTasks
+      updateTask = updateTask
     },
   }
 })
@@ -75,8 +79,8 @@ function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: 
   return { promise, resolve, reject }
 }
 
-const MUTTER = { href: '/cal/mutter/', displayName: 'Mutter', color: '#e67e22' }
-const PERSONAL = { href: '/cal/personal/', displayName: 'Personal', color: '#0082c9' }
+const MUTTER: Calendar = { href: '/cal/mutter/', displayName: 'Mutter', color: '#e67e22', supportsEvents: true, supportsTasks: false }
+const PERSONAL: Calendar = { href: '/cal/personal/', displayName: 'Personal', color: '#0082c9', supportsEvents: true, supportsTasks: false }
 
 function makeEvent(href: string): CalendarEvent {
   return {
@@ -89,6 +93,16 @@ function makeEvent(href: string): CalendarEvent {
   }
 }
 
+function makeTask(href: string): CalendarTask {
+  return {
+    uid: 't1',
+    title: 'Report',
+    status: 'NEEDS-ACTION',
+    percentComplete: 0,
+    calendarHref: href,
+  }
+}
+
 beforeEach(() => {
   listCalendars.mockReset()
   fetchEvents.mockReset()
@@ -96,6 +110,8 @@ beforeEach(() => {
   putCalendarObject.mockReset()
   fetchCalendarObjects.mockReset()
   searchEventsFn.mockReset()
+  fetchTasks.mockReset()
+  updateTask.mockReset()
 })
 
 describe('loadEvents — calendar colour must not touch the event', () => {
@@ -273,7 +289,7 @@ describe('stale-response guards (issue #5)', () => {
 // was never compared, so every view change downloaded the whole calendar.
 // ---------------------------------------------------------------------------
 
-const TAGGED = { href: '/cal/tagged/', displayName: 'Tagged', color: '#0082c9', ctag: 'ctag-1' }
+const TAGGED = { href: '/cal/tagged/', displayName: 'Tagged', color: '#0082c9', ctag: 'ctag-1', supportsEvents: true, supportsTasks: true }
 const MARCH = { from: new Date(Date.UTC(2026, 2, 1)), to: new Date(Date.UTC(2026, 3, 1)) }
 const APRIL = { from: new Date(Date.UTC(2026, 3, 1)), to: new Date(Date.UTC(2026, 4, 1)) }
 
@@ -500,5 +516,84 @@ describe('searchEvents', () => {
     const c = await withCalendars()
     expect(await c.searchEvents('   ')).toEqual({ events: [], failed: [] })
     expect(searchEventsFn).not.toHaveBeenCalled()
+  })
+})
+
+describe('component-set filtering', () => {
+  const TASKS_CAL = { href: '/cal/tasks/', displayName: 'Tasks', supportsEvents: false, supportsTasks: true }
+
+  it('loadEvents skips a VTODO-only calendar', async () => {
+    listCalendars.mockResolvedValue([MUTTER, TASKS_CAL])
+    fetchEvents.mockResolvedValue([])
+
+    const { loadCalendars, loadEvents } = useCalendar()
+    await loadCalendars()
+    await loadEvents(new Date(2026, 7, 1), new Date(2026, 7, 31))
+
+    expect(fetchEvents).toHaveBeenCalledTimes(1)
+    expect(fetchEvents).toHaveBeenCalledWith('/cal/mutter/', expect.anything(), expect.anything(), expect.anything())
+  })
+
+  it('loadTasks fetches only VTODO-capable calendars', async () => {
+    listCalendars.mockResolvedValue([MUTTER, TASKS_CAL])
+    fetchTasks.mockResolvedValue([])
+
+    const { loadCalendars, loadTasks } = useCalendar()
+    await loadCalendars()
+    await loadTasks()
+
+    expect(fetchTasks).toHaveBeenCalledTimes(1)
+    expect(fetchTasks).toHaveBeenCalledWith('/cal/tasks/', expect.anything())
+  })
+
+  it('loadTasks aggregates tasks from every task calendar', async () => {
+    const WORK_CAL = { href: '/cal/work/', displayName: 'Work', supportsEvents: true, supportsTasks: true }
+    listCalendars.mockResolvedValue([TASKS_CAL, WORK_CAL, MUTTER])
+    fetchTasks.mockImplementation(async (href: string) =>
+      href === '/cal/tasks/' ? [makeTask('/cal/tasks/a.ics')] : [makeTask('/cal/work/b.ics')],
+    )
+
+    const { loadCalendars, loadTasks, tasks } = useCalendar()
+    await loadCalendars()
+    await loadTasks()
+
+    expect(tasks.value).toHaveLength(2)
+  })
+
+  it('toggleTaskCompletion flips to completed with the consistent triplet', async () => {
+    listCalendars.mockResolvedValue([TASKS_CAL])
+    fetchTasks.mockResolvedValue([makeTask('/cal/tasks/a.ics')])
+    updateTask.mockResolvedValue('etag-2')
+
+    const { loadCalendars, loadTasks, toggleTaskCompletion, tasks } = useCalendar()
+    await loadCalendars()
+    await loadTasks()
+    await toggleTaskCompletion(tasks.value[0])
+
+    expect(tasks.value[0].status).toBe('COMPLETED')
+    expect(tasks.value[0].percentComplete).toBe(100)
+    expect(tasks.value[0].completedAt).toBeDefined()
+    expect(updateTask).toHaveBeenCalledTimes(1)
+  })
+
+  it('toggleTaskCompletion reopens a completed task', async () => {
+    listCalendars.mockResolvedValue([TASKS_CAL])
+    const done: CalendarTask = {
+      ...makeTask('/cal/tasks/a.ics'),
+      status: 'COMPLETED',
+      percentComplete: 100,
+      completedAt: new Date('2026-12-20T10:00:00Z'),
+    }
+    fetchTasks.mockResolvedValue([done])
+    updateTask.mockResolvedValue('etag-2')
+
+    const { loadCalendars, loadTasks, toggleTaskCompletion, tasks } = useCalendar()
+    await loadCalendars()
+    await loadTasks()
+    await toggleTaskCompletion(tasks.value[0])
+
+    expect(tasks.value[0].status).toBe('NEEDS-ACTION')
+    expect(tasks.value[0].percentComplete).toBe(0)
+    expect(tasks.value[0].completedAt).toBeUndefined()
   })
 })
