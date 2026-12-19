@@ -1,6 +1,6 @@
 <template>
   <div class="cal-dialog-overlay" @click.self="$emit('close')">
-    <div class="cal-dialog" role="dialog" aria-modal="true" :aria-label="heading">
+    <div ref="dialogEl" class="cal-dialog" role="dialog" aria-modal="true" :aria-label="heading">
       <h2>{{ heading }}</h2>
 
       <template v-if="!confirmingDelete">
@@ -51,6 +51,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useI18n } from '@/composables/useI18n'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import type { Calendar } from '@/services/caldav'
 import { DEFAULT_CALENDAR_COLOR } from '@/constants'
 
@@ -104,6 +105,10 @@ function handleSubmit() {
   if (props.calendar) emit('save', name.value.trim(), color.value)
   else emit('create', name.value.trim(), color.value)
 }
+
+// Escape, focus trap and focus restore: markup alone cannot express them.
+const dialogEl = ref<HTMLElement | null>(null)
+useDialogA11y(dialogEl, () => emit('close'))
 </script>
 
 <style scoped>

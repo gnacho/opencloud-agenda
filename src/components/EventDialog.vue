@@ -1,6 +1,6 @@
 <template>
   <div class="event-dialog-overlay" @click.self="$emit('close')">
-    <div class="event-dialog">
+    <div ref="dialogEl" class="event-dialog" role="dialog" aria-modal="true" :aria-label="isNew ? t('New Event') : t('Edit Event')">
       <h2>{{ isNew ? t('New Event') : t('Edit Event') }}</h2>
 
       <label>
@@ -146,6 +146,7 @@ import { newEventHref } from '@/services/caldav'
 import ScopeDialog from './ScopeDialog.vue'
 import type { Calendar, CalendarEvent } from '@/services/caldav'
 import { useI18n } from '@/composables/useI18n'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import {
   DAY_NAMES,
   getNthWeekday,
@@ -424,6 +425,10 @@ function handleDeleteOccurrence() {
 function handleDeleteFollowing() {
   if (props.event) emit('delete-following', props.event)
 }
+
+// Escape, focus trap and focus restore: markup alone cannot express them.
+const dialogEl = ref<HTMLElement | null>(null)
+useDialogA11y(dialogEl, () => emit('close'))
 </script>
 
 <style scoped>

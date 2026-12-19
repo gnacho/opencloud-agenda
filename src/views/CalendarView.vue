@@ -4,7 +4,13 @@
     <aside class="sidebar">
       <div class="sidebar-header">
         <span class="sidebar-title">{{ t('Agenda') }}</span>
-        <button class="btn-reload" :class="{ spinning: loading }" :title="t('Refresh')" @click="reload">↻</button>
+        <button
+          class="btn-reload"
+          :class="{ spinning: loading }"
+          :title="t('Refresh')"
+          :aria-label="t('Refresh')"
+          @click="reload"
+        >↻</button>
         <button class="btn-new-event" @click="openNewEvent()">{{ t('+ New') }}</button>
       </div>
 
@@ -24,7 +30,12 @@
           :disabled="!activeCalendarHref || transferBusy"
           @click="handleExport"
         >&#8593;</button>
-        <button class="btn-new-cal" :title="t('New Calendar')" @click="calendarDialogOpen = true">+</button>
+        <button
+          class="btn-new-cal"
+          :title="t('New Calendar')"
+          :aria-label="t('New Calendar')"
+          @click="calendarDialogOpen = true"
+        >+</button>
       </div>
 
       <input
@@ -42,32 +53,42 @@
           v-for="cal in calendars"
           :key="cal.href"
           :class="{ active: activeCalendarHref === cal.href }"
-          @click="activeCalendarHref = cal.href"
         >
           <input
             type="checkbox"
             :checked="!hiddenCalendars.has(cal.href)"
+            :aria-label="labelFor('Show “%{name}”', cal.displayName)"
             @click.stop="toggleCalendar(cal.href)"
           />
           <span
             class="cal-dot"
             :style="{ backgroundColor: cal.color ?? DEFAULT_CALENDAR_COLOR }"
+            aria-hidden="true"
           />
           <input
             v-if="renamingHref === cal.href"
             class="cal-rename-input"
             v-model="renameValue"
+            :aria-label="labelFor('Rename “%{name}”', cal.displayName)"
             @keydown.enter.stop="commitRename(cal.href)"
             @keydown.escape.stop="renamingHref = null"
             @blur="commitRename(cal.href)"
             @click.stop
             ref="renameInputRef"
           />
-          <span
+          <!-- A real button, not a span with a click handler: selecting a
+               calendar has to work from the keyboard, and F2 is the rename
+               shortcut every file manager uses, since a double click is not
+               something a keyboard can produce. -->
+          <button
             v-else
+            type="button"
             class="cal-name"
+            :aria-pressed="activeCalendarHref === cal.href"
+            @click="activeCalendarHref = cal.href"
             @dblclick.stop="startRename(cal)"
-          >{{ cal.displayName }}</span>
+            @keydown.f2.stop.prevent="startRename(cal)"
+          >{{ cal.displayName }}</button>
           <button
             v-if="renamingHref !== cal.href"
             class="btn-cal-edit"
@@ -83,7 +104,12 @@
       <!-- Subscriptions section -->
       <div class="calendars-header">
         <span class="calendars-label">{{ t('Subscriptions') }}</span>
-        <button class="btn-new-cal" :title="t('Add Subscription')" @click="subscriptionDialogOpen = true">+</button>
+        <button
+          class="btn-new-cal"
+          :title="t('Add Subscription')"
+          :aria-label="t('Add Subscription')"
+          @click="subscriptionDialogOpen = true"
+        >+</button>
       </div>
 
       <ul class="calendar-list">
@@ -91,14 +117,17 @@
           <input
             type="checkbox"
             :checked="sub.enabled"
+            :aria-label="labelFor('Show “%{name}”', sub.name)"
             @click.stop="toggleSubscription(sub.id)"
           />
-          <span class="cal-dot" :style="{ backgroundColor: sub.color }" />
-          <span
+          <span class="cal-dot" :style="{ backgroundColor: sub.color }" aria-hidden="true" />
+          <button
+            type="button"
             class="cal-name sub-name"
             :title="t('Show URL and QR code')"
+            :aria-label="labelFor('Show URL and QR code for “%{name}”', sub.name)"
             @click.stop="sharingSubscription = sub"
-          >{{ sub.name }}</span>
+          >{{ sub.name }}</button>
           <span
             v-if="fetchingSubscriptions.has(sub.id)"
             class="mini-spinner"
@@ -106,7 +135,12 @@
             :aria-label="t('Loading…')"
             :title="t('Loading…')"
           />
-          <button class="btn-sub-remove" :title="t('Delete')" @click.stop="removeSubscription(sub.id)">×</button>
+          <button
+            class="btn-sub-remove"
+            :title="t('Delete')"
+            :aria-label="labelFor('Delete “%{name}”', sub.name)"
+            @click.stop="removeSubscription(sub.id)"
+          >×</button>
         </li>
       </ul>
 
@@ -133,6 +167,22 @@
 
     <!-- Help overlay -->
     <HelpView v-if="helpOpen" @close="helpOpen = false" />
+
+    <!-- Failure notice. role="alert" so a screen reader announces it without
+         the page being taken over the way alert() takes it over. -->
+    <div v-if="failure" class="failure-notice" role="alert">
+      <div class="failure-text">
+        <strong>{{ failure.message }}</strong>
+        <small v-if="failure.detail">{{ failure.detail }}</small>
+      </div>
+      <button
+        type="button"
+        class="failure-dismiss"
+        :aria-label="t('Dismiss')"
+        :title="t('Dismiss')"
+        @click="failure = null"
+      >×</button>
+    </div>
 
     <!-- Calendar dialog: creation, or editing when a calendar is passed -->
     <CalendarDialog
@@ -225,6 +275,7 @@ import { DEFAULT_CALENDAR_COLOR } from '@/constants'
 import { countEvents, exportFileName } from '@/services/icsTransfer'
 import { addDays, formatEventRange } from '@/utils/eventFormat'
 import { findCalendarByHref } from '@/utils/calendarMatch'
+import { describeError, type DescribedError } from '@/utils/errorMessage'
 import { contrastText, isNearWhite, schemeForBackground } from '@/utils/theme'
 
 const { t, isGerman, localeTag } = useI18n()
@@ -301,11 +352,32 @@ async function commitRename(href: string) {
   try {
     await renameCalendar(href, name)
   } catch (e: unknown) {
-    alert(e instanceof Error ? e.message : String(e))
+    reportError(e)
   }
 }
 
 // --- calendar dialog state ---
+// Accessible names that have to carry the item they refer to: a sidebar full of
+// buttons all announced as "Delete" tells a screen reader user nothing.
+// Interpolated rather than concatenated, so a translation can put the name
+// wherever its own grammar needs it.
+function labelFor(template: string, name: string): string {
+  return t(template).replace('%{name}', name)
+}
+
+// --- failure reporting ----------------------------------------------------
+// alert() was the only way the app reported a failure: it blocks the page, it
+// cannot be styled or translated, and it showed the raw CalDAV string with the
+// account path in it.
+const failure = ref<DescribedError | null>(null)
+
+function reportError(e: unknown) {
+  failure.value = describeError(e, t)
+  // Logged in full, with the URL, because that is what makes a bug report
+  // useful and the console is not the user's problem.
+  console.error(e)
+}
+
 const calendarDialogOpen = ref(false)
 const editingCalendar = ref<Calendar | null>(null)
 const calendarDialogError = ref<string | null>(null)
@@ -544,6 +616,9 @@ onBeforeUnmount(() => {
 // no dialog to open. The tooltip is the only way to read the full entry there.
 
 const DESC_LIMIT = 400
+// One shared tooltip for the whole grid, so it needs a stable id for the
+// aria-describedby of whichever event is pointing at it.
+const TOOLTIP_ID = 'agenda-event-tooltip'
 
 let tooltipEl: HTMLDivElement | null = null
 
@@ -553,6 +628,7 @@ function ensureTooltip(): HTMLDivElement {
     // containers would clip a tooltip rendered inside the grid.
     tooltipEl = document.createElement('div')
     tooltipEl.className = 'agenda-event-tooltip'
+    tooltipEl.id = TOOLTIP_ID
     tooltipEl.setAttribute('role', 'tooltip')
     tooltipEl.hidden = true
     document.body.appendChild(tooltipEl)
@@ -588,6 +664,18 @@ function positionTooltip(x: number, y: number) {
   if (top + rect.height > window.innerHeight - pad) top = y - rect.height - pad
   el.style.left = `${Math.max(pad, left)}px`
   el.style.top = `${Math.max(pad, top)}px`
+}
+
+/**
+ * Place the tooltip against an element rather than the cursor.
+ *
+ * The keyboard has no cursor, so the focused event's own box is what the
+ * tooltip hangs off. Reusing positionTooltip keeps the viewport flipping in
+ * one place.
+ */
+function positionTooltipAt(el: HTMLElement) {
+  const rect = el.getBoundingClientRect()
+  positionTooltip(rect.left, rect.bottom)
 }
 
 function hideTooltip() {
@@ -668,13 +756,33 @@ const calendarOptions = computed<CalendarOptions>(() => ({
   eventDidMount(info: EventMountArg) {
     const ev = info.event.extendedProps.event as CalendarEvent | undefined
     if (!ev) return
-    info.el.addEventListener('mouseenter', (e: MouseEvent) => {
+
+    // Which calendar an event belongs to was carried by its colour alone, which
+    // is nothing to a screen reader and not much to anyone who cannot tell two
+    // of the palette apart. The accessible name carries it as words.
+    const calName = findCalendarByHref(calendars.value, ev.calendarHref)?.displayName
+    info.el.setAttribute(
+      'aria-label',
+      [ev.title, formatEventRange(ev, localeTag()), ev.location, calName].filter(Boolean).join(', '),
+    )
+    // FullCalendar only makes an event focusable when it is clickable, and a
+    // read-only subscription event is not, yet its tooltip is the only way to
+    // read it in month view.
+    if (!info.el.hasAttribute('tabindex')) info.el.setAttribute('tabindex', '0')
+    info.el.setAttribute('aria-describedby', TOOLTIP_ID)
+
+    const show = (position: () => void) => {
       fillTooltip(ev)
       ensureTooltip().hidden = false
-      positionTooltip(e.clientX, e.clientY)
-    })
+      position()
+    }
+    info.el.addEventListener('mouseenter', (e: MouseEvent) => show(() => positionTooltip(e.clientX, e.clientY)))
     info.el.addEventListener('mousemove', (e: MouseEvent) => positionTooltip(e.clientX, e.clientY))
     info.el.addEventListener('mouseleave', hideTooltip)
+    // The same information for the keyboard, which the mouse-only listeners
+    // left with no way to read a truncated title at all.
+    info.el.addEventListener('focus', () => show(() => positionTooltipAt(info.el)))
+    info.el.addEventListener('blur', hideTooltip)
   },
   eventWillUnmount() {
     // The listeners go away with the element; the shared tooltip does not.
@@ -696,7 +804,7 @@ const calendarOptions = computed<CalendarOptions>(() => ({
       await updateEvent(updated)
     } catch (e: unknown) {
       info.revert()
-      alert(e instanceof Error ? e.message : String(e))
+      reportError(e)
     }
   },
   async eventResize(info: EventResizeDoneArg) {
@@ -715,7 +823,7 @@ const calendarOptions = computed<CalendarOptions>(() => ({
       await updateEvent(updated)
     } catch (e: unknown) {
       info.revert()
-      alert(e instanceof Error ? e.message : String(e))
+      reportError(e)
     }
   },
   eventClassNames(arg) {
@@ -801,7 +909,7 @@ async function handleCreate(
       loadEvents(currentRange.start, currentRange.end)
     }
   } catch (e: unknown) {
-    alert(e instanceof Error ? e.message : String(e))
+    reportError(e)
   } finally {
     saving.value = false
   }
@@ -813,7 +921,7 @@ async function handleUpdate(event: CalendarEvent) {
     await updateEvent(event)
     dialogOpen.value = false
   } catch (e: unknown) {
-    alert(e instanceof Error ? e.message : String(e))
+    reportError(e)
   } finally {
     saving.value = false
   }
@@ -825,7 +933,7 @@ async function handleUpdateInstance(event: CalendarEvent) {
     await updateInstance(event)
     dialogOpen.value = false
   } catch (e: unknown) {
-    alert(e instanceof Error ? e.message : String(e))
+    reportError(e)
   } finally {
     saving.value = false
   }
@@ -837,7 +945,7 @@ async function handleUpdateFollowing(event: CalendarEvent) {
     await updateSeriesFrom(event)
     dialogOpen.value = false
   } catch (e: unknown) {
-    alert(e instanceof Error ? e.message : String(e))
+    reportError(e)
   } finally {
     saving.value = false
   }
@@ -849,7 +957,7 @@ async function handleDelete(event: CalendarEvent) {
     await deleteEvent(event)
     dialogOpen.value = false
   } catch (e: unknown) {
-    alert(e instanceof Error ? e.message : String(e))
+    reportError(e)
   } finally {
     saving.value = false
   }
@@ -861,7 +969,7 @@ async function handleDeleteOccurrence(event: CalendarEvent) {
     await deleteOccurrence(event)
     dialogOpen.value = false
   } catch (e: unknown) {
-    alert(e instanceof Error ? e.message : String(e))
+    reportError(e)
   } finally {
     saving.value = false
   }
@@ -873,7 +981,7 @@ async function handleDeleteFollowing(event: CalendarEvent) {
     await deleteSeriesFrom(event)
     dialogOpen.value = false
   } catch (e: unknown) {
-    alert(e instanceof Error ? e.message : String(e))
+    reportError(e)
   } finally {
     saving.value = false
   }
@@ -1066,11 +1174,68 @@ watch(calendars, () => {
   text-decoration: underline;
 }
 
+/* A button now, so it is reachable by keyboard. Reset to what the span looked
+   like, except for the focus ring, which is the point of the change. */
+.failure-notice {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 1100;
+  max-width: min(32rem, calc(100vw - 2rem));
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 6px;
+  background: var(--oc-role-error-container, #fde8e7);
+  color: var(--oc-role-on-error-container, #5c1a18);
+  border: 1px solid var(--oc-role-error, #e9322d);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25);
+}
+
+.failure-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.failure-text small {
+  opacity: 0.8;
+  font-size: 0.78rem;
+  word-break: break-word;
+}
+
+.failure-dismiss {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 1.2rem;
+  line-height: 1;
+  color: inherit;
+  padding: 0 0.1rem;
+}
+
 .cal-name {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cal-name:focus-visible {
+  outline: 2px solid var(--oc-role-primary, #0082c9);
+  outline-offset: 1px;
+  border-radius: 2px;
 }
 
 .cal-rename-input {
