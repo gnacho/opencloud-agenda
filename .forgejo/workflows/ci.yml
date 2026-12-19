@@ -31,6 +31,17 @@ jobs:
       - name: Install packages
         run: pnpm install --frozen-lockfile
 
+      - name: Lint
+        run: pnpm lint
+
+      # Prettier is not part of `pnpm lint`, so without this step a formatting
+      # regression only shows up in the GitHub run.
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Type-check
+        run: pnpm type-check
+
       - name: Build
         run: pnpm build
 
