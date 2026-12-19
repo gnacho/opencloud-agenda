@@ -6,10 +6,21 @@ import { useGettext } from 'vue3-gettext'
 import { APP_ID } from '@/constants'
 import { registerTokenRevocationOnLogout } from '@/composables/useAuth'
 import translations from '../l10n/translations.json'
+import { lazyView, clearReloadFlag } from '@/utils/lazy-view'
+import { startUpdateChecks } from '@/composables/useUpdateAvailable'
 
 export default defineWebApplication({
   setup() {
     registerTokenRevocationOnLogout()
+
+    // The app is running, so whatever went wrong before the last reload is
+    // over: give the next deploy its own reload rather than leaving the flag
+    // spent for the life of the tab.
+    clearReloadFlag()
+
+    // Asking the server now and then what it is serving, so that a deploy is a
+    // banner the user can act on instead of a view that fails to mount.
+    startUpdateChecks()
 
     const { $gettext } = useGettext()
 
@@ -27,25 +38,25 @@ export default defineWebApplication({
       {
         name: `${APP_ID}-month`,
         path: '/month',
-        component: () => import('./views/CalendarView.vue'),
+        component: lazyView(() => import('./views/CalendarView.vue')),
         meta: { authContext: 'user', title: appInfo.name }
       },
       {
         name: `${APP_ID}-week`,
         path: '/week',
-        component: () => import('./views/CalendarView.vue'),
+        component: lazyView(() => import('./views/CalendarView.vue')),
         meta: { authContext: 'user', title: appInfo.name }
       },
       {
         name: `${APP_ID}-day`,
         path: '/day',
-        component: () => import('./views/CalendarView.vue'),
+        component: lazyView(() => import('./views/CalendarView.vue')),
         meta: { authContext: 'user', title: appInfo.name }
       },
       {
         name: `${APP_ID}-tasks`,
         path: '/tasks',
-        component: () => import('./views/TasksView.vue'),
+        component: lazyView(() => import('./views/TasksView.vue')),
         meta: { authContext: 'user', title: appInfo.name }
       }
     ]

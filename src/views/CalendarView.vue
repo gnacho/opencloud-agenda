@@ -1,5 +1,6 @@
 <template>
   <div ref="rootEl" class="calendar-view">
+    <UpdateBanner />
     <!-- Sidebar: calendar list -->
     <aside class="sidebar">
       <div class="sidebar-header">
@@ -273,6 +274,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import UpdateBanner from '@/components/UpdateBanner.vue'
 import FullCalendar from '@fullcalendar/vue3'
 import type {
   CalendarOptions,
