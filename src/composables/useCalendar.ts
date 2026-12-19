@@ -1,6 +1,12 @@
 import { ref, watch } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
-import { CalDavClient, type Calendar, type CalendarEvent, type SeriesFields } from '@/services/caldav'
+import {
+  CalDavClient,
+  paddedRange,
+  type Calendar,
+  type CalendarEvent,
+  type SeriesFields,
+} from '@/services/caldav'
 import { useAuth } from './useAuth'
 
 export function useCalendar() {
@@ -42,6 +48,44 @@ export function useCalendar() {
   // current view range (set by CalendarView whenever the FC view changes)
   const viewStart = ref<Date>(new Date())
   const viewEnd = ref<Date>(new Date())
+
+  // Per-calendar cache of what the last REPORT returned, keyed by href and
+  // validated against the collection ctag: while the ctag is unchanged nothing
+  // in the collection has changed, so a window already covered by a previous
+  // fetch needs no round trip. Local writes invalidate their calendar through
+  // invalidateEvents(), because the server ctag the app holds is the one read
+  // by the last listCalendars() and does not know about the write yet.
+  interface EventCacheEntry {
+    ctag: string
+    from: number
+    to: number
+    events: CalendarEvent[]
+  }
+  const eventCache = new Map<string, EventCacheEntry>()
+
+  /** Drop cached events for one calendar, or for all of them. */
+  function invalidateEvents(href?: string) {
+    if (href === undefined) {
+      eventCache.clear()
+      return
+    }
+    // Event hrefs live inside their calendar collection, so a write reports the
+    // event href and the cache is keyed by the collection.
+    for (const key of eventCache.keys()) {
+      if (href === key || href.startsWith(key)) eventCache.delete(key)
+    }
+  }
+
+  /**
+   * The client to use for a write, dropping the cached events of the calendar
+   * it touches. Every mutation goes through this instead of getClient() so a
+   * new write path cannot silently keep serving stale cached events: the ctag
+   * the app holds was read before the write and still looks unchanged.
+   */
+  async function getMutatingClient(href?: string): Promise<CalDavClient> {
+    invalidateEvents(href)
+    return getClient()
+  }
 
   async function getClient(): Promise<CalDavClient> {
     if (client && lastLoadedUserId === userId.value) return client
@@ -118,6 +162,7 @@ export function useCalendar() {
     error.value = null
     try {
       const c = await getClient()
+      const { from: wantFrom, to: wantTo } = paddedRange(from, to)
       const all: CalendarEvent[] = []
       for (const cal of calendars.value) {
         // The calendar colour is deliberately NOT copied onto the event here.
@@ -125,7 +170,29 @@ export function useCalendar() {
         // baking it in wrote the calendar's colour into the stored .ics file —
         // after which the event kept that colour even when moved to a calendar
         // of a different colour. The view derives the colour from calendarHref.
-        const evs = await c.fetchEvents(cal.href, from, to, signal)
+        // Coverage is measured against the VISIBLE range, not the padded one:
+        // padding exists so a neighbouring month is already in hand, and
+        // requiring the padded window to be covered would defeat that.
+        const cached = eventCache.get(cal.href)
+        const usable =
+          cached !== undefined &&
+          cal.ctag !== undefined &&
+          cached.ctag === cal.ctag &&
+          cached.from <= from.getTime() &&
+          cached.to >= to.getTime()
+        if (usable) {
+          all.push(...cached.events)
+          continue
+        }
+        const evs = await c.fetchEvents(cal.href, wantFrom, wantTo, signal)
+        if (cal.ctag !== undefined) {
+          eventCache.set(cal.href, {
+            ctag: cal.ctag,
+            from: wantFrom.getTime(),
+            to: wantTo.getTime(),
+            events: evs,
+          })
+        }
         all.push(...evs)
       }
       // Discard if a newer load superseded this one or the user switched.
@@ -142,7 +209,7 @@ export function useCalendar() {
   }
 
   async function saveEvent(event: CalendarEvent): Promise<CalendarEvent> {
-    const c = await getClient()
+    const c = await getMutatingClient(event.calendarHref)
     const newEtag = await c.saveEvent(event)
     return { ...event, etag: newEtag ?? event.etag }
   }
@@ -169,7 +236,8 @@ export function useCalendar() {
     if (original && original.calendarHref !== event.calendarHref) {
       // Calendar changed — move: read the old object, write the merged body to
       // the new location, then DELETE the old one.
-      const c = await getClient()
+      const c = await getMutatingClient(event.calendarHref)
+      invalidateEvents(original.calendarHref)
       const newEtag = await c.updateEvent(original.calendarHref, event)
       await c.deleteEvent({ ...original })
       events.value = events.value.map(e =>
@@ -177,7 +245,7 @@ export function useCalendar() {
       )
     } else if (event.seriesUid) {
       // Recurring event occurrence — patch the master ICS, preserving properties we don't touch.
-      const c = await getClient()
+      const c = await getMutatingClient(event.calendarHref)
       // The occurrence as loaded tells patchRecurringEvent how far it moved,
       // so the whole series moves by that much (not to the occurrence's date).
       const newEtag = await c.patchRecurringEvent(event.calendarHref, event.seriesUid, {
@@ -210,7 +278,7 @@ export function useCalendar() {
     } else {
       // Plain edit — GET + merge + PUT so alarms, attendees and any other
       // property set by another client are not dropped by the rewrite.
-      const c = await getClient()
+      const c = await getMutatingClient(event.calendarHref)
       const newEtag = await c.updateEvent(event.calendarHref, event)
       const saved = { ...event, etag: newEtag ?? event.etag }
       events.value = events.value.map(e => (e.uid === event.uid ? saved : e))
@@ -232,7 +300,7 @@ export function useCalendar() {
   }
 
   async function deleteEvent(event: CalendarEvent): Promise<void> {
-    const c = await getClient()
+    const c = await getMutatingClient(event.calendarHref)
     await c.deleteEvent(event)
     if (event.seriesUid) {
       // Deletes the master ICS — remove all occurrences of this series
@@ -243,7 +311,7 @@ export function useCalendar() {
   }
 
   async function deleteOccurrence(event: CalendarEvent): Promise<void> {
-    const c = await getClient()
+    const c = await getMutatingClient(event.calendarHref)
     await c.deleteOccurrence(event.calendarHref, event)
     // Remove this occurrence; clear ETags on remaining series occurrences
     // because the master ICS was modified (EXDATE added) and the ETag changed.
@@ -254,7 +322,7 @@ export function useCalendar() {
   }
 
   async function deleteSeriesFrom(event: CalendarEvent): Promise<void> {
-    const c = await getClient()
+    const c = await getMutatingClient(event.calendarHref)
     await c.deleteSeriesFrom(event.calendarHref, event)
     // Everything from this occurrence on is gone (the series ends before it, or
     // the object was deleted when it was the first instance). The occurrences
@@ -287,7 +355,7 @@ export function useCalendar() {
   }
 
   async function updateInstance(event: CalendarEvent): Promise<void> {
-    const c = await getClient()
+    const c = await getMutatingClient(event.calendarHref)
     await c.updateInstance(event.calendarHref, event, seriesFields(event))
     await reloadRange()
   }
@@ -297,13 +365,13 @@ export function useCalendar() {
   // in the list by id (a stale or renamed id would silently move the series to
   // the wrong place).
   async function moveSeries(event: CalendarEvent, originalStart: Date): Promise<void> {
-    const c = await getClient()
+    const c = await getMutatingClient(event.calendarHref)
     await c.patchRecurringEvent(event.calendarHref, event.seriesUid ?? event.uid, seriesFields(event), originalStart)
     await reloadRange()
   }
 
   async function updateSeriesFrom(event: CalendarEvent): Promise<void> {
-    const c = await getClient()
+    const c = await getMutatingClient(event.calendarHref)
     await c.updateSeriesFrom(event.calendarHref, event, seriesFields(event), uuidv4())
     await reloadRange()
   }
@@ -340,6 +408,7 @@ export function useCalendar() {
     viewEnd,
     loadCalendars,
     loadEvents,
+    invalidateEvents,
     createCalendar,
     createEvent,
     updateEvent,

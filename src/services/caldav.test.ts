@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   escapeXml, escapeIcs, buildIcs, parseEvents, newEventHref,
   safeColor, safeRrule, resolveHref, newExpansionBudget, CalDavClient,
+  utcStamp, paddedRange,
 } from './caldav'
 
 describe('escapeXml', () => {
@@ -497,5 +498,60 @@ describe('CalDavClient — origin guard', () => {
     expect(calendars).toEqual([
       { href: 'https://cloud.example/caldav/u1/personal/', displayName: 'Cal', color: undefined, ctag: undefined },
     ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #39: fetchEvents took the visible range and ignored it, so the REPORT
+// asked for the whole collection on every view change.
+// ---------------------------------------------------------------------------
+
+describe('utcStamp', () => {
+  it('writes the compact UTC form a time-range takes', () => {
+    expect(utcStamp(new Date(Date.UTC(2026, 2, 1, 0, 0, 0)))).toBe('20260301T000000Z')
+    expect(utcStamp(new Date(Date.UTC(2026, 11, 31, 23, 59, 59)))).toBe('20261231T235959Z')
+  })
+})
+
+describe('paddedRange', () => {
+  it('pads a whole-month range by one month on each side', () => {
+    const { from, to } = paddedRange(new Date(Date.UTC(2026, 2, 1)), new Date(Date.UTC(2026, 3, 1)))
+    expect(from.toISOString()).toBe('2026-02-01T00:00:00.000Z')
+    expect(to.toISOString()).toBe('2026-05-01T00:00:00.000Z')
+  })
+
+  it('covers the whole month a partial range reaches into', () => {
+    // FullCalendar month views start and end mid-week, not on the 1st.
+    const { from, to } = paddedRange(new Date(Date.UTC(2026, 1, 23)), new Date(Date.UTC(2026, 3, 6)))
+    expect(from.toISOString()).toBe('2026-01-01T00:00:00.000Z')
+    expect(to.toISOString()).toBe('2026-05-01T00:00:00.000Z')
+  })
+
+  it('crosses a year boundary', () => {
+    const { from, to } = paddedRange(new Date(Date.UTC(2026, 0, 1)), new Date(Date.UTC(2026, 1, 1)))
+    expect(from.toISOString()).toBe('2025-12-01T00:00:00.000Z')
+    expect(to.toISOString()).toBe('2026-03-01T00:00:00.000Z')
+  })
+})
+
+describe('fetchEvents REPORT body', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('constrains the query with the requested time-range', async () => {
+    fetchMock.mockResolvedValue(new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 }))
+    const client = new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
+    await client.fetchEvents(
+      'https://cloud.example/dav/calendars/alice/personal/',
+      new Date(Date.UTC(2026, 1, 1)),
+      new Date(Date.UTC(2026, 4, 1)),
+    )
+    const body = String(fetchMock.mock.calls[0][1].body)
+    expect(body).toContain('<comp-filter name="VEVENT">')
+    expect(body).toContain('<time-range start="20260201T000000Z" end="20260501T000000Z"/>')
   })
 })

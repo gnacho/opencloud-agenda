@@ -3,6 +3,7 @@ import { buildIcs, type Calendar, type CalendarEvent } from '@/services/caldav'
 
 const listCalendars = vi.fn()
 const fetchEvents = vi.fn()
+const deleteEventFn = vi.fn()
 
 vi.mock('@/services/caldav', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/caldav')>()
@@ -11,6 +12,7 @@ vi.mock('@/services/caldav', async (importOriginal) => {
     CalDavClient: class {
       listCalendars = listCalendars
       fetchEvents = fetchEvents
+      deleteEvent = deleteEventFn
     },
   }
 })
@@ -84,6 +86,7 @@ function makeEvent(href: string): CalendarEvent {
 beforeEach(() => {
   listCalendars.mockReset()
   fetchEvents.mockReset()
+  deleteEventFn.mockReset()
 })
 
 describe('loadEvents — calendar colour must not touch the event', () => {
@@ -253,5 +256,96 @@ describe('stale-response guards (issue #5)', () => {
     expect(calendars.value).toEqual([PERSONAL])
     const zeroArgCalls = refs.clearAppToken.mock.calls.filter((c: unknown[]) => c.length === 0)
     expect(zeroArgCalls).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #39: the REPORT used to ignore the requested range and the parsed ctag
+// was never compared, so every view change downloaded the whole calendar.
+// ---------------------------------------------------------------------------
+
+const TAGGED = { href: '/cal/tagged/', displayName: 'Tagged', color: '#0082c9', ctag: 'ctag-1' }
+const MARCH = { from: new Date(Date.UTC(2026, 2, 1)), to: new Date(Date.UTC(2026, 3, 1)) }
+const APRIL = { from: new Date(Date.UTC(2026, 3, 1)), to: new Date(Date.UTC(2026, 4, 1)) }
+
+async function loadedWithCalendar(cal: Calendar) {
+  const c = useCalendar()
+  listCalendars.mockResolvedValue([cal])
+  fetchEvents.mockResolvedValue([])
+  await c.loadCalendars()
+  return c
+}
+
+describe('fetchEvents is asked for a window, not for everything', () => {
+  it('passes a padded range to the client', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(1)
+    const [, from, to] = fetchEvents.mock.calls[0]
+    // One month on each side of the visible months, so the neighbouring month
+    // is already covered and arrow navigation hits the cache.
+    expect((from as Date).toISOString()).toBe('2026-02-01T00:00:00.000Z')
+    expect((to as Date).toISOString()).toBe('2026-05-01T00:00:00.000Z')
+  })
+})
+
+describe('the ctag decides whether a refetch is needed', () => {
+  it('serves a covered window from cache while the ctag is unchanged', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    fetchEvents.mockResolvedValue([makeEvent(TAGGED.href)])
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(1)
+
+    // April sits inside the padded February-to-May window already fetched.
+    await c.loadEvents(APRIL.from, APRIL.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(1)
+    expect(c.events.value).toHaveLength(1)
+  })
+
+  it('refetches a window the cache does not cover', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    await c.loadEvents(new Date(Date.UTC(2026, 9, 1)), new Date(Date.UTC(2026, 10, 1)))
+    expect(fetchEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('refetches when the server ctag moved', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(1)
+
+    listCalendars.mockResolvedValue([{ ...TAGGED, ctag: 'ctag-2' }])
+    await c.loadCalendars()
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('never caches a calendar the server reports without a ctag', async () => {
+    const c = await loadedWithCalendar(PERSONAL)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the cache of the calendar a write touched', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(1)
+
+    // A real write, not a manual invalidation: the ctag the app holds was read
+    // before it, so it still looks unchanged and the cache would serve a
+    // deleted event back to the view.
+    deleteEventFn.mockResolvedValue(undefined)
+    await c.deleteEvent({ ...makeEvent(TAGGED.href), calendarHref: `${TAGGED.href}x1.ics` })
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('invalidateEvents() with no argument drops everything', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    c.invalidateEvents()
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(2)
   })
 })
