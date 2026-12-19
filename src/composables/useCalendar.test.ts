@@ -6,6 +6,7 @@ const fetchEvents = vi.fn()
 const deleteEventFn = vi.fn()
 const putCalendarObject = vi.fn()
 const fetchCalendarObjects = vi.fn()
+const searchEventsFn = vi.fn()
 
 vi.mock('@/services/caldav', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/caldav')>()
@@ -17,6 +18,7 @@ vi.mock('@/services/caldav', async (importOriginal) => {
       deleteEvent = deleteEventFn
       putCalendarObject = putCalendarObject
       fetchCalendarObjects = fetchCalendarObjects
+      searchEvents = searchEventsFn
     },
   }
 })
@@ -93,6 +95,7 @@ beforeEach(() => {
   deleteEventFn.mockReset()
   putCalendarObject.mockReset()
   fetchCalendarObjects.mockReset()
+  searchEventsFn.mockReset()
 })
 
 describe('loadEvents — calendar colour must not touch the event', () => {
@@ -438,5 +441,64 @@ describe('exportIcs', () => {
     expect(out.match(/BEGIN:VCALENDAR/g)).toHaveLength(1)
     expect(out).toContain('UID:a')
     expect(out).toContain('UID:b')
+  })
+})
+
+// Issue #49: searching one calendar is the client's job; deciding which ones to
+// search, and what to do when one of them fails, is the composable's.
+// ---------------------------------------------------------------------------
+
+describe('searchEvents', () => {
+  async function withCalendars() {
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([MUTTER, PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    return c
+  }
+
+  it('searches every visible calendar', async () => {
+    const c = await withCalendars()
+    searchEventsFn.mockResolvedValue([])
+    await c.searchEvents('dentist')
+    expect(searchEventsFn).toHaveBeenCalledTimes(2)
+    expect(searchEventsFn.mock.calls.map((call) => call[0]).sort()).toEqual([MUTTER.href, PERSONAL.href])
+  })
+
+  it('leaves out a calendar the user has unticked', async () => {
+    // A result from a calendar that is not in the grid is a result whose origin
+    // the user has to work out.
+    const c = await withCalendars()
+    c.toggleCalendar(MUTTER.href)
+    searchEventsFn.mockResolvedValue([])
+    await c.searchEvents('dentist')
+    expect(searchEventsFn).toHaveBeenCalledTimes(1)
+    expect(searchEventsFn.mock.calls[0][0]).toBe(PERSONAL.href)
+  })
+
+  it('reports the calendars that failed instead of showing fewer results', async () => {
+    const c = await withCalendars()
+    searchEventsFn.mockImplementation(async (href: string) => {
+      if (href === MUTTER.href) throw new Error('CalDAV REPORT → 500 Internal Server Error')
+      return [makeEvent(PERSONAL.href)]
+    })
+    const { events, failed } = await c.searchEvents('dentist')
+    expect(events).toHaveLength(1)
+    expect(failed).toEqual([MUTTER.displayName])
+  })
+
+  it('returns results in chronological order across calendars', async () => {
+    const c = await withCalendars()
+    const later = { ...makeEvent(MUTTER.href), uid: 'later', start: new Date(2026, 8, 1), end: new Date(2026, 8, 1, 1) }
+    const earlier = { ...makeEvent(PERSONAL.href), uid: 'earlier', start: new Date(2026, 0, 1), end: new Date(2026, 0, 1, 1) }
+    searchEventsFn.mockImplementation(async (href: string) => (href === MUTTER.href ? [later] : [earlier]))
+    const { events } = await c.searchEvents('dentist')
+    expect(events.map((e) => e.uid)).toEqual(['earlier', 'later'])
+  })
+
+  it('does not reach the server for an empty query', async () => {
+    const c = await withCalendars()
+    expect(await c.searchEvents('   ')).toEqual({ events: [], failed: [] })
+    expect(searchEventsFn).not.toHaveBeenCalled()
   })
 })

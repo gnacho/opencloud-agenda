@@ -667,3 +667,61 @@ describe('CalDavClient — ICS transfer', () => {
     ).rejects.toThrow(/412/)
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #49: there was no way to find an event. RFC 4791 9.7 defines no `test`
+// attribute, so sibling filters are ANDed and one query cannot ask for
+// "summary OR location OR description".
+// ---------------------------------------------------------------------------
+
+describe('CalDavClient — event search', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const client = () => new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
+  const home = 'https://cloud.example/caldav/u1/'
+  const empty = () => new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 })
+
+  it('asks each searchable property in its own query', async () => {
+    fetchMock.mockImplementation(async () => empty())
+    await client().searchEvents(`${home}personal/`, 'dentist')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    const bodies = fetchMock.mock.calls.map((c) => String(c[1].body))
+    expect(bodies.some((b) => b.includes('<prop-filter name="SUMMARY">'))).toBe(true)
+    expect(bodies.some((b) => b.includes('<prop-filter name="LOCATION">'))).toBe(true)
+    expect(bodies.some((b) => b.includes('<prop-filter name="DESCRIPTION">'))).toBe(true)
+    for (const b of bodies) {
+      expect(b).toContain('<text-match collation="i;ascii-casemap">dentist</text-match>')
+    }
+  })
+
+  it('states the one collation every server has to support', async () => {
+    // RFC 4791 7.5.1. Left to the default it would be the same value, but a
+    // server that picked another default would silently change the matching.
+    fetchMock.mockImplementation(async () => empty())
+    await client().searchEvents(`${home}personal/`, 'x')
+    expect(String(fetchMock.mock.calls[0][1].body)).toContain('collation="i;ascii-casemap"')
+  })
+
+  it('escapes the query instead of pasting it into the XML', async () => {
+    fetchMock.mockImplementation(async () => empty())
+    await client().searchEvents(`${home}personal/`, 'tea & <crumpets>')
+    const body = String(fetchMock.mock.calls[0][1].body)
+    expect(body).toContain('tea &amp; &lt;crumpets&gt;')
+    expect(body).not.toContain('<crumpets>')
+  })
+
+  it('does not go to the server for an empty query', async () => {
+    expect(await client().searchEvents(`${home}personal/`, '   ')).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses to search another origin', async () => {
+    await expect(client().searchEvents('https://evil.example/c/', 'x')).rejects.toThrow(/refused/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
