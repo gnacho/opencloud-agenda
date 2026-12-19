@@ -148,12 +148,10 @@
           >
             {{ sub.name }}
           </button>
-          <span
-            v-if="fetchingSubscriptions.has(sub.id)"
-            class="mini-spinner"
-            role="status"
-            :aria-label="t('Loading…')"
-            :title="t('Loading…')"
+          <FeedStatus
+            :name="sub.name"
+            :loading="fetchingSubscriptions.has(sub.id)"
+            :error="subscriptionErrors[sub.id]"
           />
           <button
             class="btn-sub-remove"
@@ -296,6 +294,7 @@ import ViewSwitcher from '@/components/ViewSwitcher.vue'
 import ScopeDialog from '@/components/ScopeDialog.vue'
 import CalendarDialog from '@/components/CalendarDialog.vue'
 import EventSearch from '@/components/EventSearch.vue'
+import FeedStatus from '@/components/FeedStatus.vue'
 import SubscriptionDialog from '@/components/SubscriptionDialog.vue'
 import SubscriptionShareDialog from '@/components/SubscriptionShareDialog.vue'
 import HelpView from '@/views/HelpView.vue'
@@ -351,6 +350,7 @@ const { showErrorMessage } = useMessages()
 const {
   subscriptions,
   subscriptionEvents,
+  subscriptionErrors,
   fetchingSubscriptions,
   addSubscription,
   removeSubscription,
@@ -1340,21 +1340,6 @@ watch(calendars, () => {
 
 .calendar-list li:hover .btn-sub-remove {
   opacity: 1;
-}
-
-.sub-error {
-  font-size: 0.78rem;
-  padding: 0 0.5rem;
-}
-
-.mini-spinner {
-  width: 10px;
-  height: 10px;
-  flex-shrink: 0;
-  border: 2px solid var(--oc-role-outline-variant, #d0d0d0);
-  border-top-color: var(--oc-role-primary, #0082c9);
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
 }
 
 /* ---- Main area ---- */

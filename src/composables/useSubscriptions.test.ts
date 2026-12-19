@@ -1186,3 +1186,84 @@ describe('useSubscriptions — storage failures and feed fetch cancellation (iss
     expect(Object.keys(subscriptionErrors.value)).toHaveLength(0)
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #66: the failure of a feed was recorded per subscription and never
+// shown. FeedStatus renders it now, so what it reads has to be dependable:
+// the flag stays up while the feed keeps failing, it goes away on a later
+// success, and a failing refresh does not throw away the events already shown.
+// ---------------------------------------------------------------------------
+
+describe('useSubscriptions — a feed that stops working', () => {
+  // One enabled feed whose next response is decided by `respond`. The feed is
+  // seeded after the initial load, which would otherwise replace the list.
+  async function feedThat(respond: () => Response) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        String(url).includes('ics-proxy') ? respond() : ({ ok: false } as Response)
+      )
+    )
+    const subs = makeSubs('user-66', 'tok')
+    await flush()
+    subs.subscriptions.value = [
+      { id: 'sub-66', url: 'http://feed.ics', name: 'Holidays', color: '#0f0', enabled: true }
+    ]
+    return subs
+  }
+
+  const ok = () =>
+    ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'text/calendar' },
+      text: async () => 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n'
+    }) as unknown as Response
+
+  const gone = () => ({ ok: false, status: 404 }) as Response
+
+  it('records the reason, keeps it across another failure and clears it on success', async () => {
+    let fails = true
+    const { fetchAll, subscriptionErrors } = await feedThat(() => (fails ? gone() : ok()))
+
+    await fetchAll()
+    await flush()
+    expect(subscriptionErrors.value['sub-66']).toBe('HTTP 404 - Calendar not found')
+
+    // A second failing refresh must not look like a recovery.
+    await fetchAll()
+    await flush()
+    expect(subscriptionErrors.value['sub-66']).toBe('HTTP 404 - Calendar not found')
+
+    fails = false
+    await fetchAll()
+    await flush()
+    expect(subscriptionErrors.value).toEqual({})
+  })
+
+  it('leaves the events of the last good fetch on screen when a refresh fails', async () => {
+    const { fetchAll, subscriptionEvents, subscriptionErrors } = await feedThat(gone)
+
+    // Stands in for a fetch that worked: `parseEvents` is mocked away for the
+    // whole file, so the events of a successful fetch are seeded here with the
+    // `sub_<id>_` prefix the composable gives them.
+    subscriptionEvents.value = [
+      {
+        uid: 'sub_sub-66_e1',
+        title: 'Match day',
+        start: new Date('2026-12-20T09:00:00Z'),
+        end: new Date('2026-12-20T10:00:00Z'),
+        allDay: false,
+        calendarHref: ''
+      }
+    ]
+
+    await fetchAll()
+    await flush()
+
+    // Stale and flagged beats blank: a feed whose server is down for a day
+    // would otherwise empty itself.
+    expect(subscriptionErrors.value['sub-66']).toBe('HTTP 404 - Calendar not found')
+    expect(subscriptionEvents.value.map((e) => e.uid)).toEqual(['sub_sub-66_e1'])
+  })
+})
