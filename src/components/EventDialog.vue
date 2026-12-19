@@ -37,11 +37,15 @@
       </label>
 
       <!-- Repeat — always editable; note shown when editing a recurring series -->
-      <p v-if="event?.seriesUid" class="series-note">{{ t('Edits apply to the full series.') }}</p>
+      <p v-if="event?.seriesUid" class="series-note">{{ t('This event repeats. Saving asks which events the change applies to.') }}</p>
+
+      <p v-if="unmodelledParts.length" class="series-note">
+        {{ t('This repetition rule cannot be shown in full here. It is kept as it is unless you change the repetition below.') }}
+      </p>
 
       <label>
         {{ t('Repeat') }}
-        <select v-model="form.repeatFreq">
+        <select v-model="form.repeatFreq" @change="markRecurrenceEdited">
           <option value="NONE">{{ t('None') }}</option>
           <option value="DAILY">{{ t('Daily') }}</option>
           <option value="WEEKLY">{{ t('Weekly') }}</option>
@@ -52,24 +56,24 @@
 
       <label v-if="form.repeatFreq !== 'NONE'" class="row repeat-interval">
         {{ t('Every') }}
-        <input type="number" v-model.number="form.repeatInterval" min="1" max="99" class="count-input" />
+        <input type="number" v-model.number="form.repeatInterval" min="1" max="99" class="count-input" @change="markRecurrenceEdited" />
         {{ intervalUnitLabel }}
       </label>
 
       <div v-if="form.repeatFreq === 'MONTHLY'" class="repeat-monthly">
         <label class="row">
-          <input type="radio" v-model="form.monthlyType" value="DAYOFMONTH" />
+          <input type="radio" v-model="form.monthlyType" value="DAYOFMONTH" @change="markRecurrenceEdited" />
           {{ t('On day') }} {{ autoMonthDay }}
         </label>
         <label class="row">
-          <input type="radio" v-model="form.monthlyType" value="NTHWEEKDAY" />
+          <input type="radio" v-model="form.monthlyType" value="NTHWEEKDAY" @change="markRecurrenceEdited" />
           {{ t('On the') }} {{ autoNthWeekdayLabel }}
         </label>
       </div>
 
       <div v-if="form.repeatFreq === 'WEEKLY'" class="repeat-days">
         <label v-for="(label, day) in weekDayLabels" :key="day" class="day-label">
-          <input type="checkbox" :value="day" v-model="form.repeatDays" />
+          <input type="checkbox" :value="day" v-model="form.repeatDays" @change="markRecurrenceEdited" />
           {{ label }}
         </label>
       </div>
@@ -77,17 +81,17 @@
       <div v-if="form.repeatFreq !== 'NONE'" class="repeat-end">
         <label>
           {{ t('End') }}
-          <select v-model="form.repeatEndType">
+          <select v-model="form.repeatEndType" @change="markRecurrenceEdited">
             <option value="NEVER">{{ t('Never') }}</option>
             <option value="COUNT">{{ t('After') }}</option>
             <option value="UNTIL">{{ t('Until') }}</option>
           </select>
         </label>
         <label v-if="form.repeatEndType === 'COUNT'" class="row">
-          <input type="number" v-model.number="form.repeatCount" min="1" max="999" class="count-input" />
+          <input type="number" v-model.number="form.repeatCount" min="1" max="999" class="count-input" @change="markRecurrenceEdited" />
           {{ t('times') }}
         </label>
-        <input v-if="form.repeatEndType === 'UNTIL'" type="date" v-model="form.repeatUntil" />
+        <input v-if="form.repeatEndType === 'UNTIL'" type="date" v-model="form.repeatUntil" @change="markRecurrenceEdited" />
       </div>
 
       <label>
@@ -142,7 +146,14 @@ import { newEventHref } from '@/services/caldav'
 import ScopeDialog from './ScopeDialog.vue'
 import type { Calendar, CalendarEvent } from '@/services/caldav'
 import { useI18n } from '@/composables/useI18n'
-import { DAY_NAMES, getNthWeekday, parseRrule, buildRrule as buildRruleUtil } from '@/utils/rrule'
+import {
+  DAY_NAMES,
+  getNthWeekday,
+  parseRrule,
+  buildRrule as buildRruleUtil,
+  resolveRrule,
+  unmodelledRruleParts,
+} from '@/utils/rrule'
 import { findCalendarByHref } from '@/utils/calendarMatch'
 import type { RepeatFreq, RepeatEnd } from '@/utils/rrule'
 import { addDays } from '@/utils/eventFormat'
@@ -283,6 +294,18 @@ const INTERVAL_UNITS: Record<string, string> = {
 }
 const intervalUnitLabel = computed(() => INTERVAL_UNITS[form.repeatFreq] ?? '')
 
+// Set by the recurrence controls themselves, not derived from the form state:
+// changing the start date legitimately rebuilds a monthly "2nd Tuesday" rule,
+// but it must not be read as the user rewriting the recurrence.
+const recurrenceEdited = ref(false)
+function markRecurrenceEdited() {
+  recurrenceEdited.value = true
+}
+
+const unmodelledParts = computed(() =>
+  props.event?.rrule ? unmodelledRruleParts(props.event.rrule) : [],
+)
+
 function buildRrule(): string | undefined {
   return buildRruleUtil({
     freq: form.repeatFreq,
@@ -295,6 +318,16 @@ function buildRrule(): string | undefined {
     until: form.repeatUntil,
     startDate: startDateForCalc.value,
     allDay: form.allDay,
+  })
+}
+
+// What actually gets written: the rule as it came from the server when the
+// user did not touch the recurrence and the form cannot express it.
+function rruleForSave(): string | undefined {
+  return resolveRrule({
+    original: props.event?.rrule,
+    rebuilt: buildRrule(),
+    recurrenceEdited: recurrenceEdited.value,
   })
 }
 
@@ -339,7 +372,7 @@ function buildUpdatedEvent(start: Date, end: Date): CalendarEvent | null {
     location: form.location || undefined,
     description: form.description || undefined,
     calendarHref: newCalendarHref,
-    rrule: buildRrule(),
+    rrule: rruleForSave(),
   }
 }
 
@@ -356,7 +389,7 @@ function handleSave() {
       location: form.location || undefined,
       description: form.description || undefined,
       calendarHref: form.calendarHref,
-      rrule: buildRrule(),
+      rrule: rruleForSave(),
     })
     return
   }

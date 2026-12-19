@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { parseRrule, buildRrule, getNthWeekday } from './rrule'
+import {
+  parseRrule,
+  buildRrule,
+  getNthWeekday,
+  resolveRrule,
+  unmodelledRruleParts,
+} from './rrule'
 
 describe('parseRrule', () => {
   it('parses DAILY', () => {
@@ -179,5 +185,70 @@ describe('getNthWeekday', () => {
     // so -1 is exact and matches what other CalDAV clients write for the
     // last weekday of the month ("5SA" would almost never match anything).
     expect(getNthWeekday(new Date('2026-05-30T00:00:00'))).toBe('-1SA')
+  })
+})
+
+describe('unmodelledRruleParts', () => {
+  it('reports nothing for rules the dialog can represent', () => {
+    expect(unmodelledRruleParts('FREQ=DAILY;INTERVAL=2;COUNT=10')).toEqual([])
+    expect(unmodelledRruleParts('FREQ=WEEKLY;BYDAY=MO,WE')).toEqual([])
+    expect(unmodelledRruleParts('FREQ=MONTHLY;BYDAY=-1FR')).toEqual([])
+    expect(unmodelledRruleParts('FREQ=YEARLY;UNTIL=20270101')).toEqual([])
+  })
+
+  it('reports the parts the form has no control for', () => {
+    expect(unmodelledRruleParts('FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1')).toEqual(['BYSETPOS', 'BYDAY'])
+    expect(unmodelledRruleParts('FREQ=MONTHLY;BYMONTHDAY=15')).toEqual(['BYMONTHDAY'])
+    expect(unmodelledRruleParts('FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=21')).toEqual(['BYMONTHDAY', 'BYMONTH'])
+    expect(unmodelledRruleParts('FREQ=WEEKLY;BYDAY=MO,WE;WKST=SU')).toEqual(['WKST'])
+  })
+
+  it('treats BYDAY as unmodelled outside a weekly list or a monthly nth weekday', () => {
+    expect(unmodelledRruleParts('FREQ=YEARLY;BYDAY=MO')).toEqual(['BYDAY'])
+    expect(unmodelledRruleParts('FREQ=MONTHLY;BYDAY=MO,TU')).toEqual(['BYDAY'])
+  })
+
+  it('does not match a part name inside a value', () => {
+    expect(unmodelledRruleParts('FREQ=DAILY;COUNT=5')).toEqual([])
+  })
+})
+
+describe('resolveRrule', () => {
+  // The bug: renaming an event rebuilt the rule from the form and dropped the
+  // parts the form cannot read, changing when the series repeats.
+  const unrepresentable = 'FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1'
+
+  it('keeps an unrepresentable rule when the recurrence was not touched', () => {
+    expect(
+      resolveRrule({ original: unrepresentable, rebuilt: 'FREQ=MONTHLY', recurrenceEdited: false }),
+    ).toBe(unrepresentable)
+  })
+
+  it('takes the rebuilt rule once the user edits the recurrence', () => {
+    expect(
+      resolveRrule({ original: unrepresentable, rebuilt: 'FREQ=WEEKLY;BYDAY=MO', recurrenceEdited: true }),
+    ).toBe('FREQ=WEEKLY;BYDAY=MO')
+  })
+
+  it('rebuilds a representable rule so it follows the start date', () => {
+    expect(
+      resolveRrule({
+        original: 'FREQ=MONTHLY;BYDAY=2TU',
+        rebuilt: 'FREQ=MONTHLY;BYDAY=3WE',
+        recurrenceEdited: false,
+      }),
+    ).toBe('FREQ=MONTHLY;BYDAY=3WE')
+  })
+
+  it('drops the rule when the user turns repetition off', () => {
+    expect(
+      resolveRrule({ original: unrepresentable, rebuilt: undefined, recurrenceEdited: true }),
+    ).toBeUndefined()
+  })
+
+  it('uses the rebuilt rule for a brand new event', () => {
+    expect(
+      resolveRrule({ original: undefined, rebuilt: 'FREQ=DAILY', recurrenceEdited: false }),
+    ).toBe('FREQ=DAILY')
   })
 })
