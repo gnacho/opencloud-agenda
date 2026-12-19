@@ -48,7 +48,21 @@ export interface UpdateCheckOptions {
 
 function defaultManifestUrl(): string {
   try {
-    return new URL('../manifest.json', import.meta.url).href
+    // The base is read into a variable first, and that is load-bearing rather
+    // than a style choice. Vite resolves `new URL('<literal>', import.meta.url)`
+    // at build time as an asset import: written that way, this became
+    // `new URL('data:application/json;base64,...')` carrying a frozen copy of
+    // src/manifest.json - the source file, not the one the build emits - so
+    // every check read the same bytes, the signature never changed and the
+    // banner could never appear. Measured in production: the deployed chunk
+    // reported version 2.12.0 while the server was serving 2.15.0.
+    //
+    // With the base in a variable the pattern no longer matches, so the URL is
+    // resolved in the browser against the chunk's real location. If a bundler
+    // later folds the variable back in, the worst case is the correct runtime
+    // behaviour, because by then Vite's transform has already run.
+    const moduleUrl: string = import.meta.url
+    return new URL('../manifest.json', moduleUrl).href
   } catch {
     return 'manifest.json'
   }
