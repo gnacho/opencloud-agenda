@@ -1,22 +1,47 @@
 <template>
   <div class="cal-dialog-overlay" @click.self="$emit('close')">
-    <div class="cal-dialog">
-      <h2>{{ t('New Calendar') }}</h2>
+    <div class="cal-dialog" role="dialog" aria-modal="true" :aria-label="heading">
+      <h2>{{ heading }}</h2>
 
-      <label>
-        {{ t('Calendar name') }}
-        <input v-model="name" type="text" :placeholder="t('Calendar name')" autofocus />
-      </label>
+      <template v-if="!confirmingDelete">
+        <label>
+          {{ t('Calendar name') }}
+          <input v-model="name" type="text" :placeholder="t('Calendar name')" autofocus />
+        </label>
 
-      <label>
-        {{ t('Color') }}
-        <input v-model="color" type="color" />
-      </label>
+        <label>
+          {{ t('Color') }}
+          <input v-model="color" type="color" />
+        </label>
 
-      <div class="actions">
-        <button @click="$emit('close')">{{ t('Cancel') }}</button>
-        <button class="primary" @click="handleCreate">{{ t('Create') }}</button>
-      </div>
+        <div class="actions">
+          <button
+            v-if="calendar"
+            class="danger"
+            :disabled="busy"
+            @click="confirmingDelete = true"
+          >{{ t('Delete calendar') }}</button>
+          <span class="spacer" />
+          <button :disabled="busy" @click="$emit('close')">{{ t('Cancel') }}</button>
+          <button class="primary" :disabled="busy" @click="handleSubmit">
+            {{ calendar ? t('Save') : t('Create') }}
+          </button>
+        </div>
+      </template>
+
+      <template v-else>
+        <!-- Naming the calendar and its event count is the whole point of the
+             confirmation: a calendar DELETE takes every event with it and
+             nothing in this app can undo it. -->
+        <p class="confirm-text">{{ deleteQuestion }}</p>
+        <div class="actions">
+          <span class="spacer" />
+          <button :disabled="busy" @click="confirmingDelete = false">{{ t('Cancel') }}</button>
+          <button class="danger primary" :disabled="busy" @click="$emit('delete')">
+            {{ t('Delete calendar') }}
+          </button>
+        </div>
+      </template>
 
       <p v-if="error" class="error-msg">{{ error }}</p>
     </div>
@@ -24,24 +49,60 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useI18n } from '@/composables/useI18n'
+import type { Calendar } from '@/services/caldav'
+import { DEFAULT_CALENDAR_COLOR } from '@/constants'
 
 const { t } = useI18n()
 
+const props = defineProps<{
+  /** Omitted when creating; the calendar being edited otherwise. */
+  calendar?: Calendar
+  /** How many loaded events belong to it, shown in the delete confirmation. */
+  eventCount?: number
+  busy?: boolean
+  error?: string | null
+}>()
+
 const emit = defineEmits<{
   (e: 'create', name: string, color: string): void
+  (e: 'save', name: string, color: string): void
+  (e: 'delete'): void
   (e: 'close'): void
 }>()
 
-const name = ref('')
-const color = ref('#0082c9')
-const error = ref<string | null>(null)
+const name = ref(props.calendar?.displayName ?? '')
+const color = ref(props.calendar?.color ?? DEFAULT_CALENDAR_COLOR)
+const confirmingDelete = ref(false)
+const localError = ref<string | null>(null)
 
-function handleCreate() {
-  error.value = null
-  if (!name.value.trim()) { error.value = t('Calendar name') + ' ' + t('is required.'); return }
-  emit('create', name.value.trim(), color.value)
+const heading = computed(() => (props.calendar ? t('Edit calendar') : t('New Calendar')))
+const error = computed(() => props.error ?? localError.value)
+
+const deleteQuestion = computed(() => {
+  const n = props.eventCount ?? 0
+  // Built from two whole sentences instead of concatenating fragments, so each
+  // one can be translated with its own word order.
+  const head = t('Delete the calendar "%{name}" and everything in it?').replace(
+    '%{name}',
+    props.calendar?.displayName ?? '',
+  )
+  const tail =
+    n === 1
+      ? t('It currently holds 1 event. This cannot be undone.')
+      : t('It currently holds %{count} events. This cannot be undone.').replace('%{count}', String(n))
+  return `${head} ${tail}`
+})
+
+function handleSubmit() {
+  localError.value = null
+  if (!name.value.trim()) {
+    localError.value = t('A calendar name is required.')
+    return
+  }
+  if (props.calendar) emit('save', name.value.trim(), color.value)
+  else emit('create', name.value.trim(), color.value)
 }
 </script>
 
@@ -110,11 +171,21 @@ input[type='color'] {
   background: none;
 }
 
+.confirm-text {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
 .actions {
   display: flex;
   gap: 0.5rem;
-  justify-content: flex-end;
+  align-items: center;
   margin-top: 0.25rem;
+}
+
+.spacer {
+  flex: 1;
 }
 
 button {
@@ -130,6 +201,8 @@ button {
 
 button:hover { background: var(--oc-role-surface-container-highest, #e0e0e0); }
 
+button:disabled { opacity: 0.6; cursor: default; }
+
 button.primary {
   background: var(--oc-role-primary, #0082c9);
   color: var(--oc-role-on-primary, #fff);
@@ -137,6 +210,15 @@ button.primary {
 }
 
 button.primary:hover { opacity: 0.9; }
+
+button.danger {
+  color: var(--oc-role-error, #e9322d);
+}
+
+button.danger.primary {
+  background: var(--oc-role-error, #e9322d);
+  color: var(--oc-role-on-error, #fff);
+}
 
 .error-msg {
   color: var(--oc-role-error, #e9322d);
