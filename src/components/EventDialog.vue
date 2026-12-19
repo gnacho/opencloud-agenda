@@ -36,6 +36,34 @@
         <textarea v-model="form.description" rows="3" :placeholder="t('Description')" />
       </label>
 
+      <!-- Organizer: read-only. The app has no calendar-user-address of its own
+           (the server exposes none), so it cannot authoritatively set or edit it. -->
+      <p v-if="organizer" class="organizer">
+        <span class="muted">{{ t('Organizer') }}:</span>
+        {{ organizer.cn ?? displayEmail(organizer.email) }}
+        <span v-if="organizer.cn" class="muted">&lt;{{ displayEmail(organizer.email) }}&gt;</span>
+      </p>
+
+      <!-- Guests / attendees: the list is edited locally. This app implements
+           no CalDAV scheduling (RFC 6638), so nothing is ever sent to them,
+           whatever the server happens to support. -->
+      <div class="attendees">
+        <span class="muted">{{ t('Guests') }}</span>
+        <div v-for="(att, i) in form.attendees" :key="i" class="attendee-row">
+          <input v-model="att.email" type="text" :placeholder="t('Email address')" :disabled="attendeesReadonly" />
+          <span v-if="att.cn" class="attendee-badge">{{ att.cn }}</span>
+          <span v-if="att.partstat" class="attendee-badge">{{ partstatLabel(att.partstat) }}</span>
+          <span v-if="att.role" class="attendee-badge">{{ roleLabel(att.role) }}</span>
+          <span v-if="att.rsvp" class="attendee-badge">RSVP</span>
+          <span v-if="att.cutype && att.cutype !== 'INDIVIDUAL'" class="attendee-badge">{{ att.cutype }}</span>
+          <button v-if="!attendeesReadonly" type="button" class="btn-attendee-remove" :title="t('Remove')" @click="removeAttendee(i)">×</button>
+        </div>
+        <button v-if="!attendeesReadonly" type="button" class="btn-add-attendee" @click="addAttendee()">+ {{ t('Add guest') }}</button>
+        <p v-if="form.attendees.length" class="scheduling-note">
+          {{ t('Guests are saved with the event. No invitation is sent, because this app does not implement calendar scheduling.') }}
+        </p>
+      </div>
+
       <!-- Repeat — always editable; note shown when editing a recurring series -->
       <p v-if="event?.seriesUid" class="series-note">{{ t('This event repeats. Saving asks which events the change applies to.') }}</p>
 
@@ -161,9 +189,9 @@
 <script setup lang="ts">
 import { reactive, ref, computed, watch } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
-import { newEventHref } from '@/services/caldav'
+import { newEventHref, displayEmail, normalizeEmail } from '@/services/caldav'
 import ScopeDialog from './ScopeDialog.vue'
-import type { Calendar, CalendarEvent } from '@/services/caldav'
+import type { Calendar, CalendarEvent, Attendee } from '@/services/caldav'
 import { useI18n } from '@/composables/useI18n'
 import { useDialogA11y } from '@/composables/useDialogA11y'
 import {
@@ -204,6 +232,44 @@ const emit = defineEmits<{
 }>()
 
 const isNew = computed(() => !props.event)
+
+// Organizer is shown but never edited (see template comment).
+const organizer = computed(() => props.event?.organizer ?? null)
+
+const PARTSTAT_LABELS: Record<string, string> = {
+  'NEEDS-ACTION': t('Needs action'),
+  'ACCEPTED': t('Accepted'),
+  'DECLINED': t('Declined'),
+  'TENTATIVE': t('Tentative'),
+  'DELEGATED': t('Delegated'),
+}
+const ROLE_LABELS: Record<string, string> = {
+  'CHAIR': t('Chair'),
+  'REQ-PARTICIPANT': t('Required'),
+  'OPT-PARTICIPANT': t('Optional'),
+  'NON-PARTICIPANT': t('Non-participant'),
+}
+function partstatLabel(partstat: string): string {
+  return PARTSTAT_LABELS[partstat] ?? partstat
+}
+function roleLabel(role: string): string {
+  return ROLE_LABELS[role] ?? role
+}
+
+function addAttendee() {
+  form.attendees.push({ email: '' })
+}
+function removeAttendee(index: number) {
+  form.attendees.splice(index, 1)
+}
+
+// Bare addresses from the inputs back into CAL-ADDRESS URIs, dropping anything
+// left empty. Only the address is user-owned; the remaining fields pass through.
+function normalizedAttendees(): Attendee[] {
+  return form.attendees
+    .map((a) => ({ ...a, email: normalizeEmail(a.email) }))
+    .filter((a) => a.email && a.email !== 'mailto:')
+}
 // Which scope question is open, if any. It is per dialog: opening another
 // event must not inherit it.
 const scopeMode = ref<'save' | 'delete' | null>(null)
@@ -232,6 +298,11 @@ function onScope(id: string) {
   saveWithScope(id as 'this' | 'following' | 'all')
 }
 const isSeriesEvent = computed(() => !isNew.value && !!props.event?.seriesUid)
+
+// The attendee list is edited only for single events. Recurring series are
+// patched through the series helpers, which own title/description/location and
+// leave ATTENDEE alone, so an edited list there would be silently dropped.
+const attendeesReadonly = computed(() => isSeriesEvent.value)
 
 const weekDayLabels: Record<string, string> = {
   MO: t('Mo'), TU: t('Tu'), WE: t('We'), TH: t('Th'),
@@ -298,6 +369,10 @@ const form = reactive({
   endDateTime: toLocalDateTimeString(props.event?.end ?? defaultEnd),
   location: props.event?.location ?? '',
   description: props.event?.description ?? '',
+  // Editable email list. Addresses are kept bare (mailto: stripped) for the
+  // input and re-wrapped on save; the other fields carry over for display and
+  // for being written back unchanged.
+  attendees: props.event?.attendees?.map((a) => ({ ...a, email: displayEmail(a.email) })) ?? [] as Attendee[],
   calendarHref: defaultCalHref,
   repeatFreq: (parsedRrule?.freq ?? 'NONE') as RepeatFreq,
   repeatInterval: parsedRrule?.interval ?? 1,
@@ -415,6 +490,7 @@ function buildUpdatedEvent(start: Date, end: Date): CalendarEvent | null {
     rrule: rruleForSave(),
     reminderMinutes: reminderMinutesValue(),
     foreignAlarm: foreignAlarmValue(),
+    attendees: normalizedAttendees(),
   }
 }
 
@@ -433,6 +509,7 @@ function handleSave() {
       calendarHref: form.calendarHref,
       rrule: rruleForSave(),
       reminderMinutes: reminderMinutesValue(),
+      attendees: normalizedAttendees(),
     })
     return
   }
@@ -573,5 +650,75 @@ textarea {
 
 .event-dialog {
   margin: auto;
+}
+
+.organizer {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--oc-role-on-surface, #1a1a1a);
+}
+
+.muted {
+  color: var(--oc-role-on-surface-variant, #666);
+  font-size: 0.8rem;
+}
+
+.attendees {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.attendee-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.attendee-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.attendee-row input:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.attendee-badge {
+  font-size: 0.72rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: var(--oc-role-surface-container-high, #f5f5f5);
+  color: var(--oc-role-on-surface-variant, #666);
+  white-space: nowrap;
+}
+
+.btn-attendee-remove {
+  background: none;
+  border: none;
+  color: var(--oc-role-on-surface-variant, #666);
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.btn-add-attendee {
+  align-self: flex-start;
+  background: none;
+  border: 1px dashed var(--oc-role-outline-variant, #ccc);
+  border-radius: 4px;
+  color: var(--oc-role-primary, #0082c9);
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.scheduling-note {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--oc-role-on-surface-variant, #666);
 }
 </style>
