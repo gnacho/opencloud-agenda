@@ -45,6 +45,61 @@ export function parseRrule(rrule: string): ParsedRrule {
   }
 }
 
+// Rule parts the dialog has no control for. A rule carrying any of them cannot
+// be rebuilt from the form without changing what it means, so it is kept as it
+// came from the server unless the user edits the recurrence on purpose.
+const UNMODELLED_PARTS = [
+  'BYSETPOS',
+  'BYMONTHDAY',
+  'BYMONTH',
+  'BYWEEKNO',
+  'BYYEARDAY',
+  'BYHOUR',
+  'BYMINUTE',
+  'BYSECOND',
+  'WKST',
+]
+
+/**
+ * Parts of `rrule` the form cannot represent, in the order they appear.
+ *
+ * BYDAY counts as unmodelled outside the two shapes the dialog knows: a day
+ * list for WEEKLY, and a single Nth weekday for MONTHLY. A YEARLY rule with
+ * BYDAY, or a MONTHLY one with several days, would come back as a bare FREQ.
+ */
+export function unmodelledRruleParts(rrule: string): string[] {
+  const found = UNMODELLED_PARTS.filter((part) => new RegExp(`(^|;)${part}=`, 'i').test(rrule))
+  const freq = rrule.match(/FREQ=(\w+)/)?.[1]?.toUpperCase()
+  const byday = rrule.match(/BYDAY=([^;]+)/)?.[1]
+  if (byday) {
+    const isDayList = freq === 'WEEKLY'
+    const isNthWeekday = freq === 'MONTHLY' && /^-?\d+[A-Z]{2}$/.test(byday)
+    if (!isDayList && !isNthWeekday) found.push('BYDAY')
+  }
+  return found
+}
+
+/**
+ * The RRULE to store after an edit.
+ *
+ * Rebuilding the rule from the form is right when the user touched the
+ * recurrence controls, and also when the rule is fully representable (moving a
+ * monthly "2nd Tuesday" event to another weekday has to move the rule with it).
+ * It is wrong for everything else: renaming an event used to turn
+ * "FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1" into a bare "FREQ=MONTHLY", silently
+ * repeating the series on a different day.
+ */
+export function resolveRrule(opts: {
+  original?: string
+  rebuilt?: string
+  recurrenceEdited: boolean
+}): string | undefined {
+  const { original, rebuilt, recurrenceEdited } = opts
+  if (!original) return rebuilt
+  if (recurrenceEdited) return rebuilt
+  return unmodelledRruleParts(original).length > 0 ? original : rebuilt
+}
+
 export interface BuildRruleParams {
   freq: RepeatFreq
   interval?: number // omitted or 1 = every occurrence
