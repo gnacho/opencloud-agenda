@@ -11,7 +11,8 @@ A CalDAV calendar web application for [OpenCloud](https://opencloud.eu) 8.x, bui
 
 - **Month, week, day and list views** powered by [FullCalendar](https://fullcalendar.io/)
 - **Create, edit and delete events** via a clean dialog — including drag & drop and resize
-- **Recurring events** — create and edit series with full RRULE support (daily, weekly, monthly by day or Nth weekday, yearly; end by count or date); recurring events are marked with ↻
+- **Recurring events** - create and edit series: daily, weekly (choose weekdays), monthly (on day X or the Nth weekday) and yearly, with an interval and an end by count or date. Rules that go beyond that (`BYSETPOS`, `BYMONTHDAY`, `BYMONTH`, `WKST`) are shown as a series and kept untouched when you edit other fields, but cannot be built here. Recurring events are marked with ↻
+- **Edit scope** - editing, moving or deleting an occurrence asks whether it applies to that event, to it and everything after it, or to the whole series
 - **CalDAV sync** — compatible with Thunderbird, DAVx⁵ and other CalDAV clients; Thunderbird-created recurring events are correctly expanded and editable
 - **Calendar management** — create calendars with custom colors, rename by double-click, show/hide per calendar. Any colour works: event text switches to black on light colours, and near-white chips get an outline
 - **Move events between calendars** — change the calendar in the edit dialog
