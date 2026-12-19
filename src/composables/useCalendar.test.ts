@@ -4,6 +4,8 @@ import { buildIcs, type Calendar, type CalendarEvent } from '@/services/caldav'
 const listCalendars = vi.fn()
 const fetchEvents = vi.fn()
 const deleteEventFn = vi.fn()
+const putCalendarObject = vi.fn()
+const fetchCalendarObjects = vi.fn()
 
 vi.mock('@/services/caldav', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/caldav')>()
@@ -13,6 +15,8 @@ vi.mock('@/services/caldav', async (importOriginal) => {
       listCalendars = listCalendars
       fetchEvents = fetchEvents
       deleteEvent = deleteEventFn
+      putCalendarObject = putCalendarObject
+      fetchCalendarObjects = fetchCalendarObjects
     },
   }
 })
@@ -87,6 +91,8 @@ beforeEach(() => {
   listCalendars.mockReset()
   fetchEvents.mockReset()
   deleteEventFn.mockReset()
+  putCalendarObject.mockReset()
+  fetchCalendarObjects.mockReset()
 })
 
 describe('loadEvents — calendar colour must not touch the event', () => {
@@ -347,5 +353,90 @@ describe('the ctag decides whether a refetch is needed', () => {
     c.invalidateEvents()
     await c.loadEvents(MARCH.from, MARCH.to)
     expect(fetchEvents).toHaveBeenCalledTimes(2)
+  })
+})
+
+// Issue #47: a file of three hundred events where two already exist must
+// import the other 298 and say which two it skipped.
+// ---------------------------------------------------------------------------
+
+function file(...uids: string[]): string {
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Other Client//EN',
+    ...uids.flatMap((uid) => [
+      'BEGIN:VEVENT',
+      `UID:${uid}`,
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260306T090000Z',
+      'DTEND:20260306T100000Z',
+      `SUMMARY:${uid}`,
+      'END:VEVENT',
+    ]),
+    'END:VCALENDAR',
+  ].join('\r\n')
+}
+
+describe('importIcs', () => {
+  it('writes one object per UID', async () => {
+    const c = useCalendar()
+    putCalendarObject.mockResolvedValue(undefined)
+    const res = await c.importIcs('/cal/personal/', file('a', 'b', 'c'))
+    expect(res.imported).toBe(3)
+    expect(res.failed).toEqual([])
+    expect(putCalendarObject).toHaveBeenCalledTimes(3)
+    expect(putCalendarObject.mock.calls.map((call) => call[1]).sort()).toEqual(['a', 'b', 'c'])
+  })
+
+  it('keeps going past an event the server refuses', async () => {
+    const c = useCalendar()
+    putCalendarObject.mockImplementation(async (_href: string, uid: string) => {
+      if (uid === 'b') throw new Error('CalDAV PUT /cal/personal/b.ics → 412 Precondition Failed')
+    })
+    const res = await c.importIcs('/cal/personal/', file('a', 'b', 'c'))
+    expect(res.imported).toBe(2)
+    // 412 is the If-None-Match guard, reported as what it means to the user
+    // rather than as a status code.
+    expect(res.failed).toEqual([{ uid: 'b', reason: 'already exists' }])
+  })
+
+  it('reports a network failure with the message it came with', async () => {
+    const c = useCalendar()
+    putCalendarObject.mockRejectedValue(new Error('Failed to fetch'))
+    const res = await c.importIcs('/cal/personal/', file('a'))
+    expect(res.imported).toBe(0)
+    expect(res.failed).toEqual([{ uid: 'a', reason: 'Failed to fetch' }])
+  })
+
+  it('reports events the file itself cannot provide', async () => {
+    const c = useCalendar()
+    putCalendarObject.mockResolvedValue(undefined)
+    const broken = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Other Client//EN',
+      'BEGIN:VEVENT',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260306T090000Z',
+      'SUMMARY:no uid',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n')
+    const res = await c.importIcs('/cal/personal/', broken)
+    expect(res.imported).toBe(0)
+    expect(res.skipped).toEqual([{ reason: 'missing UID', summary: 'no uid' }])
+    expect(putCalendarObject).not.toHaveBeenCalled()
+  })
+})
+
+describe('exportIcs', () => {
+  it('joins what the server stores into one file', async () => {
+    const c = useCalendar()
+    fetchCalendarObjects.mockResolvedValue([file('a'), file('b')])
+    const out = await c.exportIcs('/cal/personal/')
+    expect(out.match(/BEGIN:VCALENDAR/g)).toHaveLength(1)
+    expect(out).toContain('UID:a')
+    expect(out).toContain('UID:b')
   })
 })

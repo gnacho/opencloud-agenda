@@ -8,6 +8,11 @@ import {
   type SeriesFields,
 } from '@/services/caldav'
 import { useAuth } from './useAuth'
+import {
+  splitCalendarObjects,
+  joinCalendarObjects,
+  type SplitResult,
+} from '@/services/icsTransfer'
 
 export function useCalendar() {
   const { userId, userPathId, serverUrl, accessToken, getAppToken, clearAppToken } = useAuth()
@@ -299,6 +304,40 @@ export function useCalendar() {
     )
   }
 
+  /**
+   * Import an iCalendar file into a calendar, one object per UID.
+   *
+   * A failure is reported per event rather than aborting the batch: a file of
+   * three hundred events where two already exist should import the other
+   * 298 and say which two it skipped.
+   */
+  async function importIcs(
+    calendarHref: string,
+    fileText: string,
+  ): Promise<{ imported: number; failed: Array<{ uid: string; reason: string }>; skipped: SplitResult['skipped'] }> {
+    const { objects, skipped } = splitCalendarObjects(fileText)
+    const c = await getClient()
+    const failed: Array<{ uid: string; reason: string }> = []
+    let imported = 0
+    for (const obj of objects) {
+      try {
+        await c.putCalendarObject(calendarHref, obj.uid, obj.ics)
+        imported++
+      } catch (e: unknown) {
+        const message = e instanceof Error ? e.message : String(e)
+        // 412 is the If-None-Match guard: the UID is already in the collection.
+        failed.push({ uid: obj.uid, reason: /\b412\b/.test(message) ? 'already exists' : message })
+      }
+    }
+    return { imported, failed, skipped }
+  }
+
+  /** The whole calendar as one iCalendar file, taken from what the server stores. */
+  async function exportIcs(calendarHref: string): Promise<string> {
+    const c = await getClient()
+    return joinCalendarObjects(await c.fetchCalendarObjects(calendarHref))
+  }
+
   async function setCalendarColor(href: string, color: string): Promise<void> {
     const c = await getClient()
     await c.setCalendarColor(href, color)
@@ -447,5 +486,7 @@ export function useCalendar() {
     renameCalendar,
     setCalendarColor,
     deleteCalendar,
+    importIcs,
+    exportIcs,
   }
 }

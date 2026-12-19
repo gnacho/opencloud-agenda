@@ -10,8 +10,32 @@
 
       <div class="calendars-header">
         <span class="calendars-label">{{ t('Calendars') }}</span>
+        <button
+          class="btn-cal-transfer"
+          :title="t('Import events from a file')"
+          :aria-label="t('Import events from a file')"
+          :disabled="!activeCalendarHref || transferBusy"
+          @click="pickImportFile"
+        >&#8595;</button>
+        <button
+          class="btn-cal-transfer"
+          :title="t('Export this calendar')"
+          :aria-label="t('Export this calendar')"
+          :disabled="!activeCalendarHref || transferBusy"
+          @click="handleExport"
+        >&#8593;</button>
         <button class="btn-new-cal" :title="t('New Calendar')" @click="calendarDialogOpen = true">+</button>
       </div>
+
+      <input
+        ref="importInputRef"
+        type="file"
+        accept=".ics,text/calendar"
+        class="import-input"
+        @change="handleImportFile"
+      />
+
+      <p v-if="transferMessage" class="transfer-msg" role="status">{{ transferMessage }}</p>
 
       <ul class="calendar-list">
         <li
@@ -198,6 +222,7 @@ import { currentLanguage, useI18n } from '@/composables/useI18n'
 import { useMessages } from '@opencloud-eu/web-pkg'
 import type { Calendar, CalendarEvent } from '@/services/caldav'
 import { DEFAULT_CALENDAR_COLOR } from '@/constants'
+import { countEvents, exportFileName } from '@/services/icsTransfer'
 import { addDays, formatEventRange } from '@/utils/eventFormat'
 import { findCalendarByHref } from '@/utils/calendarMatch'
 import { contrastText, isNearWhite, schemeForBackground } from '@/utils/theme'
@@ -215,6 +240,8 @@ const {
   toggleCalendar,
   loadCalendars,
   invalidateEvents,
+  importIcs,
+  exportIcs,
   loadEvents,
   createCalendar,
   renameCalendar,
@@ -295,6 +322,74 @@ function closeCalendarDialog() {
   calendarDialogOpen.value = false
   editingCalendar.value = null
   calendarDialogError.value = null
+}
+
+// --- ICS import and export -------------------------------------------------
+const importInputRef = ref<HTMLInputElement | null>(null)
+const transferBusy = ref(false)
+const transferMessage = ref<string | null>(null)
+
+function activeCalendar() {
+  return findCalendarByHref(calendars.value, activeCalendarHref.value ?? '')
+}
+
+function pickImportFile() {
+  transferMessage.value = null
+  importInputRef.value?.click()
+}
+
+async function handleImportFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  // Cleared right away so picking the same file twice fires change again.
+  input.value = ''
+  const href = activeCalendarHref.value
+  if (!file || !href) return
+
+  transferBusy.value = true
+  transferMessage.value = t('Importing…')
+  try {
+    const { imported, failed, skipped } = await importIcs(href, await file.text())
+    const parts = [t('Imported %{count} events').replace('%{count}', String(imported))]
+    if (failed.length) {
+      parts.push(t('%{count} could not be written').replace('%{count}', String(failed.length)))
+    }
+    if (skipped.length) {
+      parts.push(t('%{count} were not importable').replace('%{count}', String(skipped.length)))
+    }
+    transferMessage.value = parts.join('. ')
+    if (imported > 0) await reload()
+  } catch (err: unknown) {
+    transferMessage.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    transferBusy.value = false
+  }
+}
+
+async function handleExport() {
+  const cal = activeCalendar()
+  const href = activeCalendarHref.value
+  if (!cal || !href) return
+
+  transferBusy.value = true
+  transferMessage.value = t('Exporting…')
+  try {
+    const ics = await exportIcs(href)
+    const count = countEvents(ics)
+    const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = exportFileName(cal.displayName)
+    a.click()
+    // Revoked on the next tick: revoking synchronously after click() can cancel
+    // the download in some browsers.
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+    transferMessage.value = t('Exported %{count} events').replace('%{count}', String(count))
+  } catch (err: unknown) {
+    transferMessage.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    transferBusy.value = false
+  }
 }
 
 async function handleCreateCalendar(name: string, color: string) {
@@ -885,6 +980,32 @@ watch(calendars, () => {
 .calendar-list li:hover .btn-cal-edit,
 .btn-cal-edit:focus-visible {
   opacity: 1;
+}
+
+.btn-cal-transfer {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0 0.2rem;
+  font-size: 0.95rem;
+  line-height: 1;
+  color: var(--oc-role-on-surface-variant, #666);
+}
+
+.btn-cal-transfer:hover:not(:disabled) { color: var(--oc-role-primary, #0082c9); }
+
+.btn-cal-transfer:disabled { opacity: 0.35; cursor: default; }
+
+/* The file input is driven by the import button, never shown. */
+.import-input {
+  display: none;
+}
+
+.transfer-msg {
+  margin: 0 0.75rem 0.5rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--oc-role-on-surface-variant, #666);
 }
 
 .btn-new-cal {

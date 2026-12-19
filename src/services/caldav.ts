@@ -998,6 +998,55 @@ export class CalDavClient {
     return events
   }
 
+  /**
+   * Every object in a collection, as the raw iCalendar the server stores.
+   *
+   * Export has to take the stored body rather than rebuild it from
+   * CalendarEvent, which models a fraction of what an event can carry: an
+   * export that dropped alarms, attendees or X- properties would not be a
+   * backup.
+   */
+  async fetchCalendarObjects(calendarHref: string, signal?: AbortSignal): Promise<string[]> {
+    const body = `<?xml version="1.0" encoding="utf-8"?>
+<calendar-query xmlns="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:">
+  <d:prop>
+    <calendar-data/>
+  </d:prop>
+  <filter>
+    <comp-filter name="VCALENDAR">
+      <comp-filter name="VEVENT"/>
+    </comp-filter>
+  </filter>
+</calendar-query>`
+    const res = await this.request('REPORT', calendarHref, body, {
+      'Content-Type': 'application/xml; charset=utf-8',
+      Depth: '1',
+    }, signal)
+    const doc = parseXml(await res.text())
+    const responses = Array.from(doc.getElementsByTagNameNS('DAV:', 'response'))
+    const out: string[] = []
+    for (const response of responses) {
+      const data = getTagText(response, 'calendar-data')
+      if (data) out.push(data)
+    }
+    return out
+  }
+
+  /**
+   * PUT one imported object under its own name.
+   *
+   * `If-None-Match: *` means an object already stored under that UID is left
+   * alone and the server answers 412: re-importing the same file reports
+   * duplicates instead of overwriting whatever the calendar holds today.
+   */
+  async putCalendarObject(calendarHref: string, uid: string, ics: string): Promise<void> {
+    const href = newEventHref(calendarHref, uid)
+    await this.request('PUT', href, ics, {
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'If-None-Match': '*',
+    })
+  }
+
   // PUT: create or update an event; returns the new etag from the server.
   // No If-Match on PUT — Radicale ETag formats can differ between REPORT and PUT,
   // causing spurious 412s. If-Match is still used on DELETE where it matters most.
