@@ -94,14 +94,23 @@ export interface Calendar {
 
 // Escape XML special characters in element text content.
 export function escapeXml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
 }
 
 // Escape iCalendar TEXT values per RFC 5545 §3.3.11. A bare CR counts as a
 // line break too — some parsers split on it, and a value read from a foreign
 // feed can carry one without the LF.
 export function escapeIcs(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n')
+  return s
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r\n|\r|\n/g, '\\n')
 }
 
 // Colours come from server data (calendar-color, ICS COLOR, subscriptions.json)
@@ -110,7 +119,9 @@ export function escapeIcs(s: string): string {
 export function safeColor(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const v = value.trim()
-  return /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) || /^[a-z]{3,30}$/i.test(v) ? v : undefined
+  return /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) || /^[a-z]{3,30}$/i.test(v)
+    ? v
+    : undefined
 }
 
 // Re-serialise an RRULE through ical.js so only well-formed rule parts are
@@ -163,7 +174,9 @@ function displayAlarm(minutes: number): ICAL.Component {
 // The reminder fields of a VEVENT: the first modelled preset alarm, plus a flag
 // when any foreign alarm is present (so the dialog does not claim "no reminder"
 // and silently overwrite it).
-function readReminder(vevent: ICAL.Component): Pick<CalendarEvent, 'reminderMinutes' | 'foreignAlarm'> {
+function readReminder(
+  vevent: ICAL.Component
+): Pick<CalendarEvent, 'reminderMinutes' | 'foreignAlarm'> {
   let reminderMinutes: number | undefined
   let foreignAlarm = false
   for (const alarm of vevent.getAllSubcomponents('valarm')) {
@@ -173,7 +186,7 @@ function readReminder(vevent: ICAL.Component): Pick<CalendarEvent, 'reminderMinu
   }
   return {
     ...(reminderMinutes === undefined ? {} : { reminderMinutes }),
-    ...(foreignAlarm ? { foreignAlarm: true } : {}),
+    ...(foreignAlarm ? { foreignAlarm: true } : {})
   }
 }
 
@@ -227,7 +240,7 @@ function parseAttendees(vevent: ICAL.Component): Attendee[] | undefined {
     role: textParam(prop, 'role'),
     partstat: textParam(prop, 'partstat'),
     rsvp: rsvpParam(prop),
-    cutype: textParam(prop, 'cutype'),
+    cutype: textParam(prop, 'cutype')
   }))
 }
 
@@ -294,8 +307,7 @@ function parseXml(xml: string): Document {
 }
 
 function getTagText(el: Element, localName: string): string {
-  const found = el.getElementsByTagNameNS('*', localName)[0]
-    ?? el.querySelector(localName)
+  const found = el.getElementsByTagNameNS('*', localName)[0] ?? el.querySelector(localName)
   return found?.textContent?.trim() ?? ''
 }
 
@@ -324,11 +336,7 @@ export function buildIcs(event: Omit<CalendarEvent, 'calendarHref' | 'etag'>): s
   const zone = event.allDay ? '' : userTimeZone()
   const usesZone = zone !== '' && zone !== 'UTC'
 
-  const lines: string[] = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    `PRODID:${PRODID}`,
-  ]
+  const lines: string[] = ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:${PRODID}`]
   if (usesZone) lines.push(...buildVTimeZone(zone))
   lines.push(
     'BEGIN:VEVENT',
@@ -346,7 +354,7 @@ export function buildIcs(event: Omit<CalendarEvent, 'calendarHref' | 'etag'>): s
       : usesZone
         ? `DTEND;TZID=${zone}:${localCompact(zone, event.end.getTime())}`
         : `DTEND:${fmtUtc(event.end)}`,
-    `SUMMARY:${escapeIcs(event.title)}`,
+    `SUMMARY:${escapeIcs(event.title)}`
   )
   if (event.description) lines.push(`DESCRIPTION:${escapeIcs(event.description)}`)
   if (event.location) lines.push(`LOCATION:${escapeIcs(event.location)}`)
@@ -364,7 +372,7 @@ export function buildIcs(event: Omit<CalendarEvent, 'calendarHref' | 'etag'>): s
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
       `TRIGGER:${ICAL.Duration.fromSeconds(-event.reminderMinutes * 60)}`,
-      'END:VALARM',
+      'END:VALARM'
     )
   }
   lines.push('END:VEVENT', 'END:VCALENDAR')
@@ -394,7 +402,7 @@ function editableEvent(comp: ICAL.Component, uid: string): ICAL.Component | unde
 function floatingTime(stamp: string): ICAL.Time {
   return ICAL.Time.fromDateTimeString(
     `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T` +
-    `${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}`,
+      `${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}`
   )
 }
 
@@ -406,7 +414,12 @@ function localDateStamp(d: Date): string {
 // Replacing the property (instead of updating its value) also drops a stale
 // TZID or VALUE parameter when the event switches between timed all-day and
 // between zones.
-function setDateProperty(vevent: ICAL.Component, name: string, value: ICAL.Time, zone?: string | null): void {
+function setDateProperty(
+  vevent: ICAL.Component,
+  name: string,
+  value: ICAL.Time,
+  zone?: string | null
+): void {
   const prop = new ICAL.Property(name)
   prop.setValue(value)
   if (zone) prop.setParameter('tzid', zone)
@@ -416,7 +429,8 @@ function setDateProperty(vevent: ICAL.Component, name: string, value: ICAL.Time,
 
 /** Add the VTIMEZONE for `zone` when the object does not define it yet. */
 function ensureVTimeZone(comp: ICAL.Component, zone: string): void {
-  const defined = comp.getAllSubcomponents('vtimezone')
+  const defined = comp
+    .getAllSubcomponents('vtimezone')
     .some((tz) => tz.getFirstPropertyValue('tzid') === zone)
   if (defined) return
   const lines = buildVTimeZone(zone)
@@ -434,7 +448,7 @@ function ensureVTimeZone(comp: ICAL.Component, zone: string): void {
  */
 export function mergeIcs(
   existingIcs: string,
-  event: Omit<CalendarEvent, 'calendarHref' | 'etag'>,
+  event: Omit<CalendarEvent, 'calendarHref' | 'etag'>
 ): string {
   let comp: ICAL.Component
   try {
@@ -456,7 +470,12 @@ export function mergeIcs(
     setDateProperty(vevent, 'dtend', ICAL.Time.fromDateString(localDateStamp(event.end)))
   } else if (usesZone) {
     ensureVTimeZone(comp, zone)
-    setDateProperty(vevent, 'dtstart', floatingTime(localCompact(zone, event.start.getTime())), zone)
+    setDateProperty(
+      vevent,
+      'dtstart',
+      floatingTime(localCompact(zone, event.start.getTime())),
+      zone
+    )
     setDateProperty(vevent, 'dtend', floatingTime(localCompact(zone, event.end.getTime())), zone)
   } else {
     setDateProperty(vevent, 'dtstart', ICAL.Time.fromJSDate(event.start, true))
@@ -470,7 +489,7 @@ export function mergeIcs(
     ['description', event.description],
     ['location', event.location],
     ['color', color],
-    ['rrule', rrule],
+    ['rrule', rrule]
   ]
   for (const [name, value] of optional) {
     if (!value) {
@@ -491,7 +510,8 @@ export function mergeIcs(
   // DESCRIPTION), or adds a fresh one; "no reminder" removes it. Any other
   // VALARM (EMAIL/AUDIO, absolute trigger, RELATED=END, non-preset offset) is
   // foreign and left untouched, so a reminder set on another device survives.
-  const owned = vevent.getAllSubcomponents('valarm')
+  const owned = vevent
+    .getAllSubcomponents('valarm')
     .filter((alarm) => modelledReminderMinutes(alarm) !== undefined)
   if (event.reminderMinutes === undefined) {
     for (const alarm of owned) vevent.removeSubcomponent(alarm)
@@ -501,7 +521,10 @@ export function mergeIcs(
     if (!keep) {
       vevent.addSubcomponent(displayAlarm(event.reminderMinutes))
     } else if (modelledReminderMinutes(keep) !== event.reminderMinutes) {
-      keep.updatePropertyWithValue('trigger', ICAL.Duration.fromSeconds(-event.reminderMinutes * 60))
+      keep.updatePropertyWithValue(
+        'trigger',
+        ICAL.Duration.fromSeconds(-event.reminderMinutes * 60)
+      )
     }
   }
   // ATTENDEE is now modelled: the list the dialog sends replaces the stored one.
@@ -522,7 +545,7 @@ const MAX_STEPS_PER_EVENT = 50_000
 const MAX_OCCURRENCES_PER_EVENT = 500
 
 export interface ExpansionBudget {
-  steps: number   // recurrence iterator steps left
+  steps: number // recurrence iterator steps left
   results: number // events/occurrences left to return
 }
 
@@ -534,7 +557,7 @@ export function parseEvents(
   icsText: string,
   calendarHref: string,
   etag?: string,
-  budget: ExpansionBudget = newExpansionBudget(),
+  budget: ExpansionBudget = newExpansionBudget()
 ): CalendarEvent[] {
   let jcal: any
   try {
@@ -562,11 +585,11 @@ export function parseEvents(
         const now = Date.now()
         const rangeStart = ICAL.Time.fromJSDate(
           new Date(now - EXPAND_YEARS * 365 * 24 * 3600 * 1000),
-          true,
+          true
         )
         const rangeEnd = ICAL.Time.fromJSDate(
           new Date(now + EXPAND_YEARS * 365 * 24 * 3600 * 1000),
-          true,
+          true
         )
         const rruleStr = vevent.getFirstProperty('rrule')?.getFirstValue()?.toString() ?? undefined
         const reminder = readReminder(vevent)
@@ -603,7 +626,7 @@ export function parseEvents(
             recurrenceId: next.toJSDate(),
             ...reminder,
             organizer: parseOrganizer(item.component),
-            attendees: parseAttendees(item.component),
+            attendees: parseAttendees(item.component)
           })
         }
       } else {
@@ -625,7 +648,7 @@ export function parseEvents(
           etag,
           ...readReminder(vevent),
           organizer: parseOrganizer(vevent),
-          attendees: parseAttendees(vevent),
+          attendees: parseAttendees(vevent)
         })
       }
     } catch {
@@ -683,7 +706,7 @@ export function parseTasks(icsText: string, calendarHref: string, etag?: string)
         percentComplete: normalizePercent(vtodo.getFirstPropertyValue('percent-complete')),
         completedAt: completed ? completed.toJSDate() : undefined,
         calendarHref,
-        etag,
+        etag
       })
     } catch {
       // skip malformed tasks
@@ -701,7 +724,7 @@ export function buildTaskIcs(task: Omit<CalendarTask, 'calendarHref' | 'etag'>):
     'BEGIN:VTODO',
     `UID:${escapeIcs(task.uid)}`,
     `DTSTAMP:${utcStamp(new Date())}`,
-    `SUMMARY:${escapeIcs(task.title)}`,
+    `SUMMARY:${escapeIcs(task.title)}`
   ]
   if (task.description) lines.push(`DESCRIPTION:${escapeIcs(task.description)}`)
   if (task.due) lines.push(`DUE;VALUE=DATE:${dateStamp(task.due)}`)
@@ -729,7 +752,7 @@ export function buildTaskIcs(task: Omit<CalendarTask, 'calendarHref' | 'etag'>):
  */
 export function mergeTaskIcs(
   existingIcs: string,
-  task: Omit<CalendarTask, 'calendarHref' | 'etag'>,
+  task: Omit<CalendarTask, 'calendarHref' | 'etag'>
 ): string {
   let comp: ICAL.Component
   try {
@@ -761,11 +784,14 @@ export function mergeTaskIcs(
   if (task.status === 'COMPLETED') {
     vtodo.updatePropertyWithValue('status', 'COMPLETED')
     vtodo.updatePropertyWithValue('percent-complete', 100)
-    vtodo.updatePropertyWithValue('completed', ICAL.Time.fromJSDate(task.completedAt ?? new Date(), true))
+    vtodo.updatePropertyWithValue(
+      'completed',
+      ICAL.Time.fromJSDate(task.completedAt ?? new Date(), true)
+    )
   } else {
     vtodo.updatePropertyWithValue(
       'status',
-      task.status === 'IN-PROCESS' || task.status === 'CANCELLED' ? task.status : 'NEEDS-ACTION',
+      task.status === 'IN-PROCESS' || task.status === 'CANCELLED' ? task.status : 'NEEDS-ACTION'
     )
     vtodo.removeProperty('completed')
     vtodo.updatePropertyWithValue('percent-complete', normalizePercent(task.percentComplete))
@@ -795,14 +821,21 @@ function shiftTime(t: ICAL.Time, ms: number): ICAL.Time {
 function applyEditableFields(vevent: ICAL.Component, fields: SeriesFields): void {
   vevent.updatePropertyWithValue('summary', fields.title)
   vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true))
-  for (const [name, value] of [['description', fields.description], ['location', fields.location]] as const) {
+  for (const [name, value] of [
+    ['description', fields.description],
+    ['location', fields.location]
+  ] as const) {
     if (value) vevent.updatePropertyWithValue(name, value)
     else vevent.removeProperty(name)
   }
 }
 
 /** Write DTSTART/DTEND for an absolute start and end, zone and all-day aware. */
-function applyAbsoluteTimes(comp: ICAL.Component, vevent: ICAL.Component, fields: SeriesFields): void {
+function applyAbsoluteTimes(
+  comp: ICAL.Component,
+  vevent: ICAL.Component,
+  fields: SeriesFields
+): void {
   const zone = fields.allDay ? '' : userTimeZone()
   const usesZone = zone !== '' && zone !== 'UTC'
   vevent.removeProperty('duration')
@@ -811,7 +844,12 @@ function applyAbsoluteTimes(comp: ICAL.Component, vevent: ICAL.Component, fields
     setDateProperty(vevent, 'dtend', ICAL.Time.fromDateString(localDateStamp(fields.end)))
   } else if (usesZone) {
     ensureVTimeZone(comp, zone)
-    setDateProperty(vevent, 'dtstart', floatingTime(localCompact(zone, fields.start.getTime())), zone)
+    setDateProperty(
+      vevent,
+      'dtstart',
+      floatingTime(localCompact(zone, fields.start.getTime())),
+      zone
+    )
     setDateProperty(vevent, 'dtend', floatingTime(localCompact(zone, fields.end.getTime())), zone)
   } else {
     setDateProperty(vevent, 'dtstart', ICAL.Time.fromJSDate(fields.start, true))
@@ -867,7 +905,7 @@ export function patchSeriesIcs(
   existingIcs: string,
   seriesUid: string,
   fields: SeriesFields,
-  originalStart?: Date,
+  originalStart?: Date
 ): string {
   const comp = new ICAL.Component(ICAL.parse(existingIcs))
   const vevent = editableEvent(comp, seriesUid)
@@ -881,7 +919,9 @@ export function patchSeriesIcs(
     const delta = fields.start.getTime() - from.getTime()
     const duration = fields.end.getTime() - fields.start.getTime()
     const masterEnd = new ICAL.Event(vevent).endDate
-    const oldDuration = masterEnd ? masterEnd.toJSDate().getTime() - masterStart.toJSDate().getTime() : duration
+    const oldDuration = masterEnd
+      ? masterEnd.toJSDate().getTime() - masterStart.toJSDate().getTime()
+      : duration
 
     if (fields.allDay !== masterStart.isDate) {
       // Switching between all-day and timed: rewrite both dates, as a single
@@ -898,7 +938,12 @@ export function patchSeriesIcs(
         setDateProperty(vevent, 'dtend', ICAL.Time.fromDateString(localDateStamp(newEnd)))
       } else if (usesZone) {
         ensureVTimeZone(comp, zone)
-        setDateProperty(vevent, 'dtstart', floatingTime(localCompact(zone, newStart.getTime())), zone)
+        setDateProperty(
+          vevent,
+          'dtstart',
+          floatingTime(localCompact(zone, newStart.getTime())),
+          zone
+        )
         setDateProperty(vevent, 'dtend', floatingTime(localCompact(zone, newEnd.getTime())), zone)
       } else {
         setDateProperty(vevent, 'dtstart', ICAL.Time.fromJSDate(newStart, true))
@@ -911,7 +956,10 @@ export function patchSeriesIcs(
       if (endProp) {
         endProp.setValue(shiftTime(newStart, duration))
       } else if (vevent.getFirstProperty('duration')) {
-        vevent.updatePropertyWithValue('duration', ICAL.Duration.fromSeconds(Math.round(duration / 1000)))
+        vevent.updatePropertyWithValue(
+          'duration',
+          ICAL.Duration.fromSeconds(Math.round(duration / 1000))
+        )
       }
       if (delta !== 0) {
         for (const ex of vevent.getAllProperties('exdate')) {
@@ -919,7 +967,10 @@ export function patchSeriesIcs(
         }
         for (const override of comp.getAllSubcomponents('vevent')) {
           const rid = override.getFirstProperty('recurrence-id')
-          if (rid && override.getFirstPropertyValue('uid') === vevent.getFirstPropertyValue('uid')) {
+          if (
+            rid &&
+            override.getFirstPropertyValue('uid') === vevent.getFirstPropertyValue('uid')
+          ) {
             rid.setValue(shiftTime(rid.getFirstValue() as ICAL.Time, delta))
           }
         }
@@ -949,7 +1000,7 @@ export function excludeOccurrenceIcs(
   existingIcs: string,
   seriesUid: string,
   recurrenceId: Date,
-  allDay: boolean,
+  allDay: boolean
 ): string {
   const comp = new ICAL.Component(ICAL.parse(existingIcs))
   const vevent = editableEvent(comp, seriesUid)
@@ -959,9 +1010,10 @@ export function excludeOccurrenceIcs(
   for (const override of comp.getAllSubcomponents('vevent')) {
     const rid = override.getFirstPropertyValue('recurrence-id') as ICAL.Time | null
     if (!rid || override.getFirstPropertyValue('uid') !== uid) continue
-    const same = rid.isDate || allDay
-      ? localDateStamp(rid.toJSDate()) === localDateStamp(recurrenceId)
-      : rid.toJSDate().getTime() === recurrenceId.getTime()
+    const same =
+      rid.isDate || allDay
+        ? localDateStamp(rid.toJSDate()) === localDateStamp(recurrenceId)
+        : rid.toJSDate().getTime() === recurrenceId.getTime()
     if (same) comp.removeSubcomponent(override)
   }
 
@@ -988,7 +1040,7 @@ export function excludeOccurrenceIcs(
 export function truncateSeriesIcs(
   existingIcs: string,
   seriesUid: string,
-  cutoff: Date,
+  cutoff: Date
 ): string | null {
   const comp = new ICAL.Component(ICAL.parse(existingIcs))
   const vevent = editableEvent(comp, seriesUid)
@@ -1060,7 +1112,7 @@ export function overrideInstanceIcs(
   existingIcs: string,
   seriesUid: string,
   recurrenceId: Date,
-  fields: SeriesFields,
+  fields: SeriesFields
 ): string {
   const comp = new ICAL.Component(ICAL.parse(existingIcs))
   const master = editableEvent(comp, seriesUid)
@@ -1120,7 +1172,7 @@ export function splitSeriesIcs(
   seriesUid: string,
   cutoff: Date,
   fields: SeriesFields,
-  newUid: string,
+  newUid: string
 ): SplitSeries {
   const truncated = truncateSeriesIcs(existingIcs, seriesUid, cutoff)
   if (truncated === null) return { truncated: null, created: null }
@@ -1141,7 +1193,10 @@ export function splitSeriesIcs(
 
   const created = new ICAL.Component(['vcalendar', [], []])
   created.updatePropertyWithValue('version', '2.0')
-  created.updatePropertyWithValue('prodid', String(comp.getFirstPropertyValue('prodid') ?? '-//davcloud//EN'))
+  created.updatePropertyWithValue(
+    'prodid',
+    String(comp.getFirstPropertyValue('prodid') ?? '-//davcloud//EN')
+  )
   for (const tz of comp.getAllSubcomponents('vtimezone')) created.addSubcomponent(tz)
 
   const next = new ICAL.Component('vevent')
@@ -1252,7 +1307,7 @@ export function paddedRange(from: Date, to: Date): { from: Date; to: Date } {
   // the whole month it reaches into, and one more month beyond that.
   return {
     from: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - 1, 1)),
-    to: new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() + 1, 1)),
+    to: new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() + 1, 1))
   }
 }
 
@@ -1292,8 +1347,9 @@ const SEARCHED_PROPERTIES = ['SUMMARY', 'LOCATION', 'DESCRIPTION'] as const
 // every server that simply does not advertise the property, even though it
 // would have accepted the VTODO.
 function supportedComponents(block: string): { events: boolean; tasks: boolean } {
-  const names = [...block.matchAll(/<[^>]*:?comp[^>]*\bname\s*=\s*["']([^"']+)["']/gi)]
-    .map((m) => m[1].toUpperCase())
+  const names = [...block.matchAll(/<[^>]*:?comp[^>]*\bname\s*=\s*["']([^"']+)["']/gi)].map((m) =>
+    m[1].toUpperCase()
+  )
   if (names.length === 0) return { events: true, tasks: true }
   return { events: names.includes('VEVENT'), tasks: names.includes('VTODO') }
 }
@@ -1314,11 +1370,11 @@ export class CalDavClient {
     url: string,
     body?: string,
     extraHeaders: Record<string, string> = {},
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<Response> {
     const headers: Record<string, string> = {
       Authorization: this.authHeader,
-      ...extraHeaders,
+      ...extraHeaders
     }
     if (body && !headers['Content-Type']) headers['Content-Type'] = 'text/calendar; charset=utf-8'
 
@@ -1348,10 +1404,16 @@ export class CalDavClient {
   </prop>
 </propfind>`
 
-    const res = await this.request('PROPFIND', this.baseUrl, body, {
-      'Content-Type': 'application/xml; charset=utf-8',
-      Depth: '1',
-    }, signal)
+    const res = await this.request(
+      'PROPFIND',
+      this.baseUrl,
+      body,
+      {
+        'Content-Type': 'application/xml; charset=utf-8',
+        Depth: '1'
+      },
+      signal
+    )
 
     const xml = await res.text()
     const calendars: Calendar[] = []
@@ -1366,12 +1428,22 @@ export class CalDavClient {
       // only include proper CalDAV calendar collections (resourcetype contains "calendar")
       if (!block.match(/<[^>]*:?calendar\s*\/>/i)) continue
 
-      const displayName = xmlText(block, 'displayname') || new URL(href).pathname.split('/').filter(Boolean).pop() || 'Calendar'
+      const displayName =
+        xmlText(block, 'displayname') ||
+        new URL(href).pathname.split('/').filter(Boolean).pop() ||
+        'Calendar'
       const color = safeColor(xmlText(block, 'calendar-color'))
       const ctag = xmlText(block, 'getctag') || undefined
       const { events, tasks } = supportedComponents(block)
 
-      calendars.push({ href, displayName, color, ctag, supportsEvents: events, supportsTasks: tasks })
+      calendars.push({
+        href,
+        displayName,
+        color,
+        ctag,
+        supportsEvents: events,
+        supportsTasks: tasks
+      })
     }
 
     return calendars
@@ -1385,7 +1457,7 @@ export class CalDavClient {
     calendarHref: string,
     component: 'VEVENT' | 'VTODO',
     signal?: AbortSignal,
-    timeRange?: { from: Date; to: Date },
+    timeRange?: { from: Date; to: Date }
   ): Promise<Array<{ href: string; etag: string; icsData: string }>> {
     // RFC 4791 9.9: a time-range on VEVENT matches an event whose period
     // overlaps the window, and the server evaluates recurrence, so a series
@@ -1411,10 +1483,16 @@ export class CalDavClient {
   </filter>
 </calendar-query>`
 
-    const res = await this.request('REPORT', calendarHref, body, {
-      'Content-Type': 'application/xml; charset=utf-8',
-      Depth: '1',
-    }, signal)
+    const res = await this.request(
+      'REPORT',
+      calendarHref,
+      body,
+      {
+        'Content-Type': 'application/xml; charset=utf-8',
+        Depth: '1'
+      },
+      signal
+    )
 
     const xml = await res.text()
     const doc = parseXml(xml)
@@ -1439,7 +1517,12 @@ export class CalDavClient {
   }
 
   // REPORT: the events of a collection that fall in the requested window.
-  async fetchEvents(calendarHref: string, from: Date, to: Date, signal?: AbortSignal): Promise<CalendarEvent[]> {
+  async fetchEvents(
+    calendarHref: string,
+    from: Date,
+    to: Date,
+    signal?: AbortSignal
+  ): Promise<CalendarEvent[]> {
     const objects = await this.reportObjects(calendarHref, 'VEVENT', signal, { from, to })
     const events: CalendarEvent[] = []
     const budget = newExpansionBudget()
@@ -1479,10 +1562,16 @@ export class CalDavClient {
     </comp-filter>
   </filter>
 </calendar-query>`
-    const res = await this.request('REPORT', calendarHref, body, {
-      'Content-Type': 'application/xml; charset=utf-8',
-      Depth: '1',
-    }, signal)
+    const res = await this.request(
+      'REPORT',
+      calendarHref,
+      body,
+      {
+        'Content-Type': 'application/xml; charset=utf-8',
+        Depth: '1'
+      },
+      signal
+    )
     const doc = parseXml(await res.text())
     const responses = Array.from(doc.getElementsByTagNameNS('DAV:', 'response'))
     const out: string[] = []
@@ -1504,7 +1593,7 @@ export class CalDavClient {
     const href = newEventHref(calendarHref, uid)
     await this.request('PUT', href, ics, {
       'Content-Type': 'text/calendar; charset=utf-8',
-      'If-None-Match': '*',
+      'If-None-Match': '*'
     })
   }
 
@@ -1522,7 +1611,11 @@ export class CalDavClient {
    * support. It folds ASCII case only, so "Reunion" does not find "Reunión":
    * that is a server-side limit, not something the client can paper over.
    */
-  async searchEvents(calendarHref: string, query: string, signal?: AbortSignal): Promise<CalendarEvent[]> {
+  async searchEvents(
+    calendarHref: string,
+    query: string,
+    signal?: AbortSignal
+  ): Promise<CalendarEvent[]> {
     const trimmed = query.trim()
     if (!trimmed) return []
 
@@ -1547,10 +1640,16 @@ export class CalDavClient {
     </comp-filter>
   </filter>
 </calendar-query>`
-      const res = await this.request('REPORT', calendarHref, body, {
-        'Content-Type': 'application/xml; charset=utf-8',
-        Depth: '1',
-      }, signal)
+      const res = await this.request(
+        'REPORT',
+        calendarHref,
+        body,
+        {
+          'Content-Type': 'application/xml; charset=utf-8',
+          Depth: '1'
+        },
+        signal
+      )
       return parseXml(await res.text())
     })
 
@@ -1598,7 +1697,12 @@ export class CalDavClient {
       existing = undefined
     }
     const body = existing === undefined ? buildIcs(event) : mergeIcs(existing, event)
-    const res = await this.request('PUT', event.calendarHref, body, conditionalWrite(sourceHref === event.calendarHref ? etag : null))
+    const res = await this.request(
+      'PUT',
+      event.calendarHref,
+      body,
+      conditionalWrite(sourceHref === event.calendarHref ? etag : null)
+    )
     return res.headers.get('ETag')?.replace(/"/g, '') ?? undefined
   }
 
@@ -1636,7 +1740,12 @@ export class CalDavClient {
 
   // MKCALENDAR: create a new calendar collection
   async createCalendar(name: string, color: string): Promise<Calendar> {
-    const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'calendar'
+    const slug =
+      name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'calendar'
     // The colour goes in both namespaces: ownCloud's, which this app reads,
     // and Apple's, which Thunderbird, DAVx5 and iOS read (Radicale stores it
     // as ICAL:calendar-color).
@@ -1655,11 +1764,15 @@ export class CalDavClient {
     // one: the collection exists (405). Retry once under a suffixed name.
     let href = `${this.baseUrl}${slug}/`
     try {
-      await this.request('MKCALENDAR', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
+      await this.request('MKCALENDAR', href, body, {
+        'Content-Type': 'application/xml; charset=utf-8'
+      })
     } catch (e) {
       if (!(e instanceof Error && /\b405\b/.test(e.message))) throw e
       href = `${this.baseUrl}${slug}-${Math.random().toString(36).slice(2, 8)}/`
-      await this.request('MKCALENDAR', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
+      await this.request('MKCALENDAR', href, body, {
+        'Content-Type': 'application/xml; charset=utf-8'
+      })
     }
     // The MKCALENDAR above sets no supported-calendar-component-set, so by RFC
     // 4791 5.2.3 the new collection accepts every component type. Both flags
@@ -1675,7 +1788,7 @@ export class CalDavClient {
     href: string,
     seriesUid: string,
     fields: SeriesFields,
-    originalStart?: Date,
+    originalStart?: Date
   ): Promise<string | undefined> {
     const getRes = await this.request('GET', href)
     const etag = getRes.headers.get('ETag')
@@ -1700,7 +1813,9 @@ export class CalDavClient {
     </d:prop>
   </d:set>
 </d:propertyupdate>`
-    await this.request('PROPPATCH', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
+    await this.request('PROPPATCH', href, body, {
+      'Content-Type': 'application/xml; charset=utf-8'
+    })
   }
 
   /**
@@ -1722,7 +1837,9 @@ export class CalDavClient {
     </d:prop>
   </d:set>
 </d:propertyupdate>`
-    await this.request('PROPPATCH', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
+    await this.request('PROPPATCH', href, body, {
+      'Content-Type': 'application/xml; charset=utf-8'
+    })
   }
 
   /**
@@ -1734,7 +1851,8 @@ export class CalDavClient {
    */
   async deleteCalendar(href: string): Promise<void> {
     const resolved = resolveHref(href, this.baseUrl, this.baseUrl)
-    if (!resolved) throw new Error(`Refusing to delete a calendar outside the user collection: ${href}`)
+    if (!resolved)
+      throw new Error(`Refusing to delete a calendar outside the user collection: ${href}`)
     if (resolved.replace(/\/$/, '') === this.baseUrl.replace(/\/$/, '')) {
       throw new Error('Refusing to delete the calendar home itself')
     }
@@ -1761,7 +1879,10 @@ export class CalDavClient {
     let modifiedIcs: string
     try {
       modifiedIcs = excludeOccurrenceIcs(
-        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start, event.allDay,
+        icsText,
+        event.seriesUid ?? event.uid,
+        event.recurrenceId ?? event.start,
+        event.allDay
       )
     } catch {
       throw new Error('Failed to parse existing calendar data')
@@ -1777,7 +1898,10 @@ export class CalDavClient {
     let modified: string
     try {
       modified = overrideInstanceIcs(
-        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start, fields,
+        icsText,
+        event.seriesUid ?? event.uid,
+        event.recurrenceId ?? event.start,
+        fields
       )
     } catch {
       throw new Error('Failed to parse existing calendar data')
@@ -1794,7 +1918,7 @@ export class CalDavClient {
     href: string,
     event: CalendarEvent,
     fields: SeriesFields,
-    newUid: string,
+    newUid: string
   ): Promise<void> {
     const getRes = await this.request('GET', href)
     const etag = getRes.headers.get('ETag')
@@ -1802,17 +1926,28 @@ export class CalDavClient {
     let split: SplitSeries
     try {
       split = splitSeriesIcs(
-        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start, fields, newUid,
+        icsText,
+        event.seriesUid ?? event.uid,
+        event.recurrenceId ?? event.start,
+        fields,
+        newUid
       )
     } catch {
       throw new Error('Failed to parse existing calendar data')
     }
     if (split.truncated === null || split.created === null) {
-      await this.request('PUT', href, patchSeriesIcs(icsText, event.seriesUid ?? event.uid, fields, event.start), conditionalWrite(etag))
+      await this.request(
+        'PUT',
+        href,
+        patchSeriesIcs(icsText, event.seriesUid ?? event.uid, fields, event.start),
+        conditionalWrite(etag)
+      )
       return
     }
     await this.request('PUT', href, split.truncated, conditionalWrite(etag))
-    await this.request('PUT', newEventHref(collectionOf(href), newUid), split.created, { 'If-None-Match': '*' })
+    await this.request('PUT', newEventHref(collectionOf(href), newUid), split.created, {
+      'If-None-Match': '*'
+    })
   }
 
   // "This and following": truncate the series before the occurrence, or delete
@@ -1824,7 +1959,9 @@ export class CalDavClient {
     let truncated: string | null
     try {
       truncated = truncateSeriesIcs(
-        icsText, event.seriesUid ?? event.uid, event.recurrenceId ?? event.start,
+        icsText,
+        event.seriesUid ?? event.uid,
+        event.recurrenceId ?? event.start
       )
     } catch {
       throw new Error('Failed to parse existing calendar data')

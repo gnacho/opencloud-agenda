@@ -15,12 +15,9 @@
         </label>
 
         <div class="actions">
-          <button
-            v-if="calendar"
-            class="danger"
-            :disabled="busy"
-            @click="confirmingDelete = true"
-          >{{ t('Delete calendar') }}</button>
+          <button v-if="calendar" class="danger" :disabled="busy" @click="confirmingDelete = true">
+            {{ t('Delete calendar') }}
+          </button>
           <span class="spacer" />
           <button :disabled="busy" @click="$emit('close')">{{ t('Cancel') }}</button>
           <button class="primary" :disabled="busy" @click="handleSubmit">
@@ -87,12 +84,15 @@ const deleteQuestion = computed(() => {
   // one can be translated with its own word order.
   const head = t('Delete the calendar "%{name}" and everything in it?').replace(
     '%{name}',
-    props.calendar?.displayName ?? '',
+    props.calendar?.displayName ?? ''
   )
   const tail =
     n === 1
       ? t('It currently holds 1 event. This cannot be undone.')
-      : t('It currently holds %{count} events. This cannot be undone.').replace('%{count}', String(n))
+      : t('It currently holds %{count} events. This cannot be undone.').replace(
+          '%{count}',
+          String(n)
+        )
   return `${head} ${tail}`
 })
 
@@ -204,9 +204,14 @@ button {
   color: var(--oc-role-on-surface, #1a1a1a);
 }
 
-button:hover { background: var(--oc-role-surface-container-highest, #e0e0e0); }
+button:hover {
+  background: var(--oc-role-surface-container-highest, #e0e0e0);
+}
 
-button:disabled { opacity: 0.6; cursor: default; }
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 
 button.primary {
   background: var(--oc-role-primary, #0082c9);
@@ -214,7 +219,9 @@ button.primary {
   border-color: transparent;
 }
 
-button.primary:hover { opacity: 0.9; }
+button.primary:hover {
+  opacity: 0.9;
+}
 
 button.danger {
   color: var(--oc-role-error, #e9322d);

@@ -10,7 +10,9 @@
           :title="t('Refresh')"
           :aria-label="t('Refresh')"
           @click="reload"
-        >↻</button>
+        >
+          ↻
+        </button>
         <button class="btn-new-event" @click="openNewEvent()">{{ t('+ New') }}</button>
       </div>
 
@@ -26,20 +28,26 @@
           :aria-label="t('Import events from a file')"
           :disabled="!activeCalendarHref || transferBusy"
           @click="pickImportFile"
-        >&#8595;</button>
+        >
+          &#8595;
+        </button>
         <button
           class="btn-cal-transfer"
           :title="t('Export this calendar')"
           :aria-label="t('Export this calendar')"
           :disabled="!activeCalendarHref || transferBusy"
           @click="handleExport"
-        >&#8593;</button>
+        >
+          &#8593;
+        </button>
         <button
           class="btn-new-cal"
           :title="t('New Calendar')"
           :aria-label="t('New Calendar')"
           @click="calendarDialogOpen = true"
-        >+</button>
+        >
+          +
+        </button>
       </div>
 
       <input
@@ -92,14 +100,18 @@
             @click="activeCalendarHref = cal.href"
             @dblclick.stop="startRename(cal)"
             @keydown.f2.stop.prevent="startRename(cal)"
-          >{{ cal.displayName }}</button>
+          >
+            {{ cal.displayName }}
+          </button>
           <button
             v-if="renamingHref !== cal.href"
             class="btn-cal-edit"
             :title="t('Edit calendar')"
             :aria-label="t('Edit calendar')"
             @click.stop="editingCalendar = cal"
-          >&#9881;</button>
+          >
+            &#9881;
+          </button>
         </li>
       </ul>
 
@@ -113,7 +125,9 @@
           :title="t('Add Subscription')"
           :aria-label="t('Add Subscription')"
           @click="subscriptionDialogOpen = true"
-        >+</button>
+        >
+          +
+        </button>
       </div>
 
       <ul class="calendar-list">
@@ -131,7 +145,9 @@
             :title="t('Show URL and QR code')"
             :aria-label="labelFor('Show URL and QR code for “%{name}”', sub.name)"
             @click.stop="sharingSubscription = sub"
-          >{{ sub.name }}</button>
+          >
+            {{ sub.name }}
+          </button>
           <span
             v-if="fetchingSubscriptions.has(sub.id)"
             class="mini-spinner"
@@ -144,7 +160,9 @@
             :title="t('Delete')"
             :aria-label="labelFor('Delete “%{name}”', sub.name)"
             @click.stop="removeSubscription(sub.id)"
-          >×</button>
+          >
+            ×
+          </button>
         </li>
       </ul>
 
@@ -163,10 +181,7 @@
         <div class="spinner" />
       </div>
 
-      <FullCalendar
-        ref="fcRef"
-        :options="calendarOptions"
-      />
+      <FullCalendar ref="fcRef" :options="calendarOptions" />
     </main>
 
     <!-- Help overlay -->
@@ -185,7 +200,9 @@
         :aria-label="t('Dismiss')"
         :title="t('Dismiss')"
         @click="failure = null"
-      >×</button>
+      >
+        ×
+      </button>
     </div>
 
     <!-- Calendar dialog: creation, or editing when a calendar is passed -->
@@ -212,7 +229,12 @@
     <!-- Subscription dialog -->
     <SubscriptionDialog
       v-if="subscriptionDialogOpen"
-      @add="(url, name, color) => { addSubscription(url, name, color); subscriptionDialogOpen = false }"
+      @add="
+        (url, name, color) => {
+          addSubscription(url, name, color)
+          subscriptionDialogOpen = false
+        }
+      "
       @close="subscriptionDialogOpen = false"
     />
 
@@ -254,7 +276,14 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import FullCalendar from '@fullcalendar/vue3'
-import type { CalendarOptions, EventClickArg, DateSelectArg, DatesSetArg, EventDropArg, EventMountArg } from '@fullcalendar/core'
+import type {
+  CalendarOptions,
+  EventClickArg,
+  DateSelectArg,
+  DatesSetArg,
+  EventDropArg,
+  EventMountArg
+} from '@fullcalendar/core'
 import type { EventResizeDoneArg } from '@fullcalendar/interaction'
 import dayGridPlugin from '@fullcalendar/daygrid'
 import timeGridPlugin from '@fullcalendar/timegrid'
@@ -312,7 +341,7 @@ const {
   moveSeries,
   deleteEvent,
   deleteOccurrence,
-  deleteSeriesFrom,
+  deleteSeriesFrom
 } = useCalendar()
 
 // --- subscriptions ---
@@ -325,12 +354,14 @@ const {
   fetchingSubscriptions,
   addSubscription,
   removeSubscription,
-  toggleSubscription,
+  toggleSubscription
 } = useSubscriptions(
   () => userId.value,
   () => accessToken.value,
-  (name, msg) => showErrorMessage({ title: t('Calendar error: %{name}', { name }), desc: msg, timeout: 10000 }),
-  (msg) => showErrorMessage({ title: t('Subscriptions could not be saved'), desc: msg, timeout: 10000 }),
+  (name, msg) =>
+    showErrorMessage({ title: t('Calendar error: %{name}', { name }), desc: msg, timeout: 10000 }),
+  (msg) =>
+    showErrorMessage({ title: t('Subscriptions could not be saved'), desc: msg, timeout: 10000 })
 )
 
 // Anything still on its way into the grid — CalDAV calendars or any feed.
@@ -409,7 +440,7 @@ const calendarDialogError = ref<string | null>(null)
 const editingCalendarEventCount = computed(() => {
   const href = editingCalendar.value?.href
   if (!href) return 0
-  return events.value.filter(e => e.calendarHref.startsWith(href)).length
+  return events.value.filter((e) => e.calendarHref.startsWith(href)).length
 })
 
 function closeCalendarDialog() {
@@ -558,11 +589,11 @@ function openEditEvent(event: CalendarEvent) {
 // --- FullCalendar event mapping ---
 const fcEvents = computed(() => {
   const caldavEvents = events.value
-    .filter(e => {
+    .filter((e) => {
       const cal = findCalendarByHref(calendars.value, e.calendarHref)
       return cal ? !hiddenCalendars.value.has(cal.href) : true
     })
-    .map(e => ({
+    .map((e) => ({
       id: e.uid,
       title: e.title,
       start: e.start,
@@ -572,10 +603,10 @@ const fcEvents = computed(() => {
       // app offers, and stale ones left in .ics files by earlier versions would
       // otherwise override the calendar the event now lives in.
       ...eventColors(activeCalColor(e.calendarHref)),
-      extendedProps: { event: e, readonly: false },
+      extendedProps: { event: e, readonly: false }
     }))
 
-  const subEvents = subscriptionEvents.value.map(e => ({
+  const subEvents = subscriptionEvents.value.map((e) => ({
     id: e.uid,
     title: e.title,
     start: e.start,
@@ -583,7 +614,7 @@ const fcEvents = computed(() => {
     allDay: e.allDay,
     ...eventColors(e.color ?? '#888'),
     editable: false,
-    extendedProps: { event: e, readonly: true },
+    extendedProps: { event: e, readonly: true }
   }))
 
   return [...caldavEvents, ...subEvents]
@@ -601,7 +632,7 @@ function eventColors(color: string) {
   return {
     backgroundColor: color,
     borderColor: isNearWhite(color) ? 'var(--oc-role-outline, #b0b0b0)' : color,
-    textColor: contrastText(color),
+    textColor: contrastText(color)
   }
 }
 
@@ -625,7 +656,10 @@ onMounted(() => {
   // OpenCloud rewrites the custom properties in place when the theme changes;
   // that shows up as an attribute change on <html>, not as an event.
   themeObserver = new MutationObserver(syncColorScheme)
-  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] })
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['style', 'class']
+  })
 })
 
 onBeforeUnmount(() => {
@@ -755,10 +789,10 @@ const calendarOptions = computed<CalendarOptions>(() => ({
   headerToolbar: {
     left: 'prev,next today',
     center: 'title',
-    right: 'dayGridMonth,timeGridWeek,timeGridDay,listWeek',
+    right: 'dayGridMonth,timeGridWeek,timeGridDay,listWeek'
   },
   views: {
-    listWeek: { buttonText: t('list') },
+    listWeek: { buttonText: t('list') }
   },
   dayMaxEvents: true,
   selectable: true,
@@ -785,7 +819,7 @@ const calendarOptions = computed<CalendarOptions>(() => ({
     const calName = findCalendarByHref(calendars.value, ev.calendarHref)?.displayName
     info.el.setAttribute(
       'aria-label',
-      [ev.title, formatEventRange(ev, localeTag()), ev.location, calName].filter(Boolean).join(', '),
+      [ev.title, formatEventRange(ev, localeTag()), ev.location, calName].filter(Boolean).join(', ')
     )
     // FullCalendar only makes an event focusable when it is clickable, and a
     // read-only subscription event is not, yet its tooltip is the only way to
@@ -798,7 +832,9 @@ const calendarOptions = computed<CalendarOptions>(() => ({
       ensureTooltip().hidden = false
       position()
     }
-    info.el.addEventListener('mouseenter', (e: MouseEvent) => show(() => positionTooltip(e.clientX, e.clientY)))
+    info.el.addEventListener('mouseenter', (e: MouseEvent) =>
+      show(() => positionTooltip(e.clientX, e.clientY))
+    )
     info.el.addEventListener('mousemove', (e: MouseEvent) => positionTooltip(e.clientX, e.clientY))
     info.el.addEventListener('mouseleave', hideTooltip)
     // The same information for the keyboard, which the mouse-only listeners
@@ -816,7 +852,7 @@ const calendarOptions = computed<CalendarOptions>(() => ({
       ...ev,
       start: info.event.start!,
       end: info.event.end ?? new Date(info.event.start!.getTime() + 3600 * 1000),
-      allDay: info.event.allDay,
+      allDay: info.event.allDay
     }
     if (ev.seriesUid) {
       promptMoveScope(ev, updated, () => info.revert())
@@ -835,7 +871,7 @@ const calendarOptions = computed<CalendarOptions>(() => ({
       ...ev,
       start: info.event.start!,
       end: info.event.end!,
-      allDay: info.event.allDay,
+      allDay: info.event.allDay
     }
     if (ev.seriesUid) {
       promptMoveScope(ev, updated, () => info.revert())
@@ -850,7 +886,7 @@ const calendarOptions = computed<CalendarOptions>(() => ({
   },
   eventClassNames(arg) {
     const ev = arg.event.extendedProps.event as CalendarEvent
-    return (ev.seriesUid || ev.rrule) ? ['fc-event-recurring'] : []
+    return ev.seriesUid || ev.rrule ? ['fc-event-recurring'] : []
   },
   datesSet: onDatesSet,
   height: '100%',
@@ -859,8 +895,8 @@ const calendarOptions = computed<CalendarOptions>(() => ({
   eventTimeFormat: {
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
-  },
+    hour12: false
+  }
 }))
 
 // --- move/resize scope ---
@@ -879,9 +915,21 @@ const moveBusy = ref(false)
 const moveError = ref<string | null>(null)
 
 const moveOptions = computed(() => [
-  { id: 'this', label: t('This event'), hint: t('Only this event changes. The rest of the series stays as it is.') },
-  { id: 'following', label: t('This and following events'), hint: t('This event and the ones after it change. The earlier ones stay.') },
-  { id: 'all', label: t('All events'), hint: t('The whole series changes, earlier events included.') },
+  {
+    id: 'this',
+    label: t('This event'),
+    hint: t('Only this event changes. The rest of the series stays as it is.')
+  },
+  {
+    id: 'following',
+    label: t('This and following events'),
+    hint: t('This event and the ones after it change. The earlier ones stay.')
+  },
+  {
+    id: 'all',
+    label: t('All events'),
+    hint: t('The whole series changes, earlier events included.')
+  }
 ])
 
 function promptMoveScope(original: CalendarEvent, moved: CalendarEvent, revert: () => void) {
@@ -920,7 +968,7 @@ function cancelMoveScope() {
 // The dialog stays open until the server confirms: closing it before the await
 // discarded what the user had typed whenever the request failed.
 async function handleCreate(
-  partial: Omit<CalendarEvent, 'uid' | 'calendarHref' | 'etag'> & { calendarHref: string },
+  partial: Omit<CalendarEvent, 'uid' | 'calendarHref' | 'etag'> & { calendarHref: string }
 ) {
   saving.value = true
   try {
@@ -1122,9 +1170,14 @@ watch(calendars, () => {
   color: var(--oc-role-on-surface-variant, #666);
 }
 
-.btn-cal-transfer:hover:not(:disabled) { color: var(--oc-role-primary, #0082c9); }
+.btn-cal-transfer:hover:not(:disabled) {
+  color: var(--oc-role-primary, #0082c9);
+}
 
-.btn-cal-transfer:disabled { opacity: 0.35; cursor: default; }
+.btn-cal-transfer:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 
 /* The file input is driven by the import button, never shown. */
 .import-input {
@@ -1339,8 +1392,12 @@ watch(calendars, () => {
   animation: sweep 1.2s ease-in-out infinite;
 }
 @keyframes sweep {
-  from { left: -35%; }
-  to { left: 100%; }
+  from {
+    left: -35%;
+  }
+  to {
+    left: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1372,7 +1429,9 @@ watch(calendars, () => {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .error-msg {
@@ -1523,14 +1582,27 @@ watch(calendars, () => {
   font-family: inherit !important;
   font-size: 1rem !important;
 }
-:deep(.fc-icon-chevron-left::before)  { content: '‹' !important; }
-:deep(.fc-icon-chevron-right::before) { content: '›' !important; }
-:deep(.fc-icon-chevrons-left::before)  { content: '«' !important; }
-:deep(.fc-icon-chevrons-right::before) { content: '»' !important; }
-:deep(.fc-icon-minus::before) { content: '−' !important; }
-:deep(.fc-icon-plus::before)  { content: '+' !important; }
-:deep(.fc-icon-x::before)     { content: '×' !important; }
-
+:deep(.fc-icon-chevron-left::before) {
+  content: '‹' !important;
+}
+:deep(.fc-icon-chevron-right::before) {
+  content: '›' !important;
+}
+:deep(.fc-icon-chevrons-left::before) {
+  content: '«' !important;
+}
+:deep(.fc-icon-chevrons-right::before) {
+  content: '»' !important;
+}
+:deep(.fc-icon-minus::before) {
+  content: '−' !important;
+}
+:deep(.fc-icon-plus::before) {
+  content: '+' !important;
+}
+:deep(.fc-icon-x::before) {
+  content: '×' !important;
+}
 </style>
 
 <!-- Not scoped: the tooltip is mounted on <body>, outside this component's subtree. -->
@@ -1582,5 +1654,4 @@ watch(calendars, () => {
   white-space: pre-wrap;
   opacity: 0.9;
 }
-
 </style>

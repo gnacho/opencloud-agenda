@@ -8,43 +8,59 @@ const t = (key: string) => `[${key}]`
 describe('describeError', () => {
   it('turns a 412 into something the user can act on', () => {
     const { message, detail } = describeError(
-      new Error('CalDAV PUT https://cloud.example/caldav/u1/personal/a1b2.ics → 412 Precondition Failed'),
-      t,
+      new Error(
+        'CalDAV PUT https://cloud.example/caldav/u1/personal/a1b2.ics → 412 Precondition Failed'
+      ),
+      t
     )
-    expect(message).toBe('[Someone else changed this while you were editing it. Refresh and make the change again.]')
+    expect(message).toBe(
+      '[Someone else changed this while you were editing it. Refresh and make the change again.]'
+    )
     // The server path is the account layout and the user cannot act on it, so
     // a 412 carries no detail line at all.
     expect(detail).toBeUndefined()
   })
 
   it.each([
-    [401, 'The server refused the request. Your session may have expired: reload the page to sign in again.'],
-    [403, 'The server refused the request. Your session may have expired: reload the page to sign in again.'],
+    [
+      401,
+      'The server refused the request. Your session may have expired: reload the page to sign in again.'
+    ],
+    [
+      403,
+      'The server refused the request. Your session may have expired: reload the page to sign in again.'
+    ],
     [404, 'That item is no longer on the server. Refresh to see the current state.'],
     [423, 'That item is locked by another client. Try again in a moment.'],
-    [507, 'The server has no space left for this calendar.'],
+    [507, 'The server has no space left for this calendar.']
   ])('maps %i to its own sentence', (status, key) => {
     const e = new Error(`CalDAV PROPPATCH https://cloud.example/caldav/u1/x/ → ${status} Whatever`)
     expect(describeError(e, t).message).toBe(`[${key}]`)
   })
 
   it.each([500, 502, 503])('treats %i as a server-side failure', (status) => {
-    const { message } = describeError(new Error(`CalDAV REPORT https://cloud.example/x/ → ${status} Bad`), t)
+    const { message } = describeError(
+      new Error(`CalDAV REPORT https://cloud.example/x/ → ${status} Bad`),
+      t
+    )
     expect(message).toBe('[The server failed to handle the request. Try again in a moment.]')
   })
 
   it('recognises a fetch that never reached the server', () => {
     // The text varies by browser, so it is matched on shape as well.
     expect(describeError(new TypeError('Failed to fetch'), t).message).toBe(
-      '[Could not reach the server. Check your connection and try again.]',
+      '[Could not reach the server. Check your connection and try again.]'
     )
     expect(describeError(new Error('Load failed'), t).message).toBe(
-      '[Could not reach the server. Check your connection and try again.]',
+      '[Could not reach the server. Check your connection and try again.]'
     )
   })
 
   it('keeps an unplanned message instead of swallowing it', () => {
-    const { message, detail } = describeError(new Error('Refusing to delete the calendar home itself'), t)
+    const { message, detail } = describeError(
+      new Error('Refusing to delete the calendar home itself'),
+      t
+    )
     expect(message).toBe('[The change could not be saved.]')
     expect(detail).toBe('Refusing to delete the calendar home itself')
   })
@@ -52,7 +68,7 @@ describe('describeError', () => {
   it('strips URLs from the detail line it does keep', () => {
     const { detail } = describeError(
       new Error('CalDAV MKCALENDAR https://cloud.example/caldav/u1/work/ → 409 Conflict'),
-      t,
+      t
     )
     expect(detail).toBeDefined()
     expect(detail).not.toContain('https://')

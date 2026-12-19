@@ -10,7 +10,7 @@ const FOREIGN_RULES = [
   'FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1',
   'FREQ=MONTHLY;BYMONTHDAY=15',
   'FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=21',
-  'FREQ=WEEKLY;BYDAY=MO,WE;WKST=SU',
+  'FREQ=WEEKLY;BYDAY=MO,WE;WKST=SU'
 ]
 
 function seriesIcs(rrule: string): string {
@@ -26,7 +26,7 @@ function seriesIcs(rrule: string): string {
     'SUMMARY:Original title',
     `RRULE:${rrule}`,
     'END:VEVENT',
-    'END:VCALENDAR',
+    'END:VCALENDAR'
   ].join('\r\n')
 }
 
@@ -43,7 +43,7 @@ function rruleAfterTitleEdit(original: string): string | undefined {
     count: parsed.count,
     until: parsed.until,
     startDate: new Date('2026-03-06T09:00:00Z'),
-    allDay: false,
+    allDay: false
   })
   return resolveRrule({ original, rebuilt, recurrenceEdited: false })
 }
@@ -67,12 +67,14 @@ describe('renaming a series keeps its recurrence rule (#38)', () => {
         start: new Date(Date.UTC(2026, 2, 6, 9, 0, 0)),
         end: new Date(Date.UTC(2026, 2, 6, 10, 0, 0)),
         allDay: false,
-        rrule: rruleAfterTitleEdit(rule),
+        rrule: rruleAfterTitleEdit(rule)
       })
       expect(out).toContain('SUMMARY:Renamed')
       for (const part of rule.split(';')) {
         const [name, value] = part.split('=')
-        expect(out, `${name} lost from ${rule}`).toMatch(new RegExp(`${name}=${value.replace(/[-]/g, '\\-')}`))
+        expect(out, `${name} lost from ${rule}`).toMatch(
+          new RegExp(`${name}=${value.replace(/[-]/g, '\\-')}`)
+        )
       }
     })
 
@@ -83,7 +85,7 @@ describe('renaming a series keeps its recurrence rule (#38)', () => {
         start: new Date(Date.UTC(2026, 2, 6, 9, 0, 0)),
         end: new Date(Date.UTC(2026, 2, 6, 10, 0, 0)),
         allDay: false,
-        rrule: rruleAfterTitleEdit(rule),
+        rrule: rruleAfterTitleEdit(rule)
       })
       for (const part of rule.split(';')) {
         const [name] = part.split('=')

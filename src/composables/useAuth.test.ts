@@ -2,24 +2,35 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { reactive, nextTick } from 'vue'
 
 const authStore = reactive({ accessToken: 'bearer-1' })
-const userStore = reactive({ user: { id: 'p1', onPremisesSamAccountName: 'alice' } as { id: string; onPremisesSamAccountName: string } | null })
+const userStore = reactive({
+  user: { id: 'p1', onPremisesSamAccountName: 'alice' } as {
+    id: string
+    onPremisesSamAccountName: string
+  } | null
+})
 
 vi.mock('@opencloud-eu/web-pkg', () => ({
   useAuthStore: () => authStore,
   useUserStore: () => userStore,
-  useConfigStore: () => ({ serverUrl: 'https://cloud.example' }),
+  useConfigStore: () => ({ serverUrl: 'https://cloud.example' })
 }))
 
 // Node's own Web Storage globals are not usable under vitest — stub both.
 function memoryStorage(): Storage {
   const data = new Map<string, string>()
   return {
-    get length() { return data.size },
+    get length() {
+      return data.size
+    },
     key: (i: number) => [...data.keys()][i] ?? null,
     getItem: (k: string) => data.get(k) ?? null,
-    setItem: (k: string, v: string) => { data.set(k, String(v)) },
-    removeItem: (k: string) => { data.delete(k) },
-    clear: () => data.clear(),
+    setItem: (k: string, v: string) => {
+      data.set(k, String(v))
+    },
+    removeItem: (k: string) => {
+      data.delete(k)
+    },
+    clear: () => data.clear()
   }
 }
 vi.stubGlobal('localStorage', memoryStorage())
@@ -86,7 +97,10 @@ describe('app token storage', () => {
 
 describe('registerTokenRevocationOnLogout', () => {
   it('purges legacy localStorage tokens and revokes the session token on logout', async () => {
-    localStorage.setItem('oc-agenda-token:old', JSON.stringify({ token: 'legacy', expiresAt: Date.now() + 1000 }))
+    localStorage.setItem(
+      'oc-agenda-token:old',
+      JSON.stringify({ token: 'legacy', expiresAt: Date.now() + 1000 })
+    )
     localStorage.setItem('agenda_subscriptions_p1', '[]')
     registerTokenRevocationOnLogout()
     expect(localStorage.getItem('oc-agenda-token:old')).toBeNull()

@@ -20,7 +20,7 @@ function withGettext(language: string) {
     setup() {
       i18n = useI18n()
       return () => null
-    },
+    }
   })
 
   const app = createApp(probe)

@@ -76,11 +76,17 @@ export function splitCalendarObjects(ics: string): SplitResult {
     if (typeof uid !== 'string' || !uid) {
       // Inventing a UID would turn re-importing the same file into duplicates,
       // so an event without one is reported instead of guessed at.
-      skipped.push({ reason: 'missing UID', summary: typeof summary === 'string' ? summary : undefined })
+      skipped.push({
+        reason: 'missing UID',
+        summary: typeof summary === 'string' ? summary : undefined
+      })
       continue
     }
     if (!vevent.getFirstPropertyValue('dtstart')) {
-      skipped.push({ reason: 'missing DTSTART', summary: typeof summary === 'string' ? summary : undefined })
+      skipped.push({
+        reason: 'missing DTSTART',
+        summary: typeof summary === 'string' ? summary : undefined
+      })
       continue
     }
     const list = byUid.get(uid)

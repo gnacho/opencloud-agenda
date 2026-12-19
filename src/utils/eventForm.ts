@@ -46,7 +46,7 @@ export function parseFormDates(form: FormDateFields): ParsedFormDates {
   }
   return {
     start: new Date(form.startDateTime),
-    end: new Date(form.endDateTime),
+    end: new Date(form.endDateTime)
   }
 }
 

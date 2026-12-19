@@ -58,9 +58,12 @@ let lastChoice: string | null = null
 const choice = ref<string>(props.initial ?? lastChoice ?? props.options[0]?.id ?? '')
 
 // New options (another event) must not keep a stale choice.
-watch(() => props.options, (opts) => {
-  if (!opts.some((o) => o.id === choice.value)) choice.value = opts[0]?.id ?? ''
-})
+watch(
+  () => props.options,
+  (opts) => {
+    if (!opts.some((o) => o.id === choice.value)) choice.value = opts[0]?.id ?? ''
+  }
+)
 
 function confirm() {
   if (!choice.value) return

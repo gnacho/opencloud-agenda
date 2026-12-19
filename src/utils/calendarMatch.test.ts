@@ -15,9 +15,9 @@ describe('findCalendarByHref', () => {
   })
 
   it('accepts collection hrefs with or without a trailing slash', () => {
-    expect(
-      findCalendarByHref([{ href: '/caldav/u/cal/' }], '/caldav/u/cal/ev.ics')?.href
-    ).toBe('/caldav/u/cal/')
+    expect(findCalendarByHref([{ href: '/caldav/u/cal/' }], '/caldav/u/cal/ev.ics')?.href).toBe(
+      '/caldav/u/cal/'
+    )
   })
 
   it('returns undefined when no calendar owns the href', () => {

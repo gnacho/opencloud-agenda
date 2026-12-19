@@ -21,7 +21,7 @@ const FOCUSABLE = [
   'input:not([disabled]):not([type="hidden"])',
   'select:not([disabled])',
   'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
+  '[tabindex]:not([tabindex="-1"])'
 ].join(',')
 
 function focusableIn(root: HTMLElement): HTMLElement[] {
@@ -29,7 +29,7 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
     // offsetParent is null for a display:none ancestor, which is how a
     // dialog's hidden branches (a confirmation step, a collapsed section)
     // stay out of the tab order.
-    (el) => el.offsetParent !== null || el === document.activeElement,
+    (el) => el.offsetParent !== null || el === document.activeElement
   )
 }
 

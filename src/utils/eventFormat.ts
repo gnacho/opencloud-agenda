@@ -7,9 +7,11 @@ export interface EventTimes {
 }
 
 export function sameDay(a: Date, b: Date): boolean {
-  return a.getFullYear() === b.getFullYear()
-    && a.getMonth() === b.getMonth()
-    && a.getDate() === b.getDate()
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  )
 }
 
 // Shifts by whole calendar days. Adding or subtracting 24 h in milliseconds
@@ -22,7 +24,12 @@ export function addDays(d: Date, n: number): Date {
 }
 
 export function formatEventRange(ev: EventTimes, locale: string): string {
-  const fmtDate = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+  const fmtDate = new Intl.DateTimeFormat(locale, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+  })
   const fmtTime = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' })
 
   if (ev.allDay) {

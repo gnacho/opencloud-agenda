@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import ICAL from 'ical.js'
 import {
-  buildIcs, mergeIcs, parseEvents, displayEmail, normalizeEmail,
-  type CalendarEvent,
+  buildIcs,
+  mergeIcs,
+  parseEvents,
+  displayEmail,
+  normalizeEmail,
+  type CalendarEvent
 } from './caldav'
 
 const href = '/caldav/u/personal/'
@@ -28,17 +32,19 @@ const STORED = ics(
   'ATTENDEE;CN=Luis;ROLE=CHAIR;PARTSTAT=ACCEPTED;RSVP=TRUE;CUTYPE=INDIVIDUAL;DELEGATED-TO="mailto:x@example.org";SENT-BY="mailto:s@example.org";X-CUSTOM=zz:mailto:luis@example.org',
   'ATTENDEE;CN=Roberto;PARTSTAT=DECLINED:mailto:roberto@example.org',
   'END:VEVENT',
-  'END:VCALENDAR',
+  'END:VCALENDAR'
 )
 
-function baseEvent(overrides: Partial<CalendarEvent> = {}): Omit<CalendarEvent, 'calendarHref' | 'etag'> {
+function baseEvent(
+  overrides: Partial<CalendarEvent> = {}
+): Omit<CalendarEvent, 'calendarHref' | 'etag'> {
   return {
     uid: 'evt-1',
     title: 'New title',
     start: new Date(Date.UTC(2026, 3, 6, 9, 0)),
     end: new Date(Date.UTC(2026, 3, 6, 10, 0)),
     allDay: false,
-    ...overrides,
+    ...overrides
   }
 }
 
@@ -76,22 +82,27 @@ describe('parseEvents reads ORGANIZER and ATTENDEE', () => {
       role: 'CHAIR',
       partstat: 'ACCEPTED',
       rsvp: true,
-      cutype: 'INDIVIDUAL',
+      cutype: 'INDIVIDUAL'
     })
     expect(ev.attendees![1]).toMatchObject({
       email: 'mailto:roberto@example.org',
       cn: 'Roberto',
-      partstat: 'DECLINED',
+      partstat: 'DECLINED'
     })
   })
 
   it('leaves organizer and attendees undefined when the event has none', () => {
     const plain = ics(
-      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
       'BEGIN:VEVENT',
-      'UID:evt-2', 'DTSTAMP:20260101T000000Z',
-      'DTSTART:20260406T090000Z', 'DTEND:20260406T100000Z', 'SUMMARY:Plain',
-      'END:VEVENT', 'END:VCALENDAR',
+      'UID:evt-2',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260406T090000Z',
+      'DTEND:20260406T100000Z',
+      'SUMMARY:Plain',
+      'END:VEVENT',
+      'END:VCALENDAR'
     )
     const [ev] = parseEvents(plain, href)
     expect(ev.organizer).toBeUndefined()
@@ -101,13 +112,15 @@ describe('parseEvents reads ORGANIZER and ATTENDEE', () => {
 
 describe('buildIcs writes ORGANIZER and ATTENDEE', () => {
   it('serialises organizer and attendees', () => {
-    const out = buildIcs(baseEvent({
-      organizer: { email: 'mailto:ana@example.org', cn: 'Ana' },
-      attendees: [
-        { email: 'mailto:luis@example.org', cn: 'Luis', partstat: 'ACCEPTED', rsvp: true },
-        { email: 'mailto:roberto@example.org' },
-      ],
-    }))
+    const out = buildIcs(
+      baseEvent({
+        organizer: { email: 'mailto:ana@example.org', cn: 'Ana' },
+        attendees: [
+          { email: 'mailto:luis@example.org', cn: 'Luis', partstat: 'ACCEPTED', rsvp: true },
+          { email: 'mailto:roberto@example.org' }
+        ]
+      })
+    )
     expect(out).toContain('ORGANIZER;CN=Ana:mailto:ana@example.org')
     expect(out).toContain('ATTENDEE;CN=Luis;PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:luis@example.org')
     expect(out).toContain('ATTENDEE:mailto:roberto@example.org')
@@ -139,7 +152,8 @@ describe('mergeIcs preserves ATTENDEE parameters the dialog cannot show', () => 
     // Assert on the parsed property, not the folded line: ical.js wraps long
     // ATTENDEE lines at ~75 chars, which would split a parameter across a fold.
     const vevent = new ICAL.Component(ICAL.parse(merged)).getFirstSubcomponent('vevent')!
-    const att = vevent.getAllProperties('attendee')
+    const att = vevent
+      .getAllProperties('attendee')
       .find((p) => p.getFirstValue() === 'mailto:luis@example.org')!
     expect(att.getParameter('delegated-to')).toBe('mailto:x@example.org')
     expect(att.getParameter('sent-by')).toBe('mailto:s@example.org')
@@ -161,12 +175,13 @@ describe('mergeIcs preserves ATTENDEE parameters the dialog cannot show', () => 
     const [parsed] = parseEvents(STORED, href)
     const asTheDialogSendsThem = (parsed.attendees ?? []).map((a) => ({
       ...a,
-      email: displayEmail(a.email),
+      email: displayEmail(a.email)
     }))
     const merged = mergeIcs(STORED, baseEvent({ attendees: asTheDialogSendsThem }))
 
     const vevent = new ICAL.Component(ICAL.parse(merged)).getFirstSubcomponent('vevent')!
-    const att = vevent.getAllProperties('attendee')
+    const att = vevent
+      .getAllProperties('attendee')
       .find((p) => p.getFirstValue() === 'mailto:luis@example.org')!
     expect(att.getParameter('delegated-to')).toBe('mailto:x@example.org')
     expect(att.getParameter('sent-by')).toBe('mailto:s@example.org')
@@ -174,9 +189,12 @@ describe('mergeIcs preserves ATTENDEE parameters the dialog cannot show', () => 
   })
 
   it('replaces the attendee list with the edited one', () => {
-    const merged = mergeIcs(STORED, baseEvent({
-      attendees: [{ email: 'mailto:nuria@example.org', cn: 'Nuria' }],
-    }))
+    const merged = mergeIcs(
+      STORED,
+      baseEvent({
+        attendees: [{ email: 'mailto:nuria@example.org', cn: 'Nuria' }]
+      })
+    )
     const vevent = new ICAL.Component(ICAL.parse(merged)).getFirstSubcomponent('vevent')!
     const addresses = vevent.getAllProperties('attendee').map((p) => p.getFirstValue())
     expect(addresses).toEqual(['mailto:nuria@example.org'])

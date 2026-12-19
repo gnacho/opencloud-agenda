@@ -1,9 +1,17 @@
 <template>
   <nav class="view-switcher" :aria-label="t('Views')">
-    <router-link :to="{ name: `${APP_ID}-month` }" class="vs-link" :class="{ active: active === 'calendar' }">
+    <router-link
+      :to="{ name: `${APP_ID}-month` }"
+      class="vs-link"
+      :class="{ active: active === 'calendar' }"
+    >
       {{ t('Calendar') }}
     </router-link>
-    <router-link :to="{ name: `${APP_ID}-tasks` }" class="vs-link" :class="{ active: active === 'tasks' }">
+    <router-link
+      :to="{ name: `${APP_ID}-tasks` }"
+      class="vs-link"
+      :class="{ active: active === 'tasks' }"
+    >
       {{ t('Tasks') }}
     </router-link>
   </nav>

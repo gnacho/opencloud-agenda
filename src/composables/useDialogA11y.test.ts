@@ -30,13 +30,13 @@ function mountDialog(options: { buttons?: number; withAutofocus?: boolean; empty
                   'button',
                   {
                     id: `b${i}`,
-                    ...(withAutofocus && i === 1 ? { autofocus: '' } : {}),
+                    ...(withAutofocus && i === 1 ? { autofocus: '' } : {})
                   },
-                  `b${i}`,
-                ),
-              )),
+                  `b${i}`
+                )
+              ))
         ])
-    },
+    }
   })
 
   app = createApp(Dialog)

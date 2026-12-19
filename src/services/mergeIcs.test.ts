@@ -39,7 +39,7 @@ const STORED = ics(
   'DESCRIPTION:Recordatorio',
   'END:VALARM',
   'END:VEVENT',
-  'END:VCALENDAR',
+  'END:VCALENDAR'
 )
 
 const BERLIN_VTIMEZONE = ics(
@@ -57,10 +57,12 @@ const BERLIN_VTIMEZONE = ics(
   'DTSTART:19700329T020000',
   'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU',
   'END:DAYLIGHT',
-  'END:VTIMEZONE',
+  'END:VTIMEZONE'
 )
 
-function baseEvent(overrides: Partial<CalendarEvent> = {}): Omit<CalendarEvent, 'calendarHref' | 'etag'> {
+function baseEvent(
+  overrides: Partial<CalendarEvent> = {}
+): Omit<CalendarEvent, 'calendarHref' | 'etag'> {
   return {
     uid: 'evt-1',
     title: 'New title',
@@ -68,7 +70,7 @@ function baseEvent(overrides: Partial<CalendarEvent> = {}): Omit<CalendarEvent, 
     start: new Date(Date.UTC(2026, 2, 24, 9, 0)),
     end: new Date(Date.UTC(2026, 2, 24, 10, 0)),
     allDay: false,
-    ...overrides,
+    ...overrides
   }
 }
 
@@ -134,14 +136,17 @@ describe('mergeIcs', () => {
       'TRIGGER:-PT15M',
       'END:VALARM',
       'END:VEVENT',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     )
     const zones = parse(mergeIcs(stored, baseEvent())).comp.getAllSubcomponents('vtimezone')
     expect(zones).toHaveLength(1)
   })
 
   it('switches to an all-day date without keeping a TZID', () => {
-    const merged = mergeIcs(STORED, baseEvent({ allDay: true, start: new Date(2026, 2, 24), end: new Date(2026, 2, 25) }))
+    const merged = mergeIcs(
+      STORED,
+      baseEvent({ allDay: true, start: new Date(2026, 2, 24), end: new Date(2026, 2, 25) })
+    )
     const { vevent } = parse(merged)
 
     expect(merged).toContain('DTSTART;VALUE=DATE:20260324')
@@ -175,10 +180,10 @@ describe('mergeIcs', () => {
       'DTEND;TZID=Europe/Berlin:20260331T130000',
       'SUMMARY:Moved occurrence',
       'END:VEVENT',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     )
     const merged = mergeIcs(stored, {
-      ...baseEvent({ uid: 'series-1', title: 'Renamed series', rrule: 'FREQ=WEEKLY;COUNT=4' }),
+      ...baseEvent({ uid: 'series-1', title: 'Renamed series', rrule: 'FREQ=WEEKLY;COUNT=4' })
     })
     const comp = new ICAL.Component(ICAL.parse(merged))
     const vevents = comp.getAllSubcomponents('vevent')

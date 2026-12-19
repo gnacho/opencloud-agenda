@@ -16,38 +16,38 @@ export default defineWebApplication({
     const appInfo = {
       id: APP_ID,
       name: $gettext('Agenda'),
-      icon: 'calendar',
+      icon: 'calendar'
     }
 
     const routes = [
       {
         path: '/',
-        redirect: `/${appInfo.id}/month`,
+        redirect: `/${appInfo.id}/month`
       },
       {
         name: `${APP_ID}-month`,
         path: '/month',
         component: () => import('./views/CalendarView.vue'),
-        meta: { authContext: 'user', title: appInfo.name },
+        meta: { authContext: 'user', title: appInfo.name }
       },
       {
         name: `${APP_ID}-week`,
         path: '/week',
         component: () => import('./views/CalendarView.vue'),
-        meta: { authContext: 'user', title: appInfo.name },
+        meta: { authContext: 'user', title: appInfo.name }
       },
       {
         name: `${APP_ID}-day`,
         path: '/day',
         component: () => import('./views/CalendarView.vue'),
-        meta: { authContext: 'user', title: appInfo.name },
+        meta: { authContext: 'user', title: appInfo.name }
       },
       {
         name: `${APP_ID}-tasks`,
         path: '/tasks',
         component: () => import('./views/TasksView.vue'),
-        meta: { authContext: 'user', title: appInfo.name },
-      },
+        meta: { authContext: 'user', title: appInfo.name }
+      }
     ]
 
     const extensions = computed<Extension[]>(() => {
@@ -57,8 +57,8 @@ export default defineWebApplication({
           type: 'appMenuItem',
           label: () => $gettext('Agenda'),
           icon: appInfo.icon,
-          path: urlJoin(appInfo.id),
-        },
+          path: urlJoin(appInfo.id)
+        }
       ]
       return [...menuItems]
     })
@@ -67,7 +67,7 @@ export default defineWebApplication({
       appInfo,
       routes,
       translations,
-      extensions,
+      extensions
     }
-  },
+  }
 })

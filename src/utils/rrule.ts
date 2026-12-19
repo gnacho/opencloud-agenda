@@ -41,7 +41,7 @@ export function parseRrule(rrule: string): ParsedRrule {
     monthlyByday: isNthWeekday ? bydayRaw : '',
     endType: count ? 'COUNT' : until ? 'UNTIL' : 'NEVER',
     count: count ? parseInt(count, 10) : 10,
-    until: until ? `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}` : '',
+    until: until ? `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}` : ''
   }
 }
 
@@ -57,7 +57,7 @@ const UNMODELLED_PARTS = [
   'BYHOUR',
   'BYMINUTE',
   'BYSECOND',
-  'WKST',
+  'WKST'
 ]
 
 /**
@@ -151,5 +151,8 @@ function buildUntil(until: string, allDay: boolean): string {
   const [y, m, d] = until.split('-').map(Number)
   const end = new Date(y, m - 1, d + 1, 0, 0, 0)
   end.setTime(end.getTime() - 1000)
-  return end.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
+  return end
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}Z$/, 'Z')
 }

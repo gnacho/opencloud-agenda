@@ -195,8 +195,16 @@ describe('iCalendar round-trip over a real-world corpus', () => {
     }
     expect(again[0].rrule).toBe(parsed[0].rrule)
     expect(again[0].title).toBe(parsed[0].title)
-    expect(wallHours(again.map((e) => e.start), 'Europe/Berlin')).toEqual(
-      wallHours(parsed.slice(0, again.length).map((e) => e.start), 'Europe/Berlin')
+    expect(
+      wallHours(
+        again.map((e) => e.start),
+        'Europe/Berlin'
+      )
+    ).toEqual(
+      wallHours(
+        parsed.slice(0, again.length).map((e) => e.start),
+        'Europe/Berlin'
+      )
     )
   })
 
@@ -228,7 +236,9 @@ describe('iCalendar round-trip over a real-world corpus', () => {
     expect(moved).toHaveLength(1)
     expect(moved[0].start.toISOString()).toBe('2026-04-13T11:00:00.000Z')
     // The overridden slot must not also appear with the master fields.
-    expect(parsed.filter((e) => e.start.toISOString() === '2026-04-13T09:00:00.000Z')).toHaveLength(0)
+    expect(parsed.filter((e) => e.start.toISOString() === '2026-04-13T09:00:00.000Z')).toHaveLength(
+      0
+    )
   })
 
   it('documents that EXDATE is not part of the app model yet', () => {
@@ -302,7 +312,12 @@ describe('DST wall-clock invariance across zones', () => {
       )
       const events = parseEvents(raw, href)
       expect(events).toHaveLength(count)
-      expect(wallHours(events.map((e) => e.start), zone)).toEqual(Array(count).fill('10:00'))
+      expect(
+        wallHours(
+          events.map((e) => e.start),
+          zone
+        )
+      ).toEqual(Array(count).fill('10:00'))
 
       const utcTimes = new Set(events.map((e) => e.start.toISOString().slice(11, 16)))
       expect(utcTimes.size > 1).toBe(offsetsDiffer)

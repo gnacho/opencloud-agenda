@@ -3,11 +3,17 @@ import {
   splitCalendarObjects,
   joinCalendarObjects,
   countEvents,
-  exportFileName,
+  exportFileName
 } from './icsTransfer'
 
 function vcalendar(...body: string[]): string {
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN', ...body, 'END:VCALENDAR'].join('\r\n')
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Other Client//EN',
+    ...body,
+    'END:VCALENDAR'
+  ].join('\r\n')
 }
 
 function vevent(uid: string, extra: string[] = []): string[] {
@@ -19,7 +25,7 @@ function vevent(uid: string, extra: string[] = []): string[] {
     'DTEND:20260306T100000Z',
     `SUMMARY:${uid}`,
     ...extra,
-    'END:VEVENT',
+    'END:VEVENT'
   ]
 }
 
@@ -40,7 +46,7 @@ const BERLIN = [
   'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU',
   'TZNAME:CEST',
   'END:DAYLIGHT',
-  'END:VTIMEZONE',
+  'END:VTIMEZONE'
 ]
 
 describe('splitCalendarObjects', () => {
@@ -61,14 +67,16 @@ describe('splitCalendarObjects', () => {
     const ics = vcalendar(
       ...vevent('series', ['RRULE:FREQ=WEEKLY']),
       ...vevent('series', ['RECURRENCE-ID:20260313T090000Z', 'SUMMARY:moved']),
-      ...vevent('other'),
+      ...vevent('other')
     )
     const { objects } = splitCalendarObjects(ics)
     expect(objects).toHaveLength(2)
     const series = objects.find((o) => o.uid === 'series')!
     expect(countEvents(series.ics)).toBe(2)
     // Master before overrides.
-    expect(series.ics.indexOf('RRULE:FREQ=WEEKLY')).toBeLessThan(series.ics.indexOf('RECURRENCE-ID'))
+    expect(series.ics.indexOf('RRULE:FREQ=WEEKLY')).toBeLessThan(
+      series.ics.indexOf('RECURRENCE-ID')
+    )
   })
 
   it('copies the time zones an event refers to into its object', () => {
@@ -81,7 +89,7 @@ describe('splitCalendarObjects', () => {
       'DTEND;TZID=Europe/Berlin:20260306T100000',
       'SUMMARY:zoned',
       'END:VEVENT',
-      ...vevent('utc'),
+      ...vevent('utc')
     )
     const { objects } = splitCalendarObjects(ics)
     const zoned = objects.find((o) => o.uid === 'zoned')!
@@ -104,18 +112,20 @@ describe('splitCalendarObjects', () => {
       'DTSTAMP:20260101T000000Z',
       'SUMMARY:no start',
       'END:VEVENT',
-      ...vevent('fine'),
+      ...vevent('fine')
     )
     const { objects, skipped } = splitCalendarObjects(ics)
     expect(objects.map((o) => o.uid)).toEqual(['fine'])
     expect(skipped).toEqual([
       { reason: 'missing UID', summary: 'no uid' },
-      { reason: 'missing DTSTART', summary: 'no start' },
+      { reason: 'missing DTSTART', summary: 'no start' }
     ])
   })
 
   it('rejects input that is not an iCalendar file', () => {
-    expect(() => splitCalendarObjects('<!doctype html><html></html>')).toThrow(/not a valid icalendar/i)
+    expect(() => splitCalendarObjects('<!doctype html><html></html>')).toThrow(
+      /not a valid icalendar/i
+    )
     expect(() => splitCalendarObjects('')).toThrow(/not a valid icalendar/i)
   })
 
@@ -161,7 +171,7 @@ describe('joinCalendarObjects', () => {
       'UID:task',
       'DTSTAMP:20260101T000000Z',
       'SUMMARY:a task',
-      'END:VTODO',
+      'END:VTODO'
     )
     const out = joinCalendarObjects([withAlarm])
     expect(out).toContain('BEGIN:VALARM')
@@ -170,7 +180,11 @@ describe('joinCalendarObjects', () => {
   })
 
   it('skips an unreadable object instead of failing the whole export', () => {
-    const out = joinCalendarObjects([vcalendar(...vevent('a')), 'not ical at all', vcalendar(...vevent('b'))])
+    const out = joinCalendarObjects([
+      vcalendar(...vevent('a')),
+      'not ical at all',
+      vcalendar(...vevent('b'))
+    ])
     expect(countEvents(out)).toBe(2)
   })
 
@@ -179,7 +193,7 @@ describe('joinCalendarObjects', () => {
       ...BERLIN,
       ...vevent('a', ['RRULE:FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1']),
       ...vevent('a', ['RECURRENCE-ID:20260327T090000Z']),
-      ...vevent('b'),
+      ...vevent('b')
     )
     const { objects } = splitCalendarObjects(source)
     const out = joinCalendarObjects(objects.map((o) => o.ics))
@@ -195,7 +209,7 @@ describe('exportFileName', () => {
     ['Trabajo y Ocio', 'trabajo-y-ocio.ics'],
     ['  ', 'calendar.ics'],
     ['../../etc/passwd', 'etc-passwd.ics'],
-    ['календарь', 'calendar.ics'],
+    ['календарь', 'calendar.ics']
   ])('%s becomes %s', (input, expected) => {
     expect(exportFileName(input)).toBe(expected)
   })
@@ -217,7 +231,7 @@ describe('component identity', () => {
       'UID:two',
       'DTSTAMP:20260101T000000Z',
       'DTSTART;TZID=Europe/Berlin:20260307T090000',
-      'END:VEVENT',
+      'END:VEVENT'
     )
     const { objects } = splitCalendarObjects(ics)
     expect(objects).toHaveLength(2)

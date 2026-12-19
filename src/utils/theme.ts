@@ -15,12 +15,12 @@ export function luminance(color: string): number | null {
 
   const hex = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)
   if (hex) {
-    const h = hex[1].length === 3 ? [...hex[1]].map(x => x + x).join('') : hex[1]
-    ;[r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+    const h = hex[1].length === 3 ? [...hex[1]].map((x) => x + x).join('') : hex[1]
+    ;[r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
   } else {
     const rgb = c.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i)
     if (!rgb) return null
-    ;[r, g, b] = rgb.slice(1, 4).map(v => Number(v) / 255)
+    ;[r, g, b] = rgb.slice(1, 4).map((v) => Number(v) / 255)
   }
 
   const f = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)

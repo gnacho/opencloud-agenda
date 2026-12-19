@@ -7,14 +7,10 @@ import {
   type Calendar,
   type CalendarEvent,
   type CalendarTask,
-  type SeriesFields,
+  type SeriesFields
 } from '@/services/caldav'
 import { useAuth } from './useAuth'
-import {
-  splitCalendarObjects,
-  joinCalendarObjects,
-  type SplitResult,
-} from '@/services/icsTransfer'
+import { splitCalendarObjects, joinCalendarObjects, type SplitResult } from '@/services/icsTransfer'
 
 export function useCalendar() {
   const { userId, userPathId, serverUrl, accessToken, getAppToken, clearAppToken } = useAuth()
@@ -154,10 +150,12 @@ export function useCalendar() {
       if (calendars.value.length) {
         // Default each view to the first collection that actually serves it.
         if (!activeCalendarHref.value) {
-          activeCalendarHref.value = calendars.value.find((cal) => cal.supportsEvents !== false)?.href ?? null
+          activeCalendarHref.value =
+            calendars.value.find((cal) => cal.supportsEvents !== false)?.href ?? null
         }
         if (!activeTaskCalendarHref.value) {
-          activeTaskCalendarHref.value = calendars.value.find((cal) => cal.supportsTasks === true)?.href ?? null
+          activeTaskCalendarHref.value =
+            calendars.value.find((cal) => cal.supportsTasks === true)?.href ?? null
         }
       }
     } catch (e: unknown) {
@@ -211,7 +209,7 @@ export function useCalendar() {
             ctag: cal.ctag,
             from: wantFrom.getTime(),
             to: wantTo.getTime(),
-            events: evs,
+            events: evs
           })
         }
         all.push(...evs)
@@ -266,7 +264,7 @@ export function useCalendar() {
 
   async function createEvent(
     partial: Omit<CalendarEvent, 'uid' | 'calendarHref' | 'etag'>,
-    calendarHref?: string,
+    calendarHref?: string
   ): Promise<CalendarEvent> {
     const c = await getClient()
     const uid = uuidv4()
@@ -281,7 +279,7 @@ export function useCalendar() {
   }
 
   async function updateEvent(event: CalendarEvent): Promise<void> {
-    const original = events.value.find(e => e.uid === event.uid)
+    const original = events.value.find((e) => e.uid === event.uid)
 
     if (original && original.calendarHref !== event.calendarHref) {
       // Calendar changed — move: read the old object, write the merged body to
@@ -290,7 +288,7 @@ export function useCalendar() {
       invalidateEvents(original.calendarHref)
       const newEtag = await c.updateEvent(original.calendarHref, event)
       await c.deleteEvent({ ...original })
-      events.value = events.value.map(e =>
+      events.value = events.value.map((e) =>
         e.uid === event.uid ? { ...event, etag: newEtag ?? event.etag } : e
       )
     } else if (event.seriesUid) {
@@ -298,19 +296,24 @@ export function useCalendar() {
       const c = await getMutatingClient(event.calendarHref)
       // The occurrence as loaded tells patchRecurringEvent how far it moved,
       // so the whole series moves by that much (not to the occurrence's date).
-      const newEtag = await c.patchRecurringEvent(event.calendarHref, event.seriesUid, {
-        title: event.title,
-        description: event.description,
-        location: event.location,
-        start: event.start,
-        end: event.end,
-        allDay: event.allDay,
-        rrule: event.rrule,
-      }, original?.start)
+      const newEtag = await c.patchRecurringEvent(
+        event.calendarHref,
+        event.seriesUid,
+        {
+          title: event.title,
+          description: event.description,
+          location: event.location,
+          start: event.start,
+          end: event.end,
+          allDay: event.allDay,
+          rrule: event.rrule
+        },
+        original?.start
+      )
       // Apply time deltas so drag/resize is reflected immediately without a reload.
       const startDelta = original ? event.start.getTime() - original.start.getTime() : 0
       const endDelta = original ? event.end.getTime() - original.end.getTime() : 0
-      events.value = events.value.map(e =>
+      events.value = events.value.map((e) =>
         e.seriesUid === event.seriesUid
           ? {
               ...e,
@@ -321,7 +324,7 @@ export function useCalendar() {
               rrule: event.rrule,
               start: new Date(e.start.getTime() + startDelta),
               end: new Date(e.end.getTime() + endDelta),
-              etag: newEtag ?? e.etag,
+              etag: newEtag ?? e.etag
             }
           : e
       )
@@ -331,7 +334,7 @@ export function useCalendar() {
       const c = await getMutatingClient(event.calendarHref)
       const newEtag = await c.updateEvent(event.calendarHref, event)
       const saved = { ...event, etag: newEtag ?? event.etag }
-      events.value = events.value.map(e => (e.uid === event.uid ? saved : e))
+      events.value = events.value.map((e) => (e.uid === event.uid ? saved : e))
     }
   }
 
@@ -344,7 +347,7 @@ export function useCalendar() {
   async function renameCalendar(href: string, newName: string): Promise<void> {
     const c = await getClient()
     await c.renameCalendar(href, newName)
-    calendars.value = calendars.value.map(cal =>
+    calendars.value = calendars.value.map((cal) =>
       cal.href === href ? { ...cal, displayName: newName.trim() } : cal
     )
   }
@@ -360,15 +363,15 @@ export function useCalendar() {
    */
   async function searchEvents(
     query: string,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<{ events: CalendarEvent[]; failed: string[] }> {
     const trimmed = query.trim()
     if (!trimmed) return { events: [], failed: [] }
     const client = await getClient()
-    const targets = calendars.value.filter(cal => !hiddenCalendars.value.has(cal.href))
+    const targets = calendars.value.filter((cal) => !hiddenCalendars.value.has(cal.href))
 
     const results = await Promise.allSettled(
-      targets.map(cal => client.searchEvents(cal.href, trimmed, signal)),
+      targets.map((cal) => client.searchEvents(cal.href, trimmed, signal))
     )
     const events: CalendarEvent[] = []
     const failed: string[] = []
@@ -389,8 +392,12 @@ export function useCalendar() {
    */
   async function importIcs(
     calendarHref: string,
-    fileText: string,
-  ): Promise<{ imported: number; failed: Array<{ uid: string; reason: string }>; skipped: SplitResult['skipped'] }> {
+    fileText: string
+  ): Promise<{
+    imported: number
+    failed: Array<{ uid: string; reason: string }>
+    skipped: SplitResult['skipped']
+  }> {
     const { objects, skipped } = splitCalendarObjects(fileText)
     const c = await getClient()
     const failed: Array<{ uid: string; reason: string }> = []
@@ -417,7 +424,7 @@ export function useCalendar() {
   async function setCalendarColor(href: string, color: string): Promise<void> {
     const c = await getClient()
     await c.setCalendarColor(href, color)
-    calendars.value = calendars.value.map(cal => (cal.href === href ? { ...cal, color } : cal))
+    calendars.value = calendars.value.map((cal) => (cal.href === href ? { ...cal, color } : cal))
   }
 
   /**
@@ -430,9 +437,10 @@ export function useCalendar() {
   async function deleteCalendar(href: string): Promise<void> {
     const c = await getClient()
     await c.deleteCalendar(href)
-    calendars.value = calendars.value.filter(cal => cal.href !== href)
-    events.value = events.value.filter(e => !e.calendarHref.startsWith(href))
-    if (activeCalendarHref.value === href) activeCalendarHref.value = calendars.value[0]?.href ?? null
+    calendars.value = calendars.value.filter((cal) => cal.href !== href)
+    events.value = events.value.filter((e) => !e.calendarHref.startsWith(href))
+    if (activeCalendarHref.value === href)
+      activeCalendarHref.value = calendars.value[0]?.href ?? null
     if (hiddenCalendars.value.has(href)) {
       const next = new Set(hiddenCalendars.value)
       next.delete(href)
@@ -445,9 +453,9 @@ export function useCalendar() {
     await c.deleteEvent(event)
     if (event.seriesUid) {
       // Deletes the master ICS — remove all occurrences of this series
-      events.value = events.value.filter(e => e.seriesUid !== event.seriesUid)
+      events.value = events.value.filter((e) => e.seriesUid !== event.seriesUid)
     } else {
-      events.value = events.value.filter(e => e.uid !== event.uid)
+      events.value = events.value.filter((e) => e.uid !== event.uid)
     }
   }
 
@@ -458,8 +466,8 @@ export function useCalendar() {
     // because the master ICS was modified (EXDATE added) and the ETag changed.
     // Without this, a subsequent "Delete series" would send a stale If-Match → 412.
     events.value = events.value
-      .filter(e => e.uid !== event.uid)
-      .map(e => e.seriesUid === event.seriesUid ? { ...e, etag: undefined } : e)
+      .filter((e) => e.uid !== event.uid)
+      .map((e) => (e.seriesUid === event.seriesUid ? { ...e, etag: undefined } : e))
   }
 
   async function deleteSeriesFrom(event: CalendarEvent): Promise<void> {
@@ -470,8 +478,10 @@ export function useCalendar() {
     // that stay keep their ETag cleared: the master ICS changed under them.
     const cutoff = (event.recurrenceId ?? event.start).getTime()
     events.value = events.value
-      .filter(e => e.seriesUid !== event.seriesUid || (e.recurrenceId ?? e.start).getTime() < cutoff)
-      .map(e => e.seriesUid === event.seriesUid ? { ...e, etag: undefined } : e)
+      .filter(
+        (e) => e.seriesUid !== event.seriesUid || (e.recurrenceId ?? e.start).getTime() < cutoff
+      )
+      .map((e) => (e.seriesUid === event.seriesUid ? { ...e, etag: undefined } : e))
   }
 
   async function saveTask(task: CalendarTask): Promise<CalendarTask> {
@@ -482,11 +492,13 @@ export function useCalendar() {
 
   async function createTask(
     partial: Omit<CalendarTask, 'uid' | 'calendarHref' | 'etag'>,
-    calendarHref?: string,
+    calendarHref?: string
   ): Promise<CalendarTask> {
     const uid = uuidv4()
-    const href = calendarHref ?? activeTaskCalendarHref.value
-      ?? calendars.value.find((cal) => cal.supportsTasks === true)?.href
+    const href =
+      calendarHref ??
+      activeTaskCalendarHref.value ??
+      calendars.value.find((cal) => cal.supportsTasks === true)?.href
     if (!href) throw new Error('No task calendar available')
     const task: CalendarTask = { ...partial, uid, calendarHref: newEventHref(href, uid) }
     const saved = await saveTask(task)
@@ -497,7 +509,9 @@ export function useCalendar() {
   async function updateTask(task: CalendarTask): Promise<void> {
     const c = await getClient()
     const newEtag = await c.updateTask(task)
-    tasks.value = tasks.value.map((t) => (t.uid === task.uid ? { ...task, etag: newEtag ?? task.etag } : t))
+    tasks.value = tasks.value.map((t) =>
+      t.uid === task.uid ? { ...task, etag: newEtag ?? task.etag } : t
+    )
   }
 
   async function toggleTaskCompletion(task: CalendarTask): Promise<void> {
@@ -508,7 +522,7 @@ export function useCalendar() {
       ...task,
       status: complete ? 'COMPLETED' : 'NEEDS-ACTION',
       percentComplete: complete ? 100 : 0,
-      completedAt: complete ? new Date() : undefined,
+      completedAt: complete ? new Date() : undefined
     }
     await updateTask(updated)
   }
@@ -528,7 +542,7 @@ export function useCalendar() {
       start: event.start,
       end: event.end,
       allDay: event.allDay,
-      rrule: event.rrule,
+      rrule: event.rrule
     }
   }
 
@@ -552,7 +566,12 @@ export function useCalendar() {
   // the wrong place).
   async function moveSeries(event: CalendarEvent, originalStart: Date): Promise<void> {
     const c = await getMutatingClient(event.calendarHref)
-    await c.patchRecurringEvent(event.calendarHref, event.seriesUid ?? event.uid, seriesFields(event), originalStart)
+    await c.patchRecurringEvent(
+      event.calendarHref,
+      event.seriesUid ?? event.uid,
+      seriesFields(event),
+      originalStart
+    )
     await reloadRange()
   }
 
@@ -565,25 +584,29 @@ export function useCalendar() {
   // Load on mount and re-load when user or token changes.
   // immediate:true replaces the onMounted call in CalendarView so there is
   // exactly one initialisation path and no concurrent getAppToken() calls.
-  watch([userId, accessToken], async ([newUser], [oldUser]) => {
-    if (newUser !== oldUser) {
-      // Invalidate every in-flight load of the previous user before clearing:
-      // their responses must never reach calendars.value / events.value.
-      session++
-      calendarsAborter?.abort()
-      eventsAborter?.abort()
-      tasksAborter?.abort()
-      client = null
-      calendars.value = []
-      events.value = []
-      tasks.value = []
-      activeCalendarHref.value = null
-      activeTaskCalendarHref.value = null
-    }
-    if (newUser) {
-      await loadCalendars()
-    }
-  }, { immediate: true })
+  watch(
+    [userId, accessToken],
+    async ([newUser], [oldUser]) => {
+      if (newUser !== oldUser) {
+        // Invalidate every in-flight load of the previous user before clearing:
+        // their responses must never reach calendars.value / events.value.
+        session++
+        calendarsAborter?.abort()
+        eventsAborter?.abort()
+        tasksAborter?.abort()
+        client = null
+        calendars.value = []
+        events.value = []
+        tasks.value = []
+        activeCalendarHref.value = null
+        activeTaskCalendarHref.value = null
+      }
+      if (newUser) {
+        await loadCalendars()
+      }
+    },
+    { immediate: true }
+  )
 
   return {
     loading,
@@ -620,6 +643,6 @@ export function useCalendar() {
     createTask,
     updateTask,
     toggleTaskCompletion,
-    deleteTask,
+    deleteTask
   }
 }
