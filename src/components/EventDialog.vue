@@ -37,7 +37,7 @@
       </label>
 
       <!-- Repeat — always editable; note shown when editing a recurring series -->
-      <p v-if="event?.seriesUid" class="series-note">{{ t('Edits apply to the full series.') }}</p>
+      <p v-if="event?.seriesUid" class="series-note">{{ t('This event repeats. Saving asks which events the change applies to.') }}</p>
 
       <p v-if="unmodelledParts.length" class="series-note">
         {{ t('This repetition rule cannot be shown in full here. It is kept as it is unless you change the repetition below.') }}
