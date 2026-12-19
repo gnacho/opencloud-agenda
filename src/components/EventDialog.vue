@@ -94,6 +94,25 @@
         <input v-if="form.repeatEndType === 'UNTIL'" type="date" v-model="form.repeatUntil" @change="markRecurrenceEdited" />
       </div>
 
+      <!-- Reminder - hidden when editing a recurring series: the series edit
+           paths do not carry a reminder field, so a change here would be
+           silently dropped. -->
+      <label v-if="!isSeriesEvent">
+        {{ t('Reminder') }}
+        <select v-model="form.reminder">
+          <option value="none">{{ t('No reminder') }}</option>
+          <option value="0">{{ t('At event time') }}</option>
+          <option value="10">{{ t('10 minutes before') }}</option>
+          <option value="60">{{ t('1 hour before') }}</option>
+          <option value="1440">{{ t('1 day before') }}</option>
+          <!-- The stored alarm does not match a preset: show it as present but
+               not editable here, instead of falsely offering "No reminder". -->
+          <option v-if="form.reminder === 'foreign'" value="foreign" disabled>
+            {{ t('Reminder not editable here') }}
+          </option>
+        </select>
+      </label>
+
       <label>
         {{ t('Calendar') }}
         <select v-model="form.calendarHref">
@@ -258,6 +277,14 @@ function allDayEndForDisplay(d: Date): Date {
 
 const parsedRrule = props.event?.rrule ? parseRrule(props.event.rrule) : null
 
+// The reminder select value: a preset offset in minutes, 'none' for no
+// reminder, or 'foreign' when the stored alarm is not editable here.
+function initialReminder(): string {
+  if (props.event?.reminderMinutes !== undefined) return String(props.event.reminderMinutes)
+  if (props.event?.foreignAlarm) return 'foreign'
+  return 'none'
+}
+
 const form = reactive({
   title: props.event?.title ?? '',
   allDay: props.event?.allDay ?? props.defaultAllDay ?? false,
@@ -280,6 +307,7 @@ const form = reactive({
   repeatEndType: (parsedRrule?.endType ?? 'NEVER') as RepeatEnd,
   repeatCount: parsedRrule?.count ?? 10,
   repeatUntil: parsedRrule?.until ?? '',
+  reminder: initialReminder(),
 })
 
 // Auto-compute Nth weekday from start date (used as default for monthly NTHWEEKDAY)
@@ -348,6 +376,17 @@ function validateForm(): { start: Date; end: Date } | null {
   return { start, end }
 }
 
+// Map the select value back to the model fields the CalDAV layer writes.
+function reminderMinutesValue(): number | undefined {
+  return form.reminder === 'none' || form.reminder === 'foreign'
+    ? undefined
+    : Number(form.reminder)
+}
+
+function foreignAlarmValue(): boolean | undefined {
+  return form.reminder === 'foreign' ? true : undefined
+}
+
 function buildUpdatedEvent(start: Date, end: Date): CalendarEvent | null {
   // Compute the target calendarHref: if the user picked a different calendar,
   // build a new .ics URL in that collection. The file name is a fresh UUID —
@@ -374,6 +413,8 @@ function buildUpdatedEvent(start: Date, end: Date): CalendarEvent | null {
     description: form.description || undefined,
     calendarHref: newCalendarHref,
     rrule: rruleForSave(),
+    reminderMinutes: reminderMinutesValue(),
+    foreignAlarm: foreignAlarmValue(),
   }
 }
 
@@ -391,6 +432,7 @@ function handleSave() {
       description: form.description || undefined,
       calendarHref: form.calendarHref,
       rrule: rruleForSave(),
+      reminderMinutes: reminderMinutesValue(),
     })
     return
   }

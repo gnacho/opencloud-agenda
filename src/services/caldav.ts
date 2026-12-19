@@ -15,6 +15,14 @@ export interface CalendarEvent {
   calendarHref: string // full URL of the .ics resource
   etag?: string
   rrule?: string
+  /** Minutes before the start when a reminder fires; 0 = at event time. Only
+   *  the preset offsets (0, 10, 60, 1440) are modelled. */
+  reminderMinutes?: number
+  /** True when the stored object carries a VALARM this app cannot model (an
+   *  ACTION other than DISPLAY, an absolute trigger, RELATED=END, or an offset
+   *  outside the presets). Such alarms are preserved verbatim and shown in the
+   *  dialog as "not editable here". */
+  foreignAlarm?: boolean
   // Original start of an occurrence (its RECURRENCE-ID): differs from `start`
   // when the occurrence was moved. EXDATE and overrides are keyed on it.
   recurrenceId?: Date
@@ -61,6 +69,56 @@ export function safeRrule(value: string | undefined): string | undefined {
     return /[\r\n]/.test(rule) ? undefined : rule
   } catch {
     return undefined
+  }
+}
+
+// ---------- reminders (VALARM) ----------
+
+// The reminder offsets the dialog offers, in minutes before the start
+// (0 = at event time). A VALARM whose offset is outside this list is foreign:
+// the app cannot model it, so it is preserved verbatim and shown in the dialog
+// as "not editable here".
+const REMINDER_PRESETS: readonly number[] = [0, 10, 60, 1440]
+
+// The preset offset a VALARM models, or undefined when the alarm is foreign.
+// Only a DISPLAY alarm with a negative-or-zero relative trigger (related to
+// the start) whose offset matches a preset is modelled. An absolute trigger
+// (VALUE=DATE-TIME), another ACTION (AUDIO, EMAIL), RELATED=END or an offset
+// outside the presets all count as foreign.
+function modelledReminderMinutes(alarm: ICAL.Component): number | undefined {
+  if (alarm.getFirstPropertyValue('action') !== 'DISPLAY') return undefined
+  const trigger = alarm.getFirstProperty('trigger')
+  if (!trigger || trigger.type !== 'duration') return undefined
+  if (trigger.getParameter('related') === 'END') return undefined
+  const seconds = (trigger.getFirstValue() as ICAL.Duration).toSeconds()
+  if (seconds > 0) return undefined
+  // Math.abs also normalises a PT0S trigger, whose negated seconds is -0.
+  const minutes = Math.abs(seconds) / 60
+  return REMINDER_PRESETS.includes(minutes) ? minutes : undefined
+}
+
+// A DISPLAY VALARM for a preset offset.
+function displayAlarm(minutes: number): ICAL.Component {
+  const alarm = new ICAL.Component('valarm')
+  alarm.updatePropertyWithValue('action', 'DISPLAY')
+  alarm.updatePropertyWithValue('trigger', ICAL.Duration.fromSeconds(-minutes * 60))
+  return alarm
+}
+
+// The reminder fields of a VEVENT: the first modelled preset alarm, plus a flag
+// when any foreign alarm is present (so the dialog does not claim "no reminder"
+// and silently overwrite it).
+function readReminder(vevent: ICAL.Component): Pick<CalendarEvent, 'reminderMinutes' | 'foreignAlarm'> {
+  let reminderMinutes: number | undefined
+  let foreignAlarm = false
+  for (const alarm of vevent.getAllSubcomponents('valarm')) {
+    const preset = modelledReminderMinutes(alarm)
+    if (preset === undefined) foreignAlarm = true
+    else if (reminderMinutes === undefined) reminderMinutes = preset
+  }
+  return {
+    ...(reminderMinutes === undefined ? {} : { reminderMinutes }),
+    ...(foreignAlarm ? { foreignAlarm: true } : {}),
   }
 }
 
@@ -130,6 +188,14 @@ export function buildIcs(event: Omit<CalendarEvent, 'calendarHref' | 'etag'>): s
   if (color) lines.push(`COLOR:${color}`)
   const rrule = safeRrule(event.rrule)
   if (rrule) lines.push(`RRULE:${rrule}`)
+  if (event.reminderMinutes !== undefined) {
+    lines.push(
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      `TRIGGER:${ICAL.Duration.fromSeconds(-event.reminderMinutes * 60)}`,
+      'END:VALARM',
+    )
+  }
   lines.push('END:VEVENT', 'END:VCALENDAR')
   return lines.join('\r\n') + '\r\n'
 }
@@ -250,6 +316,25 @@ export function mergeIcs(
     vevent.updatePropertyWithValue('last-modified', ICAL.Time.fromJSDate(new Date(), true))
   }
 
+  // Reminder: the app owns at most one DISPLAY VALARM with a preset offset.
+  // Writing the chosen preset updates that alarm's trigger (keeping any
+  // DESCRIPTION), or adds a fresh one; "no reminder" removes it. Any other
+  // VALARM (EMAIL/AUDIO, absolute trigger, RELATED=END, non-preset offset) is
+  // foreign and left untouched, so a reminder set on another device survives.
+  const owned = vevent.getAllSubcomponents('valarm')
+    .filter((alarm) => modelledReminderMinutes(alarm) !== undefined)
+  if (event.reminderMinutes === undefined) {
+    for (const alarm of owned) vevent.removeSubcomponent(alarm)
+  } else {
+    const [keep, ...rest] = owned
+    for (const alarm of rest) vevent.removeSubcomponent(alarm)
+    if (!keep) {
+      vevent.addSubcomponent(displayAlarm(event.reminderMinutes))
+    } else if (modelledReminderMinutes(keep) !== event.reminderMinutes) {
+      keep.updatePropertyWithValue('trigger', ICAL.Duration.fromSeconds(-event.reminderMinutes * 60))
+    }
+  }
+
   return comp.toString()
 }
 
@@ -310,6 +395,7 @@ export function parseEvents(
           true,
         )
         const rruleStr = vevent.getFirstProperty('rrule')?.getFirstValue()?.toString() ?? undefined
+        const reminder = readReminder(vevent)
         const iterator = ev.iterator()
         let next: ICAL.Time | null
         let inRange = 0
@@ -341,6 +427,7 @@ export function parseEvents(
             calendarHref,
             etag,
             recurrenceId: next.toJSDate(),
+            ...reminder,
           })
         }
       } else {
@@ -360,6 +447,7 @@ export function parseEvents(
           rrule: vevent.getFirstProperty('rrule')?.getFirstValue()?.toString(),
           calendarHref,
           etag,
+          ...readReminder(vevent),
         })
       }
     } catch {
