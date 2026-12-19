@@ -30,6 +30,7 @@
     "node": ">=22"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "@vitejs/plugin-vue": "6.0.9",
     "happy-dom": "^21.0.4",
     "typescript": "6.0.3",
