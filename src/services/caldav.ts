@@ -59,11 +59,35 @@ export interface Attendee {
   cutype?: string
 }
 
+export type TaskStatus = 'NEEDS-ACTION' | 'IN-PROCESS' | 'COMPLETED' | 'CANCELLED'
+
+export interface CalendarTask {
+  uid: string
+  title: string
+  description?: string
+  /** DUE, written as a date (VALUE=DATE). A date-time DUE from another client
+   *  is read and shown as its date; editing rewrites it as a date. */
+  due?: Date
+  /** PRIORITY 1..9 (1 = highest). 0 or absent means no priority (RFC 5545 §3.8.1.9). */
+  priority?: number
+  status: TaskStatus
+  /** PERCENT-COMPLETE 0..100. 100 whenever STATUS is COMPLETED (RFC 5545 §3.8.1.8). */
+  percentComplete: number
+  /** COMPLETED: the UTC instant the task was done. Present only when completed. */
+  completedAt?: Date
+  calendarHref: string
+  etag?: string
+}
+
 export interface Calendar {
   href: string
   displayName: string
   color?: string
   ctag?: string
+  /** Whether the collection accepts VEVENT, from supported-calendar-component-set. */
+  supportsEvents: boolean
+  /** Whether the collection accepts VTODO. A task list is events=false, tasks=true. */
+  supportsTasks: boolean
 }
 
 // ---------- helpers ----------
@@ -616,6 +640,149 @@ export function parseEvents(
   return results
 }
 
+// ---------- tasks (VTODO, RFC 5545 §3.6.2) ----------
+
+/** Local date stamp YYYYMMDD (used for DUE;VALUE=DATE). */
+function dateStamp(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`
+}
+
+/** PRIORITY 1..9; 0 (RFC 5545 "undefined priority") and non-numbers are dropped. */
+function normalizePriority(value: unknown): number | undefined {
+  return typeof value === 'number' && value >= 1 && value <= 9 ? value : undefined
+}
+
+/** PERCENT-COMPLETE clamped to 0..100; anything unparsable reads as 0. */
+function normalizePercent(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return 0
+  return Math.max(0, Math.min(100, Math.round(n)))
+}
+
+export function parseTasks(icsText: string, calendarHref: string, etag?: string): CalendarTask[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let jcal: any
+  try {
+    jcal = ICAL.parse(icsText)
+  } catch {
+    return []
+  }
+
+  const comp = new ICAL.Component(jcal)
+  const vtodos = comp.getAllSubcomponents('vtodo')
+  const results: CalendarTask[] = []
+
+  for (const vtodo of vtodos) {
+    try {
+      const status = (vtodo.getFirstPropertyValue('status') as TaskStatus | null) ?? 'NEEDS-ACTION'
+      const due = vtodo.getFirstPropertyValue('due') as ICAL.Time | null
+      const completed = vtodo.getFirstPropertyValue('completed') as ICAL.Time | null
+      results.push({
+        uid: String(vtodo.getFirstPropertyValue('uid') ?? ''),
+        title: (vtodo.getFirstPropertyValue('summary') as string | null) || '(no title)',
+        description: (vtodo.getFirstPropertyValue('description') as string | null) || undefined,
+        due: due ? due.toJSDate() : undefined,
+        priority: normalizePriority(vtodo.getFirstPropertyValue('priority')),
+        status,
+        percentComplete: normalizePercent(vtodo.getFirstPropertyValue('percent-complete')),
+        completedAt: completed ? completed.toJSDate() : undefined,
+        calendarHref,
+        etag,
+      })
+    } catch {
+      // skip malformed tasks
+    }
+  }
+
+  return results
+}
+
+export function buildTaskIcs(task: Omit<CalendarTask, 'calendarHref' | 'etag'>): string {
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    `PRODID:${PRODID}`,
+    'BEGIN:VTODO',
+    `UID:${escapeIcs(task.uid)}`,
+    `DTSTAMP:${utcStamp(new Date())}`,
+    `SUMMARY:${escapeIcs(task.title)}`,
+  ]
+  if (task.description) lines.push(`DESCRIPTION:${escapeIcs(task.description)}`)
+  if (task.due) lines.push(`DUE;VALUE=DATE:${dateStamp(task.due)}`)
+  if (task.priority) lines.push(`PRIORITY:${task.priority}`)
+  // RFC 5545 §3.6.2: a completed task carries STATUS:COMPLETED, a COMPLETED
+  // date-time and PERCENT-COMPLETE:100. Anything less and clients disagree about
+  // whether it is done, so the three are written together or not at all.
+  if (task.status === 'COMPLETED') {
+    lines.push('STATUS:COMPLETED')
+    lines.push(`COMPLETED:${utcStamp(task.completedAt ?? new Date())}`)
+    lines.push('PERCENT-COMPLETE:100')
+  } else if (task.status === 'IN-PROCESS' || task.status === 'CANCELLED') {
+    lines.push(`STATUS:${task.status}`)
+    if (task.percentComplete > 0) lines.push(`PERCENT-COMPLETE:${task.percentComplete}`)
+  }
+  lines.push('END:VTODO', 'END:VCALENDAR')
+  return lines.join('\r\n') + '\r\n'
+}
+
+/**
+ * Patch an existing task object with the fields this app edits, keeping every
+ * other property and subcomponent (VALARM, X-*, ATTENDEE, ...) untouched, the
+ * same way mergeIcs does for events. Falls back to a fresh object when the
+ * stored body cannot be parsed or has no VTODO.
+ */
+export function mergeTaskIcs(
+  existingIcs: string,
+  task: Omit<CalendarTask, 'calendarHref' | 'etag'>,
+): string {
+  let comp: ICAL.Component
+  try {
+    comp = new ICAL.Component(ICAL.parse(existingIcs))
+  } catch {
+    return buildTaskIcs(task)
+  }
+  const vtodos = comp.getAllSubcomponents('vtodo')
+  const vtodo = vtodos.find((v) => v.getFirstPropertyValue('uid') === task.uid) ?? vtodos[0]
+  if (!vtodo) return buildTaskIcs(task)
+
+  vtodo.updatePropertyWithValue('summary', task.title)
+  vtodo.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true))
+
+  if (task.description) vtodo.updatePropertyWithValue('description', task.description)
+  else vtodo.removeProperty('description')
+
+  if (task.due) {
+    setDateProperty(vtodo, 'due', ICAL.Time.fromDateString(localDateStamp(task.due)))
+  } else {
+    vtodo.removeProperty('due')
+  }
+
+  if (task.priority) vtodo.updatePropertyWithValue('priority', task.priority)
+  else vtodo.removeProperty('priority')
+
+  // The completion triplet must stay consistent (see buildTaskIcs): COMPLETED
+  // only exists while STATUS is COMPLETED, and a completed task is always 100%.
+  if (task.status === 'COMPLETED') {
+    vtodo.updatePropertyWithValue('status', 'COMPLETED')
+    vtodo.updatePropertyWithValue('percent-complete', 100)
+    vtodo.updatePropertyWithValue('completed', ICAL.Time.fromJSDate(task.completedAt ?? new Date(), true))
+  } else {
+    vtodo.updatePropertyWithValue(
+      'status',
+      task.status === 'IN-PROCESS' || task.status === 'CANCELLED' ? task.status : 'NEEDS-ACTION',
+    )
+    vtodo.removeProperty('completed')
+    vtodo.updatePropertyWithValue('percent-complete', normalizePercent(task.percentComplete))
+  }
+
+  if (vtodo.getFirstProperty('last-modified')) {
+    vtodo.updatePropertyWithValue('last-modified', ICAL.Time.fromJSDate(new Date(), true))
+  }
+
+  return comp.toString()
+}
+
 // ---------- editing a recurring series ----------
 
 /** Shift a date or date-time by `ms`, keeping its zone and DATE-ness. */
@@ -1119,6 +1286,22 @@ export function resolveHref(href: string, base: string, scope: string): string |
  * link or an agenda lives there, which is exactly what people look for.
  */
 const SEARCHED_PROPERTIES = ['SUMMARY', 'LOCATION', 'DESCRIPTION'] as const
+// A PROPFIND response for a calendar carries the component types the collection
+// accepts (VEVENT, VTODO, VJOURNAL, ...). Reading it lets a task list be queried
+// only for VTODO and skipped by the event view, and vice versa.
+//
+// When the property is absent, both are true. That is not a guess: RFC 4791
+// 5.2.3 says "In the absence of this property, the server MUST accept all
+// component types, and the client can assume that all component types are
+// accepted." Defaulting tasks to false instead would hide the task view on
+// every server that simply does not advertise the property, even though it
+// would have accepted the VTODO.
+function supportedComponents(block: string): { events: boolean; tasks: boolean } {
+  const names = [...block.matchAll(/<[^>]*:?comp[^>]*\bname\s*=\s*["']([^"']+)["']/gi)]
+    .map((m) => m[1].toUpperCase())
+  if (names.length === 0) return { events: true, tasks: true }
+  return { events: names.includes('VEVENT'), tasks: names.includes('VTODO') }
+}
 
 export class CalDavClient {
   private baseUrl: string
@@ -1191,20 +1374,35 @@ export class CalDavClient {
       const displayName = xmlText(block, 'displayname') || new URL(href).pathname.split('/').filter(Boolean).pop() || 'Calendar'
       const color = safeColor(xmlText(block, 'calendar-color'))
       const ctag = xmlText(block, 'getctag') || undefined
+      const { events, tasks } = supportedComponents(block)
 
-      calendars.push({ href, displayName, color, ctag })
+      calendars.push({ href, displayName, color, ctag, supportsEvents: events, supportsTasks: tasks })
     }
 
     return calendars
   }
 
-  // REPORT: fetch all events (no server-side time filter — more reliable with Radicale)
-  async fetchEvents(calendarHref: string, from: Date, to: Date, signal?: AbortSignal): Promise<CalendarEvent[]> {
+  // REPORT: list the objects of one component type in a collection. Kept as a
+  // shared helper so VEVENT and VTODO each get their own comp-filter rather than
+  // a widened one: widening would return both types to both callers and each
+  // parser would have to skip what it does not understand.
+  private async reportObjects(
+    calendarHref: string,
+    component: 'VEVENT' | 'VTODO',
+    signal?: AbortSignal,
+    timeRange?: { from: Date; to: Date },
+  ): Promise<Array<{ href: string; etag: string; icsData: string }>> {
     // RFC 4791 9.9: a time-range on VEVENT matches an event whose period
     // overlaps the window, and the server evaluates recurrence, so a series
     // whose master starts years earlier still comes back when one of its
-    // instances falls inside. Without this the whole calendar was downloaded
-    // on every view change.
+    // instances falls inside. A task list has no window to ask for, so it is
+    // queried without one.
+    const filter = timeRange
+      ? `<comp-filter name="${component}">
+        <time-range start="${utcStamp(timeRange.from)}" end="${utcStamp(timeRange.to)}"/>
+      </comp-filter>`
+      : `<comp-filter name="${component}"/>`
+
     const body = `<?xml version="1.0" encoding="utf-8"?>
 <calendar-query xmlns="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:">
   <d:prop>
@@ -1213,9 +1411,7 @@ export class CalDavClient {
   </d:prop>
   <filter>
     <comp-filter name="VCALENDAR">
-      <comp-filter name="VEVENT">
-        <time-range start="${utcStamp(from)}" end="${utcStamp(to)}"/>
-      </comp-filter>
+      ${filter}
     </comp-filter>
   </filter>
 </calendar-query>`
@@ -1228,8 +1424,7 @@ export class CalDavClient {
     const xml = await res.text()
     const doc = parseXml(xml)
     const responses = Array.from(doc.getElementsByTagNameNS('DAV:', 'response'))
-    const events: CalendarEvent[] = []
-    const budget = newExpansionBudget()
+    const objects: Array<{ href: string; etag: string; icsData: string }> = []
     const scope = calendarHref.endsWith('/') ? calendarHref : `${calendarHref}/`
 
     for (const response of responses) {
@@ -1242,12 +1437,31 @@ export class CalDavClient {
       const etag = getTagText(response, 'getetag').replace(/"/g, '')
       const icsData = getTagText(response, 'calendar-data')
       if (!icsData) continue
-
-      const parsed = parseEvents(icsData, href, etag, budget)
-      events.push(...parsed)
+      objects.push({ href, etag, icsData })
     }
 
+    return objects
+  }
+
+  // REPORT: the events of a collection that fall in the requested window.
+  async fetchEvents(calendarHref: string, from: Date, to: Date, signal?: AbortSignal): Promise<CalendarEvent[]> {
+    const objects = await this.reportObjects(calendarHref, 'VEVENT', signal, { from, to })
+    const events: CalendarEvent[] = []
+    const budget = newExpansionBudget()
+    for (const object of objects) {
+      events.push(...parseEvents(object.icsData, object.href, object.etag, budget))
+    }
     return events
+  }
+
+  // REPORT: fetch all tasks in a collection.
+  async fetchTasks(calendarHref: string, signal?: AbortSignal): Promise<CalendarTask[]> {
+    const objects = await this.reportObjects(calendarHref, 'VTODO', signal)
+    const tasks: CalendarTask[] = []
+    for (const object of objects) {
+      tasks.push(...parseTasks(object.icsData, object.href, object.etag))
+    }
+    return tasks
   }
 
   /**
@@ -1393,6 +1607,38 @@ export class CalDavClient {
     return res.headers.get('ETag')?.replace(/"/g, '') ?? undefined
   }
 
+  // PUT: create a task; returns the new etag. A new task is always NEEDS-ACTION.
+  async saveTask(task: CalendarTask): Promise<string | undefined> {
+    const ics = buildTaskIcs(task)
+    const res = await this.request('PUT', task.calendarHref, ics, { 'If-None-Match': '*' })
+    return res.headers.get('ETag')?.replace(/"/g, '') ?? undefined
+  }
+
+  // Edit a task: GET + merge + PUT, so VALARM, X-* and any other property this
+  // app does not model survive, exactly like updateEvent for events.
+  async updateTask(task: CalendarTask): Promise<string | undefined> {
+    let existing: string | undefined
+    let etag: string | null = null
+    try {
+      const got = await this.request('GET', task.calendarHref)
+      etag = got.headers.get('ETag')
+      existing = await got.text()
+    } catch {
+      // Nothing readable to merge with: create.
+      existing = undefined
+    }
+    const body = existing === undefined ? buildTaskIcs(task) : mergeTaskIcs(existing, task)
+    const res = await this.request('PUT', task.calendarHref, body, conditionalWrite(etag))
+    return res.headers.get('ETag')?.replace(/"/g, '') ?? undefined
+  }
+
+  // DELETE: remove a task.
+  async deleteTask(task: CalendarTask): Promise<void> {
+    const headers: Record<string, string> = {}
+    if (task.etag) headers['If-Match'] = `"${task.etag}"`
+    await this.request('DELETE', task.calendarHref, undefined, headers)
+  }
+
   // MKCALENDAR: create a new calendar collection
   async createCalendar(name: string, color: string): Promise<Calendar> {
     const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'calendar'
@@ -1420,7 +1666,11 @@ export class CalDavClient {
       href = `${this.baseUrl}${slug}-${Math.random().toString(36).slice(2, 8)}/`
       await this.request('MKCALENDAR', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
     }
-    return { href, displayName: name.trim(), color }
+    // The MKCALENDAR above sets no supported-calendar-component-set, so by RFC
+    // 4791 5.2.3 the new collection accepts every component type. Both flags
+    // are therefore true, and the next PROPFIND replaces them with whatever the
+    // server actually decided to advertise.
+    return { href, displayName: name.trim(), color, supportsEvents: true, supportsTasks: true }
   }
 
   // Edit a recurring series from one of its occurrences: GET, patch the master

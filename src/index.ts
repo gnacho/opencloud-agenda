@@ -42,6 +42,12 @@ export default defineWebApplication({
         component: () => import('./views/CalendarView.vue'),
         meta: { authContext: 'user', title: appInfo.name },
       },
+      {
+        name: `${APP_ID}-tasks`,
+        path: '/tasks',
+        component: () => import('./views/TasksView.vue'),
+        meta: { authContext: 'user', title: appInfo.name },
+      },
     ]
 
     const extensions = computed<Extension[]>(() => {
