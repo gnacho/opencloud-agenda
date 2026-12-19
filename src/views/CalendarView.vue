@@ -199,6 +199,7 @@ const {
   hiddenCalendars,
   toggleCalendar,
   loadCalendars,
+  invalidateEvents,
   loadEvents,
   createCalendar,
   renameCalendar,
@@ -468,6 +469,9 @@ function onDatesSet(info: DatesSetArg) {
 }
 
 async function reload() {
+  // The refresh button is the user's way out when the server ctag did not move
+  // the way it should, so it always discards the cache instead of trusting it.
+  invalidateEvents()
   await loadCalendars()
   loadEvents(currentRange.start, currentRange.end)
 }

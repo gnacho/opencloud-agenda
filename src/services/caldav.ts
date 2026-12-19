@@ -826,6 +826,28 @@ export function newEventHref(calendarHref: string, name: string): string {
   return `${calendarHref.replace(/\/$/, '')}/${encodeURIComponent(name)}.ics`
 }
 
+// UTC form a CalDAV time-range takes: YYYYMMDDTHHMMSSZ, no separators.
+export function utcStamp(d: Date): string {
+  return d.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'
+}
+
+/**
+ * The window to request for a visible range.
+ *
+ * Asking for exactly what is on screen makes every arrow click a round trip.
+ * Padding to whole months with one month on each side means moving to the
+ * previous or next month is already covered by what was fetched, which is what
+ * makes the ctag cache in useCalendar worth having.
+ */
+export function paddedRange(from: Date, to: Date): { from: Date; to: Date } {
+  // `to` is exclusive, so the first of its own month plus one already covers
+  // the whole month it reaches into, and one more month beyond that.
+  return {
+    from: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - 1, 1)),
+    to: new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() + 1, 1)),
+  }
+}
+
 // Resolve an href from a multistatus response against `base` and accept it
 // only if it lies inside `scope` (same origin, path below the scope path).
 // A server or intermediary must not be able to point later requests — which
@@ -925,7 +947,12 @@ export class CalDavClient {
   }
 
   // REPORT: fetch all events (no server-side time filter — more reliable with Radicale)
-  async fetchEvents(calendarHref: string, _from: Date, _to: Date, signal?: AbortSignal): Promise<CalendarEvent[]> {
+  async fetchEvents(calendarHref: string, from: Date, to: Date, signal?: AbortSignal): Promise<CalendarEvent[]> {
+    // RFC 4791 9.9: a time-range on VEVENT matches an event whose period
+    // overlaps the window, and the server evaluates recurrence, so a series
+    // whose master starts years earlier still comes back when one of its
+    // instances falls inside. Without this the whole calendar was downloaded
+    // on every view change.
     const body = `<?xml version="1.0" encoding="utf-8"?>
 <calendar-query xmlns="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:">
   <d:prop>
@@ -934,7 +961,9 @@ export class CalDavClient {
   </d:prop>
   <filter>
     <comp-filter name="VCALENDAR">
-      <comp-filter name="VEVENT"/>
+      <comp-filter name="VEVENT">
+        <time-range start="${utcStamp(from)}" end="${utcStamp(to)}"/>
+      </comp-filter>
     </comp-filter>
   </filter>
 </calendar-query>`
