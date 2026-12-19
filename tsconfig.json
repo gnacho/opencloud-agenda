@@ -12,6 +12,10 @@
     "lib": ["ESNext", "DOM"],
     "skipLibCheck": true,
     "noEmit": true,
+    // TypeScript 6 no longer pulls every @types package in by itself, and
+    // useI18n.test.ts reads the translation files off disk, so Node's types
+    // have to be asked for explicitly.
+    "types": ["node"],
     "paths": {
       "@/*": ["./src/*"]
     }
