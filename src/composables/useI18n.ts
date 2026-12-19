@@ -35,9 +35,7 @@ export function localeTag(): string {
 export function useI18n() {
   // Unit tests call the composables directly, outside any component, where
   // there is no gettext instance to inject: fall back to the msgid there.
-  const translate = getCurrentInstance()
-    ? useGettext().$gettext
-    : (msgid: string): string => msgid
+  const translate = getCurrentInstance() ? useGettext().$gettext : (msgid: string): string => msgid
 
   function t(key: string, options?: Record<string, unknown>): string {
     return translate(key, options)

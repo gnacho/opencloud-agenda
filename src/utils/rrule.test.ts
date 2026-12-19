@@ -1,11 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import {
-  parseRrule,
-  buildRrule,
-  getNthWeekday,
-  resolveRrule,
-  unmodelledRruleParts,
-} from './rrule'
+import { parseRrule, buildRrule, getNthWeekday, resolveRrule, unmodelledRruleParts } from './rrule'
 
 describe('parseRrule', () => {
   it('parses DAILY', () => {
@@ -73,58 +67,161 @@ describe('buildRrule', () => {
   const monday = new Date('2026-04-06T09:00:00Z') // Monday
 
   it('returns undefined for NONE', () => {
-    expect(buildRrule({ freq: 'NONE', days: [], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })).toBeUndefined()
+    expect(
+      buildRrule({
+        freq: 'NONE',
+        days: [],
+        monthlyType: 'DAYOFMONTH',
+        monthlyByday: '',
+        endType: 'NEVER',
+        count: 10,
+        until: '',
+        startDate: monday
+      })
+    ).toBeUndefined()
   })
 
   it('builds DAILY, never ending', () => {
-    const r = buildRrule({ freq: 'DAILY', days: [], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'DAILY',
+      days: [],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=DAILY')
   })
 
   it('builds WEEKLY with explicit days', () => {
-    const r = buildRrule({ freq: 'WEEKLY', days: ['MO', 'WE'], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'WEEKLY',
+      days: ['MO', 'WE'],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=WEEKLY;BYDAY=MO,WE')
   })
 
   it('builds WEEKLY with INTERVAL=2 (every 2 weeks on Friday)', () => {
-    const r = buildRrule({ freq: 'WEEKLY', interval: 2, days: ['FR'], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'WEEKLY',
+      interval: 2,
+      days: ['FR'],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=FR')
   })
 
   it('omits INTERVAL when it is 1', () => {
-    const r = buildRrule({ freq: 'DAILY', interval: 1, days: [], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'DAILY',
+      interval: 1,
+      days: [],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=DAILY')
   })
 
   it('builds WEEKLY defaulting to start-date weekday when no days selected', () => {
-    const r = buildRrule({ freq: 'WEEKLY', days: [], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'WEEKLY',
+      days: [],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=WEEKLY;BYDAY=MO')
   })
 
   it('builds MONTHLY by day-of-month', () => {
-    const r = buildRrule({ freq: 'MONTHLY', days: [], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'MONTHLY',
+      days: [],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=MONTHLY')
   })
 
   it('builds MONTHLY by Nth weekday (1st Monday)', () => {
-    const r = buildRrule({ freq: 'MONTHLY', days: [], monthlyType: 'NTHWEEKDAY', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'MONTHLY',
+      days: [],
+      monthlyType: 'NTHWEEKDAY',
+      monthlyByday: '',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=MONTHLY;BYDAY=1MO')
   })
 
   it('builds YEARLY', () => {
-    const r = buildRrule({ freq: 'YEARLY', days: [], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'YEARLY',
+      days: [],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=YEARLY')
   })
 
   it('appends COUNT', () => {
-    const r = buildRrule({ freq: 'DAILY', days: [], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'COUNT', count: 7, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'DAILY',
+      days: [],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'COUNT',
+      count: 7,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=DAILY;COUNT=7')
   })
 
   it('appends UNTIL as end-of-local-day so the last occurrence is not cut off', () => {
     // TZ is Europe/Berlin (CET, +1): local midnight of 2027-01-01 minus 1s
     // is 2026-12-31T22:59:59Z.
-    const r = buildRrule({ freq: 'WEEKLY', days: ['TU'], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'UNTIL', count: 10, until: '2026-12-31', startDate: monday })
+    const r = buildRrule({
+      freq: 'WEEKLY',
+      days: ['TU'],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'UNTIL',
+      count: 10,
+      until: '2026-12-31',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=WEEKLY;BYDAY=TU;UNTIL=20261231T225959Z')
   })
 
@@ -133,22 +230,59 @@ describe('buildRrule', () => {
     // 01:00 CEST occurrence on Oct 21 (= Oct 20 23:00Z) still fits inside the
     // range, so the series showed one day too many. Ending at local midnight
     // minus 1s (CEST, +2 -> 20261020T215959Z) excludes it.
-    const r = buildRrule({ freq: 'DAILY', days: [], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'UNTIL', count: 10, until: '2026-10-20', startDate: monday })
+    const r = buildRrule({
+      freq: 'DAILY',
+      days: [],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'UNTIL',
+      count: 10,
+      until: '2026-10-20',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=DAILY;UNTIL=20261020T215959Z')
   })
 
   it('writes UNTIL as a DATE for all-day events, matching the RFC and DTSTART', () => {
-    const r = buildRrule({ freq: 'DAILY', days: [], monthlyType: 'DAYOFMONTH', monthlyByday: '', endType: 'UNTIL', count: 10, until: '2026-10-20', startDate: monday, allDay: true })
+    const r = buildRrule({
+      freq: 'DAILY',
+      days: [],
+      monthlyType: 'DAYOFMONTH',
+      monthlyByday: '',
+      endType: 'UNTIL',
+      count: 10,
+      until: '2026-10-20',
+      startDate: monday,
+      allDay: true
+    })
     expect(r).toBe('FREQ=DAILY;UNTIL=20261020')
   })
 
   it('preserves existing monthlyByday (-1MO) instead of recalculating from startDate', () => {
-    const r = buildRrule({ freq: 'MONTHLY', days: [], monthlyType: 'NTHWEEKDAY', monthlyByday: '-1MO', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'MONTHLY',
+      days: [],
+      monthlyType: 'NTHWEEKDAY',
+      monthlyByday: '-1MO',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=MONTHLY;BYDAY=-1MO')
   })
 
   it('derives monthlyByday from startDate when monthlyByday is empty (new event)', () => {
-    const r = buildRrule({ freq: 'MONTHLY', days: [], monthlyType: 'NTHWEEKDAY', monthlyByday: '', endType: 'NEVER', count: 10, until: '', startDate: monday })
+    const r = buildRrule({
+      freq: 'MONTHLY',
+      days: [],
+      monthlyType: 'NTHWEEKDAY',
+      monthlyByday: '',
+      endType: 'NEVER',
+      count: 10,
+      until: '',
+      startDate: monday
+    })
     expect(r).toBe('FREQ=MONTHLY;BYDAY=1MO')
   })
 
@@ -199,7 +333,10 @@ describe('unmodelledRruleParts', () => {
   it('reports the parts the form has no control for', () => {
     expect(unmodelledRruleParts('FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1')).toEqual(['BYSETPOS', 'BYDAY'])
     expect(unmodelledRruleParts('FREQ=MONTHLY;BYMONTHDAY=15')).toEqual(['BYMONTHDAY'])
-    expect(unmodelledRruleParts('FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=21')).toEqual(['BYMONTHDAY', 'BYMONTH'])
+    expect(unmodelledRruleParts('FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=21')).toEqual([
+      'BYMONTHDAY',
+      'BYMONTH'
+    ])
     expect(unmodelledRruleParts('FREQ=WEEKLY;BYDAY=MO,WE;WKST=SU')).toEqual(['WKST'])
   })
 
@@ -220,13 +357,17 @@ describe('resolveRrule', () => {
 
   it('keeps an unrepresentable rule when the recurrence was not touched', () => {
     expect(
-      resolveRrule({ original: unrepresentable, rebuilt: 'FREQ=MONTHLY', recurrenceEdited: false }),
+      resolveRrule({ original: unrepresentable, rebuilt: 'FREQ=MONTHLY', recurrenceEdited: false })
     ).toBe(unrepresentable)
   })
 
   it('takes the rebuilt rule once the user edits the recurrence', () => {
     expect(
-      resolveRrule({ original: unrepresentable, rebuilt: 'FREQ=WEEKLY;BYDAY=MO', recurrenceEdited: true }),
+      resolveRrule({
+        original: unrepresentable,
+        rebuilt: 'FREQ=WEEKLY;BYDAY=MO',
+        recurrenceEdited: true
+      })
     ).toBe('FREQ=WEEKLY;BYDAY=MO')
   })
 
@@ -235,20 +376,20 @@ describe('resolveRrule', () => {
       resolveRrule({
         original: 'FREQ=MONTHLY;BYDAY=2TU',
         rebuilt: 'FREQ=MONTHLY;BYDAY=3WE',
-        recurrenceEdited: false,
-      }),
+        recurrenceEdited: false
+      })
     ).toBe('FREQ=MONTHLY;BYDAY=3WE')
   })
 
   it('drops the rule when the user turns repetition off', () => {
     expect(
-      resolveRrule({ original: unrepresentable, rebuilt: undefined, recurrenceEdited: true }),
+      resolveRrule({ original: unrepresentable, rebuilt: undefined, recurrenceEdited: true })
     ).toBeUndefined()
   })
 
   it('uses the rebuilt rule for a brand new event', () => {
     expect(
-      resolveRrule({ original: undefined, rebuilt: 'FREQ=DAILY', recurrenceEdited: false }),
+      resolveRrule({ original: undefined, rebuilt: 'FREQ=DAILY', recurrenceEdited: false })
     ).toBe('FREQ=DAILY')
   })
 })

@@ -4,7 +4,7 @@ import {
   validateFormDates,
   isValidDate,
   INVALID_DATE_MESSAGE,
-  END_BEFORE_START_MESSAGE,
+  END_BEFORE_START_MESSAGE
 } from './eventForm'
 
 const timed = (start: string, end: string) => ({
@@ -12,7 +12,7 @@ const timed = (start: string, end: string) => ({
   startDate: '',
   endDate: '',
   startDateTime: start,
-  endDateTime: end,
+  endDateTime: end
 })
 
 const allDay = (start: string, end: string) => ({
@@ -20,7 +20,7 @@ const allDay = (start: string, end: string) => ({
   startDate: start,
   endDate: end,
   startDateTime: '',
-  endDateTime: '',
+  endDateTime: ''
 })
 
 // vitest.config.ts pins TZ=Europe/Berlin, so "local day" has a real DST change.

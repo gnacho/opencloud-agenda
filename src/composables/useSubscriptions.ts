@@ -63,7 +63,11 @@ function saveToStorage(userId: string, subs: IcsSubscription[]): boolean {
 // the cache must not. See flushAndForget() for the unsynced case.
 function forgetCache(userId: string) {
   if (!userId) return
-  try { localStorage.removeItem(STORAGE_KEY_PREFIX + userId) } catch { /* ignore */ }
+  try {
+    localStorage.removeItem(STORAGE_KEY_PREFIX + userId)
+  } catch {
+    /* ignore */
+  }
 }
 
 // ── unsynced marker ───────────────────────────────────────────────────────────
@@ -79,16 +83,28 @@ function dirtyKey(userId: string): string {
 
 function markUnsynced(userId: string) {
   if (!userId) return
-  try { localStorage.setItem(dirtyKey(userId), '1') } catch { /* quota — nothing we can do */ }
+  try {
+    localStorage.setItem(dirtyKey(userId), '1')
+  } catch {
+    /* quota — nothing we can do */
+  }
 }
 
 function clearUnsynced(userId: string) {
   if (!userId) return
-  try { localStorage.removeItem(dirtyKey(userId)) } catch { /* ignore */ }
+  try {
+    localStorage.removeItem(dirtyKey(userId))
+  } catch {
+    /* ignore */
+  }
 }
 
 function hasUnsynced(userId: string): boolean {
-  try { return localStorage.getItem(dirtyKey(userId)) === '1' } catch { return false }
+  try {
+    return localStorage.getItem(dirtyKey(userId)) === '1'
+  } catch {
+    return false
+  }
 }
 
 // Union by id, local winning on conflict. A subscription present only locally is
@@ -98,9 +114,9 @@ function hasUnsynced(userId: string): boolean {
 // whereas a lost feed URL is gone for good.
 export function mergeSubscriptions(
   local: IcsSubscription[],
-  server: IcsSubscription[],
+  server: IcsSubscription[]
 ): IcsSubscription[] {
-  const byId = new Map(server.map(s => [s.id, s]))
+  const byId = new Map(server.map((s) => [s.id, s]))
   for (const s of local) byId.set(s.id, s)
   return [...byId.values()]
 }
@@ -123,7 +139,7 @@ export interface ServerState {
 async function loadFromServer(userId: string, accessToken: string): Promise<ServerState | null> {
   try {
     const res = await fetch(webdavUrl(userId), {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: { Authorization: `Bearer ${accessToken}` }
     })
     if (!res.ok) return null
     // The ETag is what makes the conditional write below possible. A server that
@@ -151,12 +167,12 @@ async function saveToServer(
   subs: IcsSubscription[],
   etag: string | null,
   // keepalive lets the request finish while the page navigates away (logout)
-  { keepalive = false }: { keepalive?: boolean } = {},
+  { keepalive = false }: { keepalive?: boolean } = {}
 ): Promise<WriteResult> {
   const url = webdavUrl(userId)
   const headers: Record<string, string> = {
     Authorization: `Bearer ${accessToken}`,
-    'Content-Type': 'application/json',
+    'Content-Type': 'application/json'
   }
   if (etag) headers['If-Match'] = etag
 
@@ -167,7 +183,7 @@ async function saveToServer(
       await fetch(webdavDirUrl(userId), {
         method: 'MKCOL',
         headers: { Authorization: `Bearer ${accessToken}` },
-        keepalive,
+        keepalive
       })
       res = await fetch(url, { method: 'PUT', headers, body: JSON.stringify(subs), keepalive })
     }
@@ -175,7 +191,7 @@ async function saveToServer(
     return {
       ok: res.ok,
       etag: res.ok ? (res.headers?.get?.('etag') ?? null) : null,
-      conflict: false,
+      conflict: false
     }
   } catch {
     // Server save failure is non-fatal — localStorage cache remains valid.
@@ -189,7 +205,7 @@ export function useSubscriptions(
   userId: () => string,
   accessToken: () => string,
   onError?: (name: string, message: string, url: string) => void,
-  onSyncError?: (message: string) => void,
+  onSyncError?: (message: string) => void
 ) {
   const { t } = useI18n()
   const subscriptions = ref<IcsSubscription[]>([])
@@ -202,7 +218,8 @@ export function useSubscriptions(
 
   function setFetching(id: string, on: boolean) {
     const next = new Set(fetchingSubscriptions.value)
-    if (on) next.add(id); else next.delete(id)
+    if (on) next.add(id)
+    else next.delete(id)
     fetchingSubscriptions.value = next
   }
 
@@ -232,7 +249,7 @@ export function useSubscriptions(
   async function pushToServer(
     uid: string,
     token: string,
-    subs: IcsSubscription[],
+    subs: IcsSubscription[]
   ): Promise<{ ok: boolean; list: IcsSubscription[] }> {
     let payload = subs
     for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
@@ -263,7 +280,7 @@ export function useSubscriptions(
     const unsyncedAtStart = locallyModified || hasUnsynced(uid)
     // Try server first; fall back to local cache.
     const server = token ? await loadFromServer(uid, token) : null
-    if (mySession !== session) return  // user switched or logged out while we waited
+    if (mySession !== session) return // user switched or logged out while we waited
     if (server !== null) {
       serverEtag = server.etag
       // Re-read after the await too: a subscription added mid-flight must not be
@@ -277,7 +294,7 @@ export function useSubscriptions(
         const capturedVersion = modifyVersion
         subscriptions.value = merged
         persistToStorage(uid, merged)
-        if (!unsyncedAtStart) return  // mid-flight change — its own write is pending
+        if (!unsyncedAtStart) return // mid-flight change — its own write is pending
         const { ok, list } = await pushToServer(uid, token, merged)
         if (mySession !== session) return
         if (ok && modifyVersion === capturedVersion) {
@@ -306,7 +323,9 @@ export function useSubscriptions(
   // persisted and never fetched (issue #6).
   function persistToStorage(uid: string, subs: IcsSubscription[]) {
     if (!saveToStorage(uid, subs)) {
-      onSyncError?.(t('Subscriptions could not be stored in this browser - they will not survive a page reload'))
+      onSyncError?.(
+        t('Subscriptions could not be stored in this browser - they will not survive a page reload')
+      )
     }
   }
 
@@ -356,7 +375,11 @@ export function useSubscriptions(
             // existed only in this tab until the next load quietly dropped it.
             modifyVersion++
             locallyModified = true
-            onSyncError?.(t('Subscription could not be saved on the server - kept locally, retried on the next load'))
+            onSyncError?.(
+              t(
+                'Subscription could not be saved on the server - kept locally, retried on the next load'
+              )
+            )
           }
         })
       }
@@ -373,8 +396,10 @@ export function useSubscriptions(
   }
 
   function removeSubscription(id: string) {
-    subscriptions.value = subscriptions.value.filter(s => s.id !== id)
-    subscriptionEvents.value = subscriptionEvents.value.filter(e => !e.uid.startsWith(`sub_${id}_`))
+    subscriptions.value = subscriptions.value.filter((s) => s.id !== id)
+    subscriptionEvents.value = subscriptionEvents.value.filter(
+      (e) => !e.uid.startsWith(`sub_${id}_`)
+    )
     const errs = { ...subscriptionErrors.value }
     delete errs[id]
     subscriptionErrors.value = errs
@@ -382,12 +407,16 @@ export function useSubscriptions(
   }
 
   function toggleSubscription(id: string) {
-    subscriptions.value = subscriptions.value.map(s => s.id === id ? { ...s, enabled: !s.enabled } : s)
+    subscriptions.value = subscriptions.value.map((s) =>
+      s.id === id ? { ...s, enabled: !s.enabled } : s
+    )
     persist()
-    if (subscriptions.value.find(s => s.id === id)?.enabled) {
-      fetchOne(subscriptions.value.find(s => s.id === id)!)
+    if (subscriptions.value.find((s) => s.id === id)?.enabled) {
+      fetchOne(subscriptions.value.find((s) => s.id === id)!)
     } else {
-      subscriptionEvents.value = subscriptionEvents.value.filter(e => !e.uid.startsWith(`sub_${id}_`))
+      subscriptionEvents.value = subscriptionEvents.value.filter(
+        (e) => !e.uid.startsWith(`sub_${id}_`)
+      )
     }
   }
 
@@ -409,7 +438,7 @@ export function useSubscriptions(
     try {
       const res = await fetch(proxyUrl(sub.url), {
         headers: accessToken() ? { Authorization: `Bearer ${accessToken()}` } : {},
-        signal: ctrl.signal,
+        signal: ctrl.signal
       })
       if (!res.ok) {
         const reasons: Record<number, string> = {
@@ -421,15 +450,15 @@ export function useSubscriptions(
           429: t('Too many requests - try again later'),
           500: t('Server error'),
           502: t('Calendar feed unreachable or rejected by the proxy'),
-          503: t('Service unavailable'),
+          503: t('Service unavailable')
         }
         const reason = reasons[res.status] ?? t('Unknown error')
         throw new Error(`HTTP ${res.status} - ${reason}`)
       }
       const icsText = await res.text()
-      if (mySession !== session) return  // user switched or logged out while fetching
-      const current = subscriptions.value.find(s => s.id === sub.id)
-      if (!current || !current.enabled) return  // subscription was deleted or disabled while fetching
+      if (mySession !== session) return // user switched or logged out while fetching
+      const current = subscriptions.value.find((s) => s.id === sub.id)
+      if (!current || !current.enabled) return // subscription was deleted or disabled while fetching
       // A misconfigured /ics-proxy/ route falls through to the OpenCloud SPA, which
       // answers 200 with index.html. Without this check parseEvents() would swallow
       // the HTML into an empty event list and the subscription would look healthy.
@@ -438,23 +467,23 @@ export function useSubscriptions(
         throw new Error(
           contentType.includes('html')
             ? t('Received HTML instead of iCal - ICS proxy unreachable or not configured')
-            : t('Not a valid iCal file (BEGIN:VCALENDAR missing)'),
+            : t('Not a valid iCal file (BEGIN:VCALENDAR missing)')
         )
       }
       // parseEvents uses a placeholder href since subscriptions have no CalDAV href
       const parsed = parseEvents(icsText, sub.url)
       // prefix all UIDs to avoid collisions with CalDAV events
-      const prefixed = parsed.map(e => ({
+      const prefixed = parsed.map((e) => ({
         ...e,
         uid: `sub_${sub.id}_${e.uid}`,
         seriesUid: e.seriesUid ? `sub_${sub.id}_${e.seriesUid}` : undefined,
         color: sub.color,
-        calendarHref: '',
+        calendarHref: ''
       }))
       // replace events for this subscription
       subscriptionEvents.value = [
-        ...subscriptionEvents.value.filter(e => !e.uid.startsWith(`sub_${sub.id}_`)),
-        ...prefixed,
+        ...subscriptionEvents.value.filter((e) => !e.uid.startsWith(`sub_${sub.id}_`)),
+        ...prefixed
       ]
       const errs = { ...subscriptionErrors.value }
       delete errs[sub.id]
@@ -477,7 +506,7 @@ export function useSubscriptions(
   }
 
   async function fetchAll() {
-    const enabled = subscriptions.value.filter(s => s.enabled)
+    const enabled = subscriptions.value.filter((s) => s.enabled)
     await Promise.all(enabled.map(fetchOne))
   }
 
@@ -495,7 +524,10 @@ export function useSubscriptions(
   // that could carry the change.
   function flushAndForget(uid: string, bearer: string) {
     if (!uid) return
-    if (writeTimer !== null) { clearTimeout(writeTimer); writeTimer = null }
+    if (writeTimer !== null) {
+      clearTimeout(writeTimer)
+      writeTimer = null
+    }
     if (hasUnsynced(uid)) {
       if (!bearer) return
       const list = subscriptions.value.length ? subscriptions.value : loadFromStorage(uid)
@@ -508,43 +540,47 @@ export function useSubscriptions(
   // Reload when userId changes OR when accessToken first becomes available.
   // If userId arrives before accessToken, the initial load() falls back to
   // localStorage; this watcher retries from the server once the token is ready.
-  watch([userId, accessToken], async ([uid, token], old) => {
-    const [oldUid, oldToken] = old ?? [undefined, undefined]
-    if (!uid) {
-      session++  // invalidate all in-flight requests for the previous user
-      for (const c of feedControllers.values()) c.abort()
-      feedControllers.clear()
-      locallyModified = false
-      modifyVersion++
-      subscriptions.value = []
-      subscriptionEvents.value = []
-      subscriptionErrors.value = {}
-      fetchingSubscriptions.value = new Set()
-      if (oldUid) flushAndForget(oldUid, oldToken || '')
-      return
-    }
-    // Token gone while the user store still holds the user: the usual order
-    // on logout. The in-memory list stays — load() refetches on return.
-    if (!token && oldToken) flushAndForget(uid, oldToken)
-    if (uid !== oldUid || (token && !oldToken)) {
-      session++  // invalidate requests from the previous user/session
-      for (const c of feedControllers.values()) c.abort()
-      feedControllers.clear()
-      if (uid !== oldUid) {
-        // Clear all state immediately so user A's data is never visible
-        // while user B's content is loading.
+  watch(
+    [userId, accessToken],
+    async ([uid, token], old) => {
+      const [oldUid, oldToken] = old ?? [undefined, undefined]
+      if (!uid) {
+        session++ // invalidate all in-flight requests for the previous user
+        for (const c of feedControllers.values()) c.abort()
+        feedControllers.clear()
         locallyModified = false
         modifyVersion++
         subscriptions.value = []
         subscriptionEvents.value = []
         subscriptionErrors.value = {}
+        fetchingSubscriptions.value = new Set()
+        if (oldUid) flushAndForget(oldUid, oldToken || '')
+        return
       }
-      // load() decides on its own whether to merge or replace, based on the
-      // persisted unsynced marker — no need to tell it that a token just arrived.
-      await load()
-      fetchAll()
-    }
-  }, { immediate: true })
+      // Token gone while the user store still holds the user: the usual order
+      // on logout. The in-memory list stays — load() refetches on return.
+      if (!token && oldToken) flushAndForget(uid, oldToken)
+      if (uid !== oldUid || (token && !oldToken)) {
+        session++ // invalidate requests from the previous user/session
+        for (const c of feedControllers.values()) c.abort()
+        feedControllers.clear()
+        if (uid !== oldUid) {
+          // Clear all state immediately so user A's data is never visible
+          // while user B's content is loading.
+          locallyModified = false
+          modifyVersion++
+          subscriptions.value = []
+          subscriptionEvents.value = []
+          subscriptionErrors.value = {}
+        }
+        // load() decides on its own whether to merge or replace, based on the
+        // persisted unsynced marker — no need to tell it that a token just arrived.
+        await load()
+        fetchAll()
+      }
+    },
+    { immediate: true }
+  )
 
   return {
     subscriptions,
@@ -554,6 +590,6 @@ export function useSubscriptions(
     addSubscription,
     removeSubscription,
     toggleSubscription,
-    fetchAll,
+    fetchAll
   }
 }

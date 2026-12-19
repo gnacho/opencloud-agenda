@@ -33,7 +33,10 @@ function statusOf(raw: string): number | undefined {
  * part of the detail line.
  */
 function stripUrls(raw: string): string {
-  return raw.replace(/https?:\/\/\S+/g, '').replace(/\s{2,}/g, ' ').trim()
+  return raw
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
 }
 
 export function describeError(e: unknown, t: (key: string) => string): DescribedError {
@@ -51,20 +54,36 @@ export function describeError(e: unknown, t: (key: string) => string): Described
   switch (status) {
     case 401:
     case 403:
-      return { message: t('The server refused the request. Your session may have expired: reload the page to sign in again.') }
+      return {
+        message: t(
+          'The server refused the request. Your session may have expired: reload the page to sign in again.'
+        )
+      }
     case 404:
-      return { message: t('That item is no longer on the server. Refresh to see the current state.') }
+      return {
+        message: t('That item is no longer on the server. Refresh to see the current state.')
+      }
     case 409:
-      return { message: t('The server rejected the change because something it depends on is missing.'), detail }
+      return {
+        message: t('The server rejected the change because something it depends on is missing.'),
+        detail
+      }
     case 412:
-      return { message: t('Someone else changed this while you were editing it. Refresh and make the change again.') }
+      return {
+        message: t(
+          'Someone else changed this while you were editing it. Refresh and make the change again.'
+        )
+      }
     case 423:
       return { message: t('That item is locked by another client. Try again in a moment.') }
     case 507:
       return { message: t('The server has no space left for this calendar.') }
     default:
       if (status !== undefined && status >= 500) {
-        return { message: t('The server failed to handle the request. Try again in a moment.'), detail }
+        return {
+          message: t('The server failed to handle the request. Try again in a moment.'),
+          detail
+        }
       }
       return { message: t('The change could not be saved.'), detail }
   }

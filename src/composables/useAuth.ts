@@ -63,7 +63,7 @@ function loadStoredToken(userPathId: string): string | null {
 function saveToken(userPathId: string, token: string) {
   const stored: StoredToken = {
     token,
-    expiresAt: Date.now() + 24 * 60 * 60 * 1000, // 24 h
+    expiresAt: Date.now() + 24 * 60 * 60 * 1000 // 24 h
   }
   try {
     sessionStorage.setItem(storageKey(userPathId), JSON.stringify(stored))
@@ -73,7 +73,11 @@ function saveToken(userPathId: string, token: string) {
 }
 
 function removeToken(key: string) {
-  try { sessionStorage.removeItem(key) } catch { /* ignore */ }
+  try {
+    sessionStorage.removeItem(key)
+  } catch {
+    /* ignore */
+  }
 }
 
 // Best effort: keepalive lets the request finish while the page navigates
@@ -83,8 +87,10 @@ function revokeToken(token: string, bearer: string) {
   fetch(`/auth-app/tokens?token=${encodeURIComponent(token)}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${bearer}` },
-    keepalive: true,
-  }).catch(() => { /* the token still expires on its own */ })
+    keepalive: true
+  }).catch(() => {
+    /* the token still expires on its own */
+  })
 }
 
 function revokeAndRemove(key: string, bearer: string) {
@@ -119,7 +125,7 @@ export function registerTokenRevocationOnLogout() {
         // storage unavailable
       }
       lastBearer = ''
-    },
+    }
   )
 }
 
@@ -134,9 +140,7 @@ export function useAuth() {
 
   const user = computed(() => userStore.user)
   // username for Basic auth (human-readable)
-  const userId = computed(
-    () => user.value?.onPremisesSamAccountName || user.value?.id || '',
-  )
+  const userId = computed(() => user.value?.onPremisesSamAccountName || user.value?.id || '')
   // UUID used by Radicale as the collection path
   const userPathId = computed(() => user.value?.id || userId.value)
   const serverUrl = computed(() => configStore.serverUrl)
@@ -148,25 +152,30 @@ export function useAuth() {
     if (cached) return cached
 
     const inflight = tokenRequestsInFlight.get(id)
-    if (inflight) return inflight
+    // Awaited rather than returned bare, so two callers share one request
+    // and both see the same resolved token.
+    if (inflight) return await inflight
 
     const promise = (async () => {
       // Only delete expired agenda tokens — avoids revoking valid tokens
       // from other tabs or devices running the same app concurrently.
       try {
         const listRes = await fetch('/auth-app/tokens', {
-          headers: { Authorization: `Bearer ${accessToken.value}` },
+          headers: { Authorization: `Bearer ${accessToken.value}` }
         })
         if (listRes.ok) {
-          const tokens: { token: string; label: string; expiration_date: string }[] = await listRes.json()
+          const tokens: { token: string; label: string; expiration_date: string }[] =
+            await listRes.json()
           const now = new Date()
           await Promise.all(
             tokens
-              .filter(t => t.label === TOKEN_LABEL && new Date(t.expiration_date) <= now)
-              .map(t => fetch(`/auth-app/tokens?token=${encodeURIComponent(t.token)}`, {
-                method: 'DELETE',
-                headers: { Authorization: `Bearer ${accessToken.value}` },
-              }))
+              .filter((t) => t.label === TOKEN_LABEL && new Date(t.expiration_date) <= now)
+              .map((t) =>
+                fetch(`/auth-app/tokens?token=${encodeURIComponent(t.token)}`, {
+                  method: 'DELETE',
+                  headers: { Authorization: `Bearer ${accessToken.value}` }
+                })
+              )
           )
         }
       } catch {
@@ -175,7 +184,7 @@ export function useAuth() {
 
       const res = await fetch(`/auth-app/tokens?expiry=${EXPIRY}&label=${TOKEN_LABEL}`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${accessToken.value}` },
+        headers: { Authorization: `Bearer ${accessToken.value}` }
       })
 
       if (!res.ok) throw new Error(`Failed to create app token: ${res.status} ${res.statusText}`)
@@ -186,7 +195,9 @@ export function useAuth() {
 
       saveToken(id, token)
       return token
-    })().finally(() => { tokenRequestsInFlight.delete(id) })
+    })().finally(() => {
+      tokenRequestsInFlight.delete(id)
+    })
 
     tokenRequestsInFlight.set(id, promise)
     return promise

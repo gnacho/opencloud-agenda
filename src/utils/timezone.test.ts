@@ -1,23 +1,31 @@
 import { describe, it, expect } from 'vitest'
 import ICAL from 'ical.js'
-import { userTimeZone, zoneOffsetMs, wallClockStamp, localCompact, buildVTimeZone } from './timezone'
+import {
+  userTimeZone,
+  zoneOffsetMs,
+  wallClockStamp,
+  localCompact,
+  buildVTimeZone
+} from './timezone'
 
 const HOUR_MS = 60 * 60 * 1000
 
 function icsFor(zone: string, localStamp: string): string {
-  return [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//test//EN',
-    ...buildVTimeZone(zone),
-    'BEGIN:VEVENT',
-    'UID:tz-roundtrip',
-    'DTSTAMP:20260101T000000Z',
-    `DTSTART;TZID=${zone}:${localStamp}`,
-    `DTEND;TZID=${zone}:${localStamp}`,
-    'END:VEVENT',
-    'END:VCALENDAR',
-  ].join('\r\n') + '\r\n'
+  return (
+    [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//test//EN',
+      ...buildVTimeZone(zone),
+      'BEGIN:VEVENT',
+      'UID:tz-roundtrip',
+      'DTSTAMP:20260101T000000Z',
+      `DTSTART;TZID=${zone}:${localStamp}`,
+      `DTEND;TZID=${zone}:${localStamp}`,
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n') + '\r\n'
+  )
 }
 
 // Same path the app uses: parse the resource, then read the start date back.
@@ -51,8 +59,9 @@ describe('zoneOffsetMs', () => {
   it('handles a zone with no DST and one with a 30-minute shift', () => {
     expect(zoneOffsetMs('Asia/Kolkata', Date.UTC(2026, 0, 15))).toBe(330 * 60 * 1000)
     // Lord Howe moves by 30 minutes.
-    expect(zoneOffsetMs('Australia/Lord_Howe', Date.UTC(2026, 6, 15)))
-      .toBe((10 * 60 + 30) * 60 * 1000)
+    expect(zoneOffsetMs('Australia/Lord_Howe', Date.UTC(2026, 6, 15))).toBe(
+      (10 * 60 + 30) * 60 * 1000
+    )
   })
 })
 
@@ -71,7 +80,7 @@ describe('buildVTimeZone', () => {
     expect(lines).toContain('BEGIN:DAYLIGHT')
     expect(lines).toContain('BEGIN:STANDARD')
     expect(lines[lines.length - 1]).toBe('END:VTIMEZONE')
-    expect(lines.filter(l => l.startsWith('TZOFFSETTO:')).length).toBeGreaterThan(0)
+    expect(lines.filter((l) => l.startsWith('TZOFFSETTO:')).length).toBeGreaterThan(0)
   })
 
   it('emits a yearly rule for a zone with a stable pattern', () => {
@@ -83,9 +92,12 @@ describe('buildVTimeZone', () => {
 
   it('emits a single STANDARD for a zone without DST', () => {
     const lines = buildVTimeZone('Asia/Kolkata', new Date(Date.UTC(2026, 3, 9)))
-    expect(lines.filter(l => l.startsWith('BEGIN:'))).toEqual(['BEGIN:VTIMEZONE', 'BEGIN:STANDARD'])
+    expect(lines.filter((l) => l.startsWith('BEGIN:'))).toEqual([
+      'BEGIN:VTIMEZONE',
+      'BEGIN:STANDARD'
+    ])
     expect(lines).toContain('TZOFFSETTO:+0530')
-    expect(lines.some(l => l.startsWith('RRULE:'))).toBe(false)
+    expect(lines.some((l) => l.startsWith('RRULE:'))).toBe(false)
   })
 
   it('returns nothing for an unusable zone', () => {
@@ -102,7 +114,7 @@ describe('VTIMEZONE round-trip through ical.js', () => {
     'Asia/Kolkata',
     'Australia/Lord_Howe',
     'Pacific/Chatham',
-    'Africa/Casablanca',
+    'Africa/Casablanca'
   ]
 
   for (const zone of zones) {
@@ -128,9 +140,14 @@ describe('VTIMEZONE round-trip through ical.js', () => {
     const before = startInstant(icsFor('Europe/Berlin', '20261020T100000'))
     const after = startInstant(icsFor('Europe/Berlin', '20261027T100000'))
     expect(new Date(before).toISOString()).toBe('2026-10-20T08:00:00.000Z') // UTC+2
-    expect(new Date(after).toISOString()).toBe('2026-10-27T09:00:00.000Z')  // UTC+1
+    expect(new Date(after).toISOString()).toBe('2026-10-27T09:00:00.000Z') // UTC+1
     // Both are 10:00 in the zone, which is the invariant.
-    const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    const fmt = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Berlin',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    })
     expect(fmt.format(new Date(before))).toBe('10:00')
     expect(fmt.format(new Date(after))).toBe('10:00')
   })

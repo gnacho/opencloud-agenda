@@ -15,13 +15,15 @@ function localParts(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-function baseTask(overrides: Partial<CalendarTask> = {}): Omit<CalendarTask, 'calendarHref' | 'etag'> {
+function baseTask(
+  overrides: Partial<CalendarTask> = {}
+): Omit<CalendarTask, 'calendarHref' | 'etag'> {
   return {
     uid: 'task-1',
     title: 'Write report',
     status: 'NEEDS-ACTION',
     percentComplete: 0,
-    ...overrides,
+    ...overrides
   }
 }
 
@@ -45,7 +47,7 @@ describe('parseTasks', () => {
       'PRIORITY:1',
       'DTSTAMP:20260101T000000Z',
       'END:VTODO',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     )
     const [task] = parseTasks(raw, href, 'etag-abc')
     expect(task.uid).toBe('task-1')
@@ -69,7 +71,7 @@ describe('parseTasks', () => {
       'SUMMARY:Plain',
       'DTSTAMP:20260101T000000Z',
       'END:VTODO',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     )
     const [task] = parseTasks(raw, href)
     expect(task.status).toBe('NEEDS-ACTION')
@@ -89,7 +91,7 @@ describe('parseTasks', () => {
       'COMPLETED:20261220T100000Z',
       'DTSTAMP:20260101T000000Z',
       'END:VTODO',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     )
     const [task] = parseTasks(raw, href)
     expect(task.status).toBe('COMPLETED')
@@ -108,7 +110,7 @@ describe('parseTasks', () => {
       'PERCENT-COMPLETE:150',
       'DTSTAMP:20260101T000000Z',
       'END:VTODO',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     )
     const [task] = parseTasks(raw, href)
     expect(task.priority).toBeUndefined()
@@ -130,7 +132,7 @@ describe('parseTasks', () => {
       'SUMMARY:Task',
       'DTSTAMP:20260101T000000Z',
       'END:VTODO',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     )
     const tasks = parseTasks(raw, href)
     expect(tasks).toHaveLength(1)
@@ -170,11 +172,13 @@ describe('buildTaskIcs', () => {
   })
 
   it('writes the completed triplet together (STATUS, COMPLETED, 100%)', () => {
-    const out = lines(baseTask({
-      status: 'COMPLETED',
-      percentComplete: 100,
-      completedAt: new Date('2026-12-20T10:00:00Z'),
-    }))
+    const out = lines(
+      baseTask({
+        status: 'COMPLETED',
+        percentComplete: 100,
+        completedAt: new Date('2026-12-20T10:00:00Z')
+      })
+    )
     expect(out).toContain('STATUS:COMPLETED')
     expect(out).toContain('PERCENT-COMPLETE:100')
     expect(out).toContain('COMPLETED:20261220T100000Z')
@@ -210,7 +214,7 @@ describe('mergeTaskIcs', () => {
     'DESCRIPTION:Remind me',
     'END:VALARM',
     'END:VTODO',
-    'END:VCALENDAR',
+    'END:VCALENDAR'
   )
 
   it('keeps alarms and foreign properties when the title changes', () => {
@@ -225,7 +229,10 @@ describe('mergeTaskIcs', () => {
   })
 
   it('removes only the optional properties the model cleared', () => {
-    const merged = mergeTaskIcs(STORED, baseTask({ description: undefined, priority: undefined, due: undefined }))
+    const merged = mergeTaskIcs(
+      STORED,
+      baseTask({ description: undefined, priority: undefined, due: undefined })
+    )
     const vtodo = new ICAL.Component(ICAL.parse(merged)).getFirstSubcomponent('vtodo')!
     expect(vtodo.getFirstProperty('description')).toBeNull()
     expect(vtodo.getFirstProperty('priority')).toBeNull()
@@ -234,11 +241,14 @@ describe('mergeTaskIcs', () => {
   })
 
   it('completing writes the consistent triplet', () => {
-    const merged = mergeTaskIcs(STORED, baseTask({
-      status: 'COMPLETED',
-      percentComplete: 100,
-      completedAt: new Date('2026-12-20T10:00:00Z'),
-    }))
+    const merged = mergeTaskIcs(
+      STORED,
+      baseTask({
+        status: 'COMPLETED',
+        percentComplete: 100,
+        completedAt: new Date('2026-12-20T10:00:00Z')
+      })
+    )
     expect(merged).toContain('STATUS:COMPLETED')
     expect(merged).toContain('PERCENT-COMPLETE:100')
     expect(merged).toContain('COMPLETED:20261220T100000Z')
@@ -262,7 +272,7 @@ describe('mergeTaskIcs', () => {
       'COMPLETED:20261220T100000Z',
       'DTSTAMP:20260101T000000Z',
       'END:VTODO',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     )
     const merged = mergeTaskIcs(done, baseTask({ status: 'NEEDS-ACTION', percentComplete: 0 }))
     expect(merged).toContain('STATUS:NEEDS-ACTION')
@@ -296,7 +306,7 @@ describe('task round-trip', () => {
       'PRIORITY:5',
       'DTSTAMP:20260101T000000Z',
       'END:VTODO',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     )
     const parsed = parseTasks(raw, href)
     expect(parsed).toHaveLength(1)

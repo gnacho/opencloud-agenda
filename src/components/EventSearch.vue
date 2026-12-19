@@ -15,7 +15,12 @@
       <p class="search-status" role="status">{{ status }}</p>
 
       <p v-if="failed.length" class="search-failed">
-        {{ t('These calendars could not be searched: %{names}').replace('%{names}', failed.join(', ')) }}
+        {{
+          t('These calendars could not be searched: %{names}').replace(
+            '%{names}',
+            failed.join(', ')
+          )
+        }}
       </p>
 
       <ul v-if="results.length" class="result-list">
@@ -39,7 +44,10 @@ import type { CalendarEvent } from '@/services/caldav'
 
 const props = defineProps<{
   /** Runs the query. Injected so this component knows nothing about CalDAV. */
-  search: (query: string, signal?: AbortSignal) => Promise<{ events: CalendarEvent[]; failed: string[] }>
+  search: (
+    query: string,
+    signal?: AbortSignal
+  ) => Promise<{ events: CalendarEvent[]; failed: string[] }>
 }>()
 
 defineEmits<{ (e: 'select', event: CalendarEvent): void }>()

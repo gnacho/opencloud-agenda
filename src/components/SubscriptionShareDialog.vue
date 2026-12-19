@@ -1,24 +1,30 @@
 <template>
   <div class="dialog-overlay" @click.self="$emit('close')">
-    <div ref="dialogEl" class="dialog" role="dialog" aria-modal="true" :aria-label="subscription.name">
+    <div
+      ref="dialogEl"
+      class="dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="subscription.name"
+    >
       <h2>{{ subscription.name }}</h2>
       <p class="hint">{{ t('Scan this code to add the calendar on another device.') }}</p>
 
       <div class="scheme-switch" role="group">
-        <button
-          :class="{ active: scheme === 'webcal' }"
-          @click="scheme = 'webcal'"
-        >webcal://</button>
-        <button
-          :class="{ active: scheme === 'https' }"
-          @click="scheme = 'https'"
-        >https://</button>
+        <button :class="{ active: scheme === 'webcal' }" @click="scheme = 'webcal'">
+          webcal://
+        </button>
+        <button :class="{ active: scheme === 'https' }" @click="scheme = 'https'">https://</button>
       </div>
 
       <p class="hint">
-        {{ scheme === 'webcal'
-          ? t('Opens directly in a calendar app. Switch to https if your scanner ignores the link.')
-          : t('A plain web link - your browser will show the raw calendar file.') }}
+        {{
+          scheme === 'webcal'
+            ? t(
+                'Opens directly in a calendar app. Switch to https if your scanner ignores the link.'
+              )
+            : t('A plain web link - your browser will show the raw calendar file.')
+        }}
       </p>
 
       <!-- Deliberately black on white in both themes: a QR tinted to match dark
@@ -97,9 +103,9 @@ function renderQr() {
       // URL ever pushes the code to a higher version.
       size: 240,
       fill: '#000000',
-      background: '#ffffff',
+      background: '#ffffff'
     },
-    qrCanvas.value,
+    qrCanvas.value
   )
 }
 
@@ -255,5 +261,4 @@ button.primary:hover {
   opacity: 0.9;
   background: var(--oc-role-primary, #0082c9);
 }
-
 </style>

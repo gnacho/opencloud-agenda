@@ -3,8 +3,17 @@
     <aside class="sidebar">
       <div class="sidebar-header">
         <span class="sidebar-title">{{ t('Tasks') }}</span>
-        <button class="btn-reload" :class="{ spinning: busy }" :title="t('Refresh')" @click="reload">↻</button>
-        <button class="btn-new-event" :disabled="!activeTaskCalendarHref" @click="openNewTask()">{{ t('+ New') }}</button>
+        <button
+          class="btn-reload"
+          :class="{ spinning: busy }"
+          :title="t('Refresh')"
+          @click="reload"
+        >
+          ↻
+        </button>
+        <button class="btn-new-event" :disabled="!activeTaskCalendarHref" @click="openNewTask()">
+          {{ t('+ New') }}
+        </button>
       </div>
 
       <ViewSwitcher active="tasks" />
@@ -36,21 +45,38 @@
     <main class="tasks-main">
       <p v-if="failure" class="failure" role="alert">
         {{ failure }}
-        <button type="button" class="failure-dismiss" :title="t('Close')" @click="failure = null">×</button>
+        <button type="button" class="failure-dismiss" :title="t('Close')" @click="failure = null">
+          ×
+        </button>
       </p>
-      <div v-if="tasksLoading && !tasks.length" class="loading-overlay" role="progressbar" :aria-label="t('Loading…')">
+      <div
+        v-if="tasksLoading && !tasks.length"
+        class="loading-overlay"
+        role="progressbar"
+        :aria-label="t('Loading…')"
+      >
         <div class="spinner" />
       </div>
 
-      <p v-if="!taskCalendars.length && !tasksLoading" class="empty-state">{{ t('No task calendars') }}</p>
-      <p v-else-if="!tasksLoading && !visibleTasks.length" class="empty-state">{{ t('No tasks') }}</p>
+      <p v-if="!taskCalendars.length && !tasksLoading" class="empty-state">
+        {{ t('No task calendars') }}
+      </p>
+      <p v-else-if="!tasksLoading && !visibleTasks.length" class="empty-state">
+        {{ t('No tasks') }}
+      </p>
 
       <ul v-else class="task-list">
-        <li v-for="task in visibleTasks" :key="task.uid" :class="{ done: task.status === 'COMPLETED' }">
+        <li
+          v-for="task in visibleTasks"
+          :key="task.uid"
+          :class="{ done: task.status === 'COMPLETED' }"
+        >
           <input
             type="checkbox"
             :checked="task.status === 'COMPLETED'"
-            :title="task.status === 'COMPLETED' ? t('Mark as not completed') : t('Mark as completed')"
+            :title="
+              task.status === 'COMPLETED' ? t('Mark as not completed') : t('Mark as completed')
+            "
             @change="onToggle(task)"
           />
           <span class="task-title">{{ task.title }}</span>
@@ -66,7 +92,7 @@
       v-if="dialogOpen"
       :task="editingTask"
       :calendars="taskCalendars"
-      :activeCalendarHref="activeTaskCalendarHref"
+      :active-calendar-href="activeTaskCalendarHref"
       :saving="saving"
       @save="handleCreate"
       @update="handleUpdate"
@@ -101,7 +127,7 @@ const {
   createTask,
   updateTask,
   toggleTaskCompletion,
-  deleteTask,
+  deleteTask
 } = useCalendar()
 
 const busy = computed(() => loading.value || tasksLoading.value)
@@ -128,7 +154,11 @@ const visibleTasks = computed(() => {
 })
 
 function formatDue(d: Date): string {
-  return new Intl.DateTimeFormat(localeTag(), { day: 'numeric', month: 'short', year: 'numeric' }).format(d)
+  return new Intl.DateTimeFormat(localeTag(), {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+  }).format(d)
 }
 
 function priorityLabel(p: number): string {
@@ -165,7 +195,7 @@ function openEditTask(task: CalendarTask) {
 }
 
 async function handleCreate(
-  partial: Omit<CalendarTask, 'uid' | 'calendarHref' | 'etag'> & { calendarHref: string },
+  partial: Omit<CalendarTask, 'uid' | 'calendarHref' | 'etag'> & { calendarHref: string }
 ) {
   failure.value = null
   saving.value = true
@@ -403,7 +433,9 @@ watch(calendars, () => {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-state {

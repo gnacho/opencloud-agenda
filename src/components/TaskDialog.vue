@@ -41,10 +41,14 @@
       </label>
 
       <div class="actions">
-        <button v-if="!isNew" class="danger" :disabled="saving" @click="handleDelete">{{ t('Delete') }}</button>
+        <button v-if="!isNew" class="danger" :disabled="saving" @click="handleDelete">
+          {{ t('Delete') }}
+        </button>
         <span class="spacer" />
         <button :disabled="saving" @click="$emit('close')">{{ t('Cancel') }}</button>
-        <button class="primary" :disabled="saving" @click="handleSave">{{ saving ? t('Saving…') : t('Save') }}</button>
+        <button class="primary" :disabled="saving" @click="handleSave">
+          {{ saving ? t('Saving…') : t('Save') }}
+        </button>
       </div>
 
       <p v-if="saveError" class="error-msg">{{ saveError }}</p>
@@ -68,7 +72,10 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'save', task: Omit<CalendarTask, 'uid' | 'calendarHref' | 'etag'> & { calendarHref: string }): void
+  (
+    e: 'save',
+    task: Omit<CalendarTask, 'uid' | 'calendarHref' | 'etag'> & { calendarHref: string }
+  ): void
   (e: 'update', task: CalendarTask): void
   (e: 'delete', task: CalendarTask): void
   (e: 'close'): void
@@ -93,7 +100,8 @@ const form = reactive({
   description: props.task?.description ?? '',
   due: props.task?.due ? toLocalDateString(props.task.due) : '',
   priority: bucketPriority(props.task?.priority),
-  calendarHref: props.task?.calendarHref ?? props.activeCalendarHref ?? props.calendars[0]?.href ?? '',
+  calendarHref:
+    props.task?.calendarHref ?? props.activeCalendarHref ?? props.calendars[0]?.href ?? ''
 })
 
 const saveError = ref<string | null>(null)
@@ -107,8 +115,14 @@ function parseDue(): Date | undefined {
 
 function validate(): boolean {
   saveError.value = null
-  if (!form.title.trim()) { saveError.value = t('Title is required.'); return false }
-  if (isNew.value && !form.calendarHref) { saveError.value = t('Please select a calendar.'); return false }
+  if (!form.title.trim()) {
+    saveError.value = t('Title is required.')
+    return false
+  }
+  if (isNew.value && !form.calendarHref) {
+    saveError.value = t('Please select a calendar.')
+    return false
+  }
   return true
 }
 
@@ -118,10 +132,15 @@ function handleSave() {
     title: form.title.trim(),
     description: form.description || undefined,
     due: parseDue(),
-    priority: form.priority ? form.priority : undefined,
+    priority: form.priority ? form.priority : undefined
   }
   if (isNew.value) {
-    emit('save', { ...fields, status: 'NEEDS-ACTION', percentComplete: 0, calendarHref: form.calendarHref })
+    emit('save', {
+      ...fields,
+      status: 'NEEDS-ACTION',
+      percentComplete: 0,
+      calendarHref: form.calendarHref
+    })
     return
   }
   emit('update', { ...props.task!, ...fields })

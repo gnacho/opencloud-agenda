@@ -45,6 +45,6 @@ export function normalizeSubscriptionUrl(raw: string): string | null {
 export function canonicalFeedUrl(url: string): string {
   return url.replace(
     /^(https?:\/\/)www\.google\.com\/calendar\/ical\//i,
-    '$1calendar.google.com/calendar/ical/',
+    '$1calendar.google.com/calendar/ical/'
   )
 }

@@ -30,7 +30,7 @@ function withAlarm(...alarmLines: string[]): string {
     'SUMMARY:With reminder',
     ...body,
     'END:VEVENT',
-    'END:VCALENDAR',
+    'END:VCALENDAR'
   )
 }
 
@@ -40,14 +40,16 @@ function alarmsOf(icsText: string): ICAL.Component[] {
 }
 
 // 09:00 Berlin on 6 Apr 2026 (no DST at play for the fixtures).
-function baseEvent(overrides: Partial<CalendarEvent> = {}): Omit<CalendarEvent, 'calendarHref' | 'etag'> {
+function baseEvent(
+  overrides: Partial<CalendarEvent> = {}
+): Omit<CalendarEvent, 'calendarHref' | 'etag'> {
   return {
     uid: 'evt-1',
     title: 'With reminder',
     start: new Date(Date.UTC(2026, 3, 6, 7, 0)),
     end: new Date(Date.UTC(2026, 3, 6, 8, 0)),
     allDay: false,
-    ...overrides,
+    ...overrides
   }
 }
 
@@ -56,7 +58,7 @@ describe('reading VALARM reminders (parseEvents)', () => {
     ['TRIGGER:-PT10M', 10],
     ['TRIGGER:-PT1H', 60],
     ['TRIGGER:-P1D', 1440],
-    ['TRIGGER:PT0S', 0],
+    ['TRIGGER:PT0S', 0]
   ])('maps %s to %i minutes before start', (trigger, minutes) => {
     const [event] = parseEvents(withAlarm('ACTION:DISPLAY', trigger), href)
     expect(event.reminderMinutes).toBe(minutes)
@@ -64,7 +66,10 @@ describe('reading VALARM reminders (parseEvents)', () => {
   })
 
   it('leaves an absolute trigger (VALUE=DATE-TIME) unmodelled', () => {
-    const [event] = parseEvents(withAlarm('ACTION:DISPLAY', 'TRIGGER;VALUE=DATE-TIME:20260406T090000Z'), href)
+    const [event] = parseEvents(
+      withAlarm('ACTION:DISPLAY', 'TRIGGER;VALUE=DATE-TIME:20260406T090000Z'),
+      href
+    )
     expect(event.reminderMinutes).toBeUndefined()
     expect(event.foreignAlarm).toBe(true)
   })
@@ -139,7 +144,10 @@ describe('mergeIcs reminder handling', () => {
   })
 
   it('changes the preset without duplicating the alarm', () => {
-    const merged = mergeIcs(withAlarm('ACTION:DISPLAY', 'TRIGGER:-PT10M'), baseEvent({ reminderMinutes: 60 }))
+    const merged = mergeIcs(
+      withAlarm('ACTION:DISPLAY', 'TRIGGER:-PT10M'),
+      baseEvent({ reminderMinutes: 60 })
+    )
     const alarms = alarmsOf(merged)
     expect(alarms).toHaveLength(1)
     expect(String(alarms[0].getFirstPropertyValue('trigger'))).toBe('-PT1H')
@@ -148,7 +156,7 @@ describe('mergeIcs reminder handling', () => {
   it('keeps the alarm DESCRIPTION when the preset is unchanged', () => {
     const merged = mergeIcs(
       withAlarm('ACTION:DISPLAY', 'TRIGGER:-PT10M', 'DESCRIPTION:Recordatorio'),
-      baseEvent({ reminderMinutes: 10 }),
+      baseEvent({ reminderMinutes: 10 })
     )
     const alarms = alarmsOf(merged)
     expect(alarms).toHaveLength(1)
@@ -164,7 +172,7 @@ describe('mergeIcs reminder handling', () => {
       start: parsed.start,
       end: parsed.end,
       allDay: parsed.allDay,
-      reminderMinutes: parsed.reminderMinutes,
+      reminderMinutes: parsed.reminderMinutes
     })
     expect(rebuilt).toContain('TRIGGER:-PT1H')
     const [again] = parseEvents(rebuilt, href)

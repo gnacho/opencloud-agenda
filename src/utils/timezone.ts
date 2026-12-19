@@ -14,7 +14,6 @@
 // a single yearly RRULE is emitted, so the definition does not expire.
 
 const MINUTE_MS = 60_000
-const DAY_MS = 24 * 60 * 60 * 1000
 
 /** Years of transitions written when a zone has no stable yearly pattern. */
 const YEARS_BACK = 2
@@ -59,13 +58,17 @@ export function zoneOffsetMs(zone: string, at: number): number {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    second: '2-digit',
+    second: '2-digit'
   }).formatToParts(new Date(whole))
   const f: Record<string, string> = {}
   for (const part of parts) f[part.type] = part.value
   const asUtc = Date.UTC(
-    Number(f.year), Number(f.month) - 1, Number(f.day),
-    Number(f.hour), Number(f.minute), Number(f.second),
+    Number(f.year),
+    Number(f.month) - 1,
+    Number(f.day),
+    Number(f.hour),
+    Number(f.minute),
+    Number(f.second)
   )
   return asUtc - whole
 }
@@ -74,8 +77,10 @@ export function zoneOffsetMs(zone: string, at: number): number {
 export function wallClockStamp(shiftedMs: number): string {
   const d = new Date(shiftedMs)
   const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}` +
+  return (
+    `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}` +
     `T${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`
+  )
 }
 
 /** Wall-clock local time in `zone` at `at`, as a compact iCalendar stamp. */
@@ -92,7 +97,11 @@ function formatOffset(ms: number): string {
 // First instant of the month where the offset differs from the one at the start
 // of that month, to the minute. Sampled monthly: every tzdata change happens on
 // a minute boundary, and no zone changes offset twice in a month.
-function transitionInMonth(zone: string, monthStart: number, nextMonthStart: number): ZoneTransition | null {
+function transitionInMonth(
+  zone: string,
+  monthStart: number,
+  nextMonthStart: number
+): ZoneTransition | null {
   const fromOffsetMs = zoneOffsetMs(zone, monthStart)
   if (zoneOffsetMs(zone, nextMonthStart) === fromOffsetMs) return null
 
@@ -141,7 +150,9 @@ interface ZoneRule {
 function byDayCandidates(atUtc: number, offsetMs: number): string[] {
   const local = new Date(atUtc + offsetMs)
   const day = local.getUTCDate()
-  const daysInMonth = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 0)).getUTCDate()
+  const daysInMonth = new Date(
+    Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 0)
+  ).getUTCDate()
   const weekday = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][local.getUTCDay()]
   const fromStart = Math.ceil(day / 7)
   const fromEnd = -Math.ceil((daysInMonth - day + 1) / 7)
@@ -167,13 +178,19 @@ function buildRules(zone: string, transitions: ZoneTransition[]): ZoneRule[] {
       return {
         month: local.getUTCMonth() + 1,
         time: local.toISOString().slice(11, 19).replace(/:/g, ''),
-        byDays: byDayCandidates(t.atUtc, t.fromOffsetMs),
+        byDays: byDayCandidates(t.atUtc, t.fromOffsetMs)
       }
     })
     const [first] = shape
     // A yearly rule needs the same month, time and weekday slot every year.
-    const stable = group.length >= 2 && shape.every((s) =>
-      s.month === first.month && s.time === first.time && s.byDays.some((d) => first.byDays.includes(d)))
+    const stable =
+      group.length >= 2 &&
+      shape.every(
+        (s) =>
+          s.month === first.month &&
+          s.time === first.time &&
+          s.byDays.some((d) => first.byDays.includes(d))
+      )
     const sharedByDay = stable
       ? first.byDays.find((d) => shape.every((s) => s.byDays.includes(d)))
       : undefined
@@ -185,7 +202,7 @@ function buildRules(zone: string, transitions: ZoneTransition[]): ZoneRule[] {
         fromOffsetMs: group[0].fromOffsetMs,
         toOffsetMs: group[0].toOffsetMs,
         dtstart: wallClockStamp(group[0].atUtc + group[0].fromOffsetMs),
-        isDaylight: group[0].toOffsetMs > group[0].fromOffsetMs,
+        isDaylight: group[0].toOffsetMs > group[0].fromOffsetMs
       })
     } else {
       // Irregular zone: spell out the transitions we know about.
@@ -196,7 +213,7 @@ function buildRules(zone: string, transitions: ZoneTransition[]): ZoneRule[] {
           fromOffsetMs: t.fromOffsetMs,
           toOffsetMs: t.toOffsetMs,
           dtstart: wallClockStamp(t.atUtc + t.fromOffsetMs),
-          isDaylight: t.toOffsetMs > t.fromOffsetMs,
+          isDaylight: t.toOffsetMs > t.fromOffsetMs
         })
       }
     }
@@ -211,7 +228,11 @@ export function buildVTimeZone(zone: string, now: Date = new Date()): string[] {
   let offset: number
   try {
     offset = zoneOffsetMs(zone, now.getTime())
-    transitions = zoneTransitions(zone, now.getUTCFullYear() - YEARS_BACK, now.getUTCFullYear() + YEARS_FORWARD)
+    transitions = zoneTransitions(
+      zone,
+      now.getUTCFullYear() - YEARS_BACK,
+      now.getUTCFullYear() + YEARS_FORWARD
+    )
   } catch {
     return []
   }
@@ -225,7 +246,7 @@ export function buildVTimeZone(zone: string, now: Date = new Date()): string[] {
       `TZOFFSETFROM:${formatOffset(offset)}`,
       `TZOFFSETTO:${formatOffset(offset)}`,
       'DTSTART:19700101T000000',
-      'END:STANDARD',
+      'END:STANDARD'
     )
   } else {
     for (const rule of buildRules(zone, transitions)) {
@@ -233,7 +254,7 @@ export function buildVTimeZone(zone: string, now: Date = new Date()): string[] {
         `BEGIN:${rule.isDaylight ? 'DAYLIGHT' : 'STANDARD'}`,
         `TZOFFSETFROM:${formatOffset(rule.fromOffsetMs)}`,
         `TZOFFSETTO:${formatOffset(rule.toOffsetMs)}`,
-        `DTSTART:${rule.dtstart}`,
+        `DTSTART:${rule.dtstart}`
       )
       if (rule.byMonth > 0) {
         lines.push(`RRULE:FREQ=YEARLY;BYMONTH=${rule.byMonth};BYDAY=${rule.byDay}`)

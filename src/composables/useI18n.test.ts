@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, it, expect, afterEach } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,7 +21,7 @@ function withGettext(language: string) {
     setup() {
       i18n = useI18n()
       return () => null
-    },
+    }
   })
 
   const app = createApp(probe)

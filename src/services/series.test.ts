@@ -1,41 +1,83 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { patchSeriesIcs, excludeOccurrenceIcs, truncateSeriesIcs, overrideInstanceIcs, splitSeriesIcs, parseEvents, CalDavClient } from './caldav'
+import {
+  patchSeriesIcs,
+  excludeOccurrenceIcs,
+  truncateSeriesIcs,
+  overrideInstanceIcs,
+  splitSeriesIcs,
+  parseEvents,
+  CalDavClient
+} from './caldav'
 
 // Regression tests for editing and deleting inside a recurring series
 // (review 2026-12). Each one failed before the fix.
 
 const VTZ = [
-  'BEGIN:VTIMEZONE', 'TZID:Europe/Madrid',
-  'BEGIN:STANDARD', 'DTSTART:19701025T030000', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100',
-  'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU', 'END:STANDARD',
-  'BEGIN:DAYLIGHT', 'DTSTART:19700329T020000', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0200',
-  'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU', 'END:DAYLIGHT',
-  'END:VTIMEZONE',
+  'BEGIN:VTIMEZONE',
+  'TZID:Europe/Madrid',
+  'BEGIN:STANDARD',
+  'DTSTART:19701025T030000',
+  'TZOFFSETFROM:+0200',
+  'TZOFFSETTO:+0100',
+  'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU',
+  'END:STANDARD',
+  'BEGIN:DAYLIGHT',
+  'DTSTART:19700329T020000',
+  'TZOFFSETFROM:+0100',
+  'TZOFFSETTO:+0200',
+  'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU',
+  'END:DAYLIGHT',
+  'END:VTIMEZONE'
 ]
 
 // Weekly on Mondays 10:00 Madrid from 5 Jan 2026, 12 Jan deleted, 19 Jan moved to 16:00.
 const SERIES = [
-  'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:x', ...VTZ,
-  'BEGIN:VEVENT', 'UID:s1', 'DTSTAMP:20260101T000000Z',
-  'DTSTART;TZID=Europe/Madrid:20260105T100000', 'DTEND;TZID=Europe/Madrid:20260105T110000',
-  'RRULE:FREQ=WEEKLY;COUNT=6', 'EXDATE;TZID=Europe/Madrid:20260112T100000',
-  'SUMMARY:Reunion', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT10M', 'END:VALARM', 'END:VEVENT',
-  'BEGIN:VEVENT', 'UID:s1', 'DTSTAMP:20260101T000000Z', 'RECURRENCE-ID;TZID=Europe/Madrid:20260119T100000',
-  'DTSTART;TZID=Europe/Madrid:20260119T160000', 'DTEND;TZID=Europe/Madrid:20260119T170000',
-  'SUMMARY:Reunion movida', 'END:VEVENT',
-  'END:VCALENDAR', '',
+  'BEGIN:VCALENDAR',
+  'VERSION:2.0',
+  'PRODID:x',
+  ...VTZ,
+  'BEGIN:VEVENT',
+  'UID:s1',
+  'DTSTAMP:20260101T000000Z',
+  'DTSTART;TZID=Europe/Madrid:20260105T100000',
+  'DTEND;TZID=Europe/Madrid:20260105T110000',
+  'RRULE:FREQ=WEEKLY;COUNT=6',
+  'EXDATE;TZID=Europe/Madrid:20260112T100000',
+  'SUMMARY:Reunion',
+  'BEGIN:VALARM',
+  'ACTION:DISPLAY',
+  'TRIGGER:-PT10M',
+  'END:VALARM',
+  'END:VEVENT',
+  'BEGIN:VEVENT',
+  'UID:s1',
+  'DTSTAMP:20260101T000000Z',
+  'RECURRENCE-ID;TZID=Europe/Madrid:20260119T100000',
+  'DTSTART;TZID=Europe/Madrid:20260119T160000',
+  'DTEND;TZID=Europe/Madrid:20260119T170000',
+  'SUMMARY:Reunion movida',
+  'END:VEVENT',
+  'END:VCALENDAR',
+  ''
 ].join('\r\n')
 
 const lines = (ics: string, re: RegExp) => ics.split('\r\n').filter((l) => re.test(l))
 const starts = (ics: string) =>
-  parseEvents(ics, 'h').map((e) => e.start.toISOString()).sort()
+  parseEvents(ics, 'h')
+    .map((e) => e.start.toISOString())
+    .sort()
 
 describe('patchSeriesIcs', () => {
   // The occurrence of 2 Feb as the app loaded it: 10:00 Madrid = 09:00Z.
   const occ = { start: new Date('2026-02-02T09:00:00Z'), end: new Date('2026-02-02T10:00:00Z') }
 
   it('renaming from a later occurrence keeps the start of the series', () => {
-    const out = patchSeriesIcs(SERIES, 's1', { title: 'Renombrada', ...occ, allDay: false, rrule: 'FREQ=WEEKLY;COUNT=6' }, occ.start)
+    const out = patchSeriesIcs(
+      SERIES,
+      's1',
+      { title: 'Renombrada', ...occ, allDay: false, rrule: 'FREQ=WEEKLY;COUNT=6' },
+      occ.start
+    )
     expect(lines(out, /^DTSTART;TZID/)[0]).toBe('DTSTART;TZID=Europe/Madrid:20260105T100000')
     expect(starts(out)).toEqual(starts(SERIES)) // same instances, nothing lost
     expect(out).toContain('SUMMARY:Renombrada')
@@ -44,11 +86,18 @@ describe('patchSeriesIcs', () => {
 
   it('moving one occurrence by an hour moves the series, exceptions included', () => {
     const moved = { start: new Date('2026-02-02T10:00:00Z'), end: new Date('2026-02-02T11:00:00Z') }
-    const out = patchSeriesIcs(SERIES, 's1', { title: 'Reunion', ...moved, allDay: false, rrule: 'FREQ=WEEKLY;COUNT=6' }, occ.start)
+    const out = patchSeriesIcs(
+      SERIES,
+      's1',
+      { title: 'Reunion', ...moved, allDay: false, rrule: 'FREQ=WEEKLY;COUNT=6' },
+      occ.start
+    )
     expect(lines(out, /^DTSTART;TZID/)[0]).toBe('DTSTART;TZID=Europe/Madrid:20260105T110000')
     expect(lines(out, /^DTEND;TZID/)[0]).toBe('DTEND;TZID=Europe/Madrid:20260105T120000')
     expect(lines(out, /^EXDATE/)).toEqual(['EXDATE;TZID=Europe/Madrid:20260112T110000'])
-    expect(lines(out, /^RECURRENCE-ID/)).toEqual(['RECURRENCE-ID;TZID=Europe/Madrid:20260119T110000'])
+    expect(lines(out, /^RECURRENCE-ID/)).toEqual([
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260119T110000'
+    ])
     // 12 Jan stays deleted and 19 Jan keeps its own time.
     const s = starts(out)
     expect(s).not.toContain('2026-01-12T10:00:00.000Z')
@@ -100,7 +149,7 @@ describe('truncateSeriesIcs', () => {
   it('removes RDATEs after the cut instead of reintroducing them', () => {
     const withRdate = SERIES.replace(
       'RRULE:FREQ=WEEKLY;COUNT=6',
-      'RRULE:FREQ=WEEKLY;COUNT=6\r\nRDATE;TZID=Europe/Madrid:20260220T100000\r\nRDATE;TZID=Europe/Madrid:20260115T100000',
+      'RRULE:FREQ=WEEKLY;COUNT=6\r\nRDATE;TZID=Europe/Madrid:20260220T100000\r\nRDATE;TZID=Europe/Madrid:20260115T100000'
     )
     const out = truncateSeriesIcs(withRdate, 's1', rid)!
     const rdates = lines(out, /^RDATE/)
@@ -114,10 +163,19 @@ describe('truncateSeriesIcs', () => {
 
   it('writes a DATE UNTIL for an all-day series', () => {
     const allDay = [
-      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:x',
-      'BEGIN:VEVENT', 'UID:ad', 'DTSTAMP:20260101T000000Z',
-      'DTSTART;VALUE=DATE:20260105', 'DTEND;VALUE=DATE:20260106', 'RRULE:FREQ=WEEKLY;COUNT=4',
-      'SUMMARY:Semana', 'END:VEVENT', 'END:VCALENDAR', '',
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:ad',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260105',
+      'DTEND;VALUE=DATE:20260106',
+      'RRULE:FREQ=WEEKLY;COUNT=4',
+      'SUMMARY:Semana',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
     ].join('\r\n')
     const out = truncateSeriesIcs(allDay, 'ad', new Date(2026, 0, 19))!
     expect(lines(out, /^RRULE:FREQ=WEEKLY/)).toEqual(['RRULE:FREQ=WEEKLY;UNTIL=20260118'])
@@ -131,8 +189,11 @@ describe('overrideInstanceIcs', () => {
 
   it('edits one event without touching the series', () => {
     const out = overrideInstanceIcs(SERIES, 's1', jan26, {
-      title: 'Solo esta', start: new Date('2026-01-26T11:00:00Z'), end: new Date('2026-01-26T12:00:00Z'),
-      allDay: false, description: 'nota',
+      title: 'Solo esta',
+      start: new Date('2026-01-26T11:00:00Z'),
+      end: new Date('2026-01-26T12:00:00Z'),
+      allDay: false,
+      description: 'nota'
     })
     expect(lines(out, /^DTSTART;TZID=Europe\/Madrid:20260105T100000/)).toHaveLength(1) // master intact
     expect(lines(out, /^RRULE:FREQ=WEEKLY;COUNT=6/)).toHaveLength(1)
@@ -140,7 +201,7 @@ describe('overrideInstanceIcs', () => {
     // The 19 Jan override the fixture already had is still there.
     expect(rids).toEqual([
       'RECURRENCE-ID;TZID=Europe/Madrid:20260119T100000',
-      'RECURRENCE-ID;TZID=Europe/Madrid:20260126T100000',
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260126T100000'
     ])
     const occurrences = parseEvents(out, 'h')
     const edited = occurrences.find((e) => e.title === 'Solo esta')!
@@ -155,8 +216,10 @@ describe('overrideInstanceIcs', () => {
   it('replaces the override that already existed for that event', () => {
     const jan19 = new Date('2026-01-19T09:00:00Z')
     const out = overrideInstanceIcs(SERIES, 's1', jan19, {
-      title: 'Movida otra vez', start: new Date('2026-01-19T12:00:00Z'), end: new Date('2026-01-19T13:00:00Z'),
-      allDay: false,
+      title: 'Movida otra vez',
+      start: new Date('2026-01-19T12:00:00Z'),
+      end: new Date('2026-01-19T13:00:00Z'),
+      allDay: false
     })
     expect(lines(out, /^RECURRENCE-ID/)).toHaveLength(1)
     const edited = parseEvents(out, 'h').filter((e) => e.title === 'Movida otra vez')
@@ -169,20 +232,32 @@ describe('splitSeriesIcs', () => {
   const jan26 = new Date('2026-01-26T09:00:00Z')
 
   it('keeps the past in the original object and starts a new series at the edit', () => {
-    const { truncated, created } = splitSeriesIcs(SERIES, 's1', jan26, {
-      title: 'Desde aqui', start: new Date('2026-01-26T11:00:00Z'), end: new Date('2026-01-26T12:00:00Z'),
-      allDay: false,
-    }, 'new-uid')
+    const { truncated, created } = splitSeriesIcs(
+      SERIES,
+      's1',
+      jan26,
+      {
+        title: 'Desde aqui',
+        start: new Date('2026-01-26T11:00:00Z'),
+        end: new Date('2026-01-26T12:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
     expect(truncated).not.toBeNull()
     expect(created).not.toBeNull()
     // The old object ends before the 26th.
-    expect(lines(truncated!, /^RRULE:FREQ=WEEKLY/)).toEqual(['RRULE:FREQ=WEEKLY;UNTIL=20260126T085959Z'])
+    expect(lines(truncated!, /^RRULE:FREQ=WEEKLY/)).toEqual([
+      'RRULE:FREQ=WEEKLY;UNTIL=20260126T085959Z'
+    ])
     expect(starts(truncated!)).not.toContain('2026-01-26T09:00:00.000Z')
     // The new one starts at the edited time and keeps the remaining 3 events.
     expect(created).toContain('UID:new-uid')
     expect(lines(created!, /^RRULE:FREQ=WEEKLY/)).toEqual(['RRULE:FREQ=WEEKLY;COUNT=3'])
     expect(starts(created!)).toEqual([
-      '2026-01-26T11:00:00.000Z', '2026-02-02T11:00:00.000Z', '2026-02-09T11:00:00.000Z',
+      '2026-01-26T11:00:00.000Z',
+      '2026-02-02T11:00:00.000Z',
+      '2026-02-09T11:00:00.000Z'
     ])
     expect(starts(created!)).not.toContain('2026-05-04T11:00:00.000Z')
   })
@@ -190,27 +265,55 @@ describe('splitSeriesIcs', () => {
   it('leaves the overrides before the cut behind and carries the ones after it', () => {
     const withLater = SERIES.replace(
       'END:VCALENDAR',
-      ['BEGIN:VEVENT', 'UID:s1', 'DTSTAMP:20260101T000000Z',
-       'RECURRENCE-ID;TZID=Europe/Madrid:20260202T100000',
-       'DTSTART;TZID=Europe/Madrid:20260202T160000', 'DTEND;TZID=Europe/Madrid:20260202T170000',
-       'SUMMARY:Tarde', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'),
+      [
+        'BEGIN:VEVENT',
+        'UID:s1',
+        'DTSTAMP:20260101T000000Z',
+        'RECURRENCE-ID;TZID=Europe/Madrid:20260202T100000',
+        'DTSTART;TZID=Europe/Madrid:20260202T160000',
+        'DTEND;TZID=Europe/Madrid:20260202T170000',
+        'SUMMARY:Tarde',
+        'END:VEVENT',
+        'END:VCALENDAR'
+      ].join('\r\n')
     )
     const jan26 = new Date('2026-01-26T09:00:00Z')
-    const { truncated, created } = splitSeriesIcs(withLater, 's1', jan26, {
-      title: 'Reunion', start: jan26, end: new Date('2026-01-26T10:00:00Z'), allDay: false,
-    }, 'new-uid')
-    expect(lines(truncated!, /^RECURRENCE-ID/)).toEqual(['RECURRENCE-ID;TZID=Europe/Madrid:20260119T100000'])
+    const { truncated, created } = splitSeriesIcs(
+      withLater,
+      's1',
+      jan26,
+      {
+        title: 'Reunion',
+        start: jan26,
+        end: new Date('2026-01-26T10:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
+    expect(lines(truncated!, /^RECURRENCE-ID/)).toEqual([
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260119T100000'
+    ])
     // The later exception keeps its own time and only its slot moves with the series.
-    expect(lines(created!, /^RECURRENCE-ID/)).toEqual(['RECURRENCE-ID;TZID=Europe/Madrid:20260202T100000'])
+    expect(lines(created!, /^RECURRENCE-ID/)).toEqual([
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260202T100000'
+    ])
     const moved = parseEvents(created!, 'h').find((e) => e.title === 'Tarde')
     expect(moved?.start.toISOString()).toBe('2026-02-02T15:00:00.000Z')
   })
 
   it('does not carry the override of the event being edited: it is the new DTSTART', () => {
-    const { created } = splitSeriesIcs(SERIES, 's1', new Date('2026-01-19T09:00:00Z'), {
-      title: 'Desde aqui', start: new Date('2026-01-19T15:00:00Z'), end: new Date('2026-01-19T16:00:00Z'),
-      allDay: false,
-    }, 'new-uid')
+    const { created } = splitSeriesIcs(
+      SERIES,
+      's1',
+      new Date('2026-01-19T09:00:00Z'),
+      {
+        title: 'Desde aqui',
+        start: new Date('2026-01-19T15:00:00Z'),
+        end: new Date('2026-01-19T16:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
     expect(lines(created!, /^RECURRENCE-ID/)).toEqual([])
     const instances = parseEvents(created!, 'h')
     expect(instances).toHaveLength(4)
@@ -221,19 +324,37 @@ describe('splitSeriesIcs', () => {
   it('carries the EXDATEs after the cut and leaves the earlier ones behind', () => {
     const withExdate = SERIES.replace(
       'EXDATE;TZID=Europe/Madrid:20260112T100000',
-      'EXDATE;TZID=Europe/Madrid:20260112T100000\r\nEXDATE;TZID=Europe/Madrid:20260202T100000',
+      'EXDATE;TZID=Europe/Madrid:20260112T100000\r\nEXDATE;TZID=Europe/Madrid:20260202T100000'
     )
-    const { truncated, created } = splitSeriesIcs(withExdate, 's1', jan26, {
-      title: 'x', start: jan26, end: new Date('2026-01-26T10:00:00Z'), allDay: false,
-    }, 'new-uid')
+    const { truncated, created } = splitSeriesIcs(
+      withExdate,
+      's1',
+      jan26,
+      {
+        title: 'x',
+        start: jan26,
+        end: new Date('2026-01-26T10:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
     expect(lines(truncated!, /^EXDATE/)).toEqual(['EXDATE;TZID=Europe/Madrid:20260112T100000'])
     expect(lines(created!, /^EXDATE/)).toEqual(['EXDATE;TZID=Europe/Madrid:20260202T100000'])
   })
 
   it('returns no split when the event is the first of the series', () => {
-    const split = splitSeriesIcs(SERIES, 's1', new Date('2026-01-05T09:00:00Z'), {
-      title: 'x', start: new Date('2026-01-05T11:00:00Z'), end: new Date('2026-01-05T12:00:00Z'), allDay: false,
-    }, 'new-uid')
+    const split = splitSeriesIcs(
+      SERIES,
+      's1',
+      new Date('2026-01-05T09:00:00Z'),
+      {
+        title: 'x',
+        start: new Date('2026-01-05T11:00:00Z'),
+        end: new Date('2026-01-05T12:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
     expect(split).toEqual({ truncated: null, created: null })
   })
 })
@@ -242,7 +363,10 @@ describe('editing the same event twice', () => {
   it('keeps the second edit on that event alone', () => {
     const jan26 = new Date('2026-01-26T09:00:00Z')
     const first = overrideInstanceIcs(SERIES, 's1', jan26, {
-      title: 'Editado', start: new Date('2026-01-26T11:00:00Z'), end: new Date('2026-01-26T12:00:00Z'), allDay: false,
+      title: 'Editado',
+      start: new Date('2026-01-26T11:00:00Z'),
+      end: new Date('2026-01-26T12:00:00Z'),
+      allDay: false
     })
     // The reload parses the object again: the edited event must still know the
     // series and its slot, or the next save would fall back to the whole series.
@@ -250,7 +374,10 @@ describe('editing the same event twice', () => {
     expect(edited.seriesUid).toBe('s1')
     expect(edited.recurrenceId?.toISOString()).toBe('2026-01-26T09:00:00.000Z')
     const second = overrideInstanceIcs(first, edited.seriesUid!, edited.recurrenceId!, {
-      title: 'Editado otra vez', start: new Date('2026-01-26T14:00:00Z'), end: new Date('2026-01-26T15:00:00Z'), allDay: false,
+      title: 'Editado otra vez',
+      start: new Date('2026-01-26T14:00:00Z'),
+      end: new Date('2026-01-26T15:00:00Z'),
+      allDay: false
     })
     const before = starts(first)
     const after = starts(second)
@@ -266,37 +393,65 @@ describe('CalDavClient conditional writes', () => {
 
   function stubFetch(status = 204) {
     const calls: { method: string; headers: Record<string, string> }[] = []
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit = {}) => {
-      calls.push({ method: init.method ?? 'GET', headers: (init.headers ?? {}) as Record<string, string> })
-      if ((init.method ?? 'GET') === 'GET') return new Response(SERIES, { status: 200, headers: { ETag: '"v1"' } })
-      return new Response(null, { status, headers: { ETag: '"v2"' } })
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit = {}) => {
+        calls.push({
+          method: init.method ?? 'GET',
+          headers: (init.headers ?? {}) as Record<string, string>
+        })
+        if ((init.method ?? 'GET') === 'GET')
+          return new Response(SERIES, { status: 200, headers: { ETag: '"v1"' } })
+        return new Response(null, { status, headers: { ETag: '"v2"' } })
+      })
+    )
     return calls
   }
 
   it('a series edit is a PUT with If-Match of the GET it is based on', async () => {
     const calls = stubFetch()
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
-    await c.patchRecurringEvent(href, 's1', {
-      title: 'x', start: new Date('2026-02-02T09:00:00Z'), end: new Date('2026-02-02T10:00:00Z'), allDay: false,
-    }, new Date('2026-02-02T09:00:00Z'))
+    await c.patchRecurringEvent(
+      href,
+      's1',
+      {
+        title: 'x',
+        start: new Date('2026-02-02T09:00:00Z'),
+        end: new Date('2026-02-02T10:00:00Z'),
+        allDay: false
+      },
+      new Date('2026-02-02T09:00:00Z')
+    )
     expect(calls.find((c) => c.method === 'PUT')?.headers['If-Match']).toBe('"v1"')
   })
 
   it('a concurrent change surfaces as an error instead of being overwritten', async () => {
     stubFetch(412)
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
-    await expect(c.deleteOccurrence(href, {
-      uid: 's1_1', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
-      start: new Date('2026-01-26T09:00:00Z'), end: new Date('2026-01-26T10:00:00Z'),
-    })).rejects.toThrow('412')
+    await expect(
+      c.deleteOccurrence(href, {
+        uid: 's1_1',
+        seriesUid: 's1',
+        title: 'x',
+        allDay: false,
+        calendarHref: href,
+        start: new Date('2026-01-26T09:00:00Z'),
+        end: new Date('2026-01-26T10:00:00Z')
+      })
+    ).rejects.toThrow('412')
   })
 
   it('a new event is created with If-None-Match: *', async () => {
     const calls = stubFetch(201)
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
-    await c.saveEvent({ uid: 'n1', title: 'x', allDay: false, calendarHref: 'https://cloud.example/caldav/u/cal/n1.ics',
-      start: new Date('2026-01-26T09:00:00Z'), end: new Date('2026-01-26T10:00:00Z') })
+    await c.saveEvent({
+      uid: 'n1',
+      title: 'x',
+      allDay: false,
+      calendarHref: 'https://cloud.example/caldav/u/cal/n1.ics',
+      start: new Date('2026-01-26T09:00:00Z'),
+      end: new Date('2026-01-26T10:00:00Z')
+    })
     expect(calls[0].headers['If-None-Match']).toBe('*')
   })
 
@@ -304,9 +459,14 @@ describe('CalDavClient conditional writes', () => {
     const calls = stubFetch()
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
     await c.deleteSeriesFrom(href, {
-      uid: 's1_3', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
-      start: new Date('2026-01-19T15:00:00Z'), end: new Date('2026-01-19T16:00:00Z'),
-      recurrenceId: new Date('2026-01-19T09:00:00Z'),
+      uid: 's1_3',
+      seriesUid: 's1',
+      title: 'x',
+      allDay: false,
+      calendarHref: href,
+      start: new Date('2026-01-19T15:00:00Z'),
+      end: new Date('2026-01-19T16:00:00Z'),
+      recurrenceId: new Date('2026-01-19T09:00:00Z')
     })
     const put = calls.find((c) => c.method === 'PUT')
     expect(put?.headers['If-Match']).toBe('"v1"')
@@ -317,9 +477,14 @@ describe('CalDavClient conditional writes', () => {
     const calls = stubFetch()
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
     await c.deleteSeriesFrom(href, {
-      uid: 's1_1', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
-      start: new Date('2026-01-05T09:00:00Z'), end: new Date('2026-01-05T10:00:00Z'),
-      recurrenceId: new Date('2026-01-05T09:00:00Z'),
+      uid: 's1_1',
+      seriesUid: 's1',
+      title: 'x',
+      allDay: false,
+      calendarHref: href,
+      start: new Date('2026-01-05T09:00:00Z'),
+      end: new Date('2026-01-05T10:00:00Z'),
+      recurrenceId: new Date('2026-01-05T09:00:00Z')
     })
     const del = calls.find((c) => c.method === 'DELETE')
     expect(del?.headers['If-Match']).toBe('"v1"')
@@ -329,13 +494,25 @@ describe('CalDavClient conditional writes', () => {
   it('"this event" writes an override with If-Match and no new object', async () => {
     const calls = stubFetch()
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
-    await c.updateInstance(href, {
-      uid: 's1_4', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
-      start: new Date('2026-01-26T09:00:00Z'), end: new Date('2026-01-26T10:00:00Z'),
-      recurrenceId: new Date('2026-01-26T09:00:00Z'),
-    }, {
-      title: 'x', start: new Date('2026-01-26T11:00:00Z'), end: new Date('2026-01-26T12:00:00Z'), allDay: false,
-    })
+    await c.updateInstance(
+      href,
+      {
+        uid: 's1_4',
+        seriesUid: 's1',
+        title: 'x',
+        allDay: false,
+        calendarHref: href,
+        start: new Date('2026-01-26T09:00:00Z'),
+        end: new Date('2026-01-26T10:00:00Z'),
+        recurrenceId: new Date('2026-01-26T09:00:00Z')
+      },
+      {
+        title: 'x',
+        start: new Date('2026-01-26T11:00:00Z'),
+        end: new Date('2026-01-26T12:00:00Z'),
+        allDay: false
+      }
+    )
     const puts = calls.filter((c) => c.method === 'PUT')
     expect(puts).toHaveLength(1)
     expect(puts[0].headers['If-Match']).toBe('"v1"')
@@ -343,21 +520,44 @@ describe('CalDavClient conditional writes', () => {
   })
 
   it('"this and following" writes the truncated object and a new one', async () => {
-    const calls: { method: string; url: string; headers: Record<string, string>; body?: string }[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
-      const method = init.method ?? 'GET'
-      calls.push({ method, url, headers: (init.headers ?? {}) as Record<string, string>, body: init.body as string | undefined })
-      if (method === 'GET') return new Response(SERIES, { status: 200, headers: { ETag: '"v1"' } })
-      return new Response(null, { status: 201, headers: { ETag: '"v2"' } })
-    }))
+    const calls: { method: string; url: string; headers: Record<string, string>; body?: string }[] =
+      []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        calls.push({
+          method,
+          url,
+          headers: (init.headers ?? {}) as Record<string, string>,
+          body: init.body as string | undefined
+        })
+        if (method === 'GET')
+          return new Response(SERIES, { status: 200, headers: { ETag: '"v1"' } })
+        return new Response(null, { status: 201, headers: { ETag: '"v2"' } })
+      })
+    )
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
-    await c.updateSeriesFrom(href, {
-      uid: 's1_4', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
-      start: new Date('2026-01-26T09:00:00Z'), end: new Date('2026-01-26T10:00:00Z'),
-      recurrenceId: new Date('2026-01-26T09:00:00Z'),
-    }, {
-      title: 'x', start: new Date('2026-01-26T11:00:00Z'), end: new Date('2026-01-26T12:00:00Z'), allDay: false,
-    }, 'new-uid')
+    await c.updateSeriesFrom(
+      href,
+      {
+        uid: 's1_4',
+        seriesUid: 's1',
+        title: 'x',
+        allDay: false,
+        calendarHref: href,
+        start: new Date('2026-01-26T09:00:00Z'),
+        end: new Date('2026-01-26T10:00:00Z'),
+        recurrenceId: new Date('2026-01-26T09:00:00Z')
+      },
+      {
+        title: 'x',
+        start: new Date('2026-01-26T11:00:00Z'),
+        end: new Date('2026-01-26T12:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
     const puts = calls.filter((c) => c.method === 'PUT')
     expect(puts).toHaveLength(2)
     expect(puts[0].url).toBe(href)
@@ -370,24 +570,43 @@ describe('CalDavClient conditional writes', () => {
   it('"this and following" on the first event just moves the series', async () => {
     const calls = stubFetch()
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
-    await c.updateSeriesFrom(href, {
-      uid: 's1_1', seriesUid: 's1', title: 'x', allDay: false, calendarHref: href,
-      start: new Date('2026-01-05T09:00:00Z'), end: new Date('2026-01-05T10:00:00Z'),
-      recurrenceId: new Date('2026-01-05T09:00:00Z'),
-    }, {
-      title: 'x', start: new Date('2026-01-05T11:00:00Z'), end: new Date('2026-01-05T12:00:00Z'), allDay: false,
-    }, 'new-uid')
+    await c.updateSeriesFrom(
+      href,
+      {
+        uid: 's1_1',
+        seriesUid: 's1',
+        title: 'x',
+        allDay: false,
+        calendarHref: href,
+        start: new Date('2026-01-05T09:00:00Z'),
+        end: new Date('2026-01-05T10:00:00Z'),
+        recurrenceId: new Date('2026-01-05T09:00:00Z')
+      },
+      {
+        title: 'x',
+        start: new Date('2026-01-05T11:00:00Z'),
+        end: new Date('2026-01-05T12:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1)
   })
 
   it('creating a calendar whose name is taken retries under another name', async () => {
     const urls: string[] = []
     let first = true
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      urls.push(url)
-      if (first) { first = false; return new Response('exists', { status: 405, statusText: 'Method Not Allowed' }) }
-      return new Response(null, { status: 201 })
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url)
+        if (first) {
+          first = false
+          return new Response('exists', { status: 405, statusText: 'Method Not Allowed' })
+        }
+        return new Response(null, { status: 201 })
+      })
+    )
     const c = new CalDavClient('https://cloud.example', 'u', 'u', 't')
     const cal = await c.createCalendar('Trabajo', '#ff0000')
     expect(urls).toHaveLength(2)

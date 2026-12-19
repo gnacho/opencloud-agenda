@@ -22,7 +22,11 @@ describe('copyText', () => {
 
   it('reports failure when the write is rejected', async () => {
     vi.stubGlobal('navigator', {
-      clipboard: { writeText: vi.fn(async () => { throw new Error('NotAllowedError') }) },
+      clipboard: {
+        writeText: vi.fn(async () => {
+          throw new Error('NotAllowedError')
+        })
+      }
     })
     await expect(copyText('x')).resolves.toBe(false)
   })

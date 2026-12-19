@@ -23,7 +23,7 @@ vi.mock('@/services/caldav', async (importOriginal) => {
       searchEvents = searchEventsFn
       fetchTasks = fetchTasks
       updateTask = updateTask
-    },
+    }
   }
 })
 
@@ -48,10 +48,10 @@ vi.mock('./useAuth', async () => {
         serverUrl: ref('https://example.org'),
         accessToken,
         getAppToken: async () => 'apptoken',
-        clearAppToken: entry.clearAppToken,
+        clearAppToken: entry.clearAppToken
       }
     },
-    __instances: instances,
+    __instances: instances
   }
 })
 
@@ -69,7 +69,11 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void } {
+function deferred<T>(): {
+  promise: Promise<T>
+  resolve: (v: T) => void
+  reject: (e: unknown) => void
+} {
   let resolve!: (v: T) => void
   let reject!: (e: unknown) => void
   const promise = new Promise<T>((res, rej) => {
@@ -79,8 +83,20 @@ function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: 
   return { promise, resolve, reject }
 }
 
-const MUTTER: Calendar = { href: '/cal/mutter/', displayName: 'Mutter', color: '#e67e22', supportsEvents: true, supportsTasks: false }
-const PERSONAL: Calendar = { href: '/cal/personal/', displayName: 'Personal', color: '#0082c9', supportsEvents: true, supportsTasks: false }
+const MUTTER: Calendar = {
+  href: '/cal/mutter/',
+  displayName: 'Mutter',
+  color: '#e67e22',
+  supportsEvents: true,
+  supportsTasks: false
+}
+const PERSONAL: Calendar = {
+  href: '/cal/personal/',
+  displayName: 'Personal',
+  color: '#0082c9',
+  supportsEvents: true,
+  supportsTasks: false
+}
 
 function makeEvent(href: string): CalendarEvent {
   return {
@@ -89,7 +105,7 @@ function makeEvent(href: string): CalendarEvent {
     start: new Date(2026, 7, 14, 8, 0),
     end: new Date(2026, 7, 14, 9, 0),
     allDay: false,
-    calendarHref: href,
+    calendarHref: href
   }
 }
 
@@ -99,7 +115,7 @@ function makeTask(href: string): CalendarTask {
     title: 'Report',
     status: 'NEEDS-ACTION',
     percentComplete: 0,
-    calendarHref: href,
+    calendarHref: href
   }
 }
 
@@ -289,7 +305,14 @@ describe('stale-response guards (issue #5)', () => {
 // was never compared, so every view change downloaded the whole calendar.
 // ---------------------------------------------------------------------------
 
-const TAGGED = { href: '/cal/tagged/', displayName: 'Tagged', color: '#0082c9', ctag: 'ctag-1', supportsEvents: true, supportsTasks: true }
+const TAGGED = {
+  href: '/cal/tagged/',
+  displayName: 'Tagged',
+  color: '#0082c9',
+  ctag: 'ctag-1',
+  supportsEvents: true,
+  supportsTasks: true
+}
 const MARCH = { from: new Date(Date.UTC(2026, 2, 1)), to: new Date(Date.UTC(2026, 3, 1)) }
 const APRIL = { from: new Date(Date.UTC(2026, 3, 1)), to: new Date(Date.UTC(2026, 4, 1)) }
 
@@ -391,9 +414,9 @@ function file(...uids: string[]): string {
       'DTSTART:20260306T090000Z',
       'DTEND:20260306T100000Z',
       `SUMMARY:${uid}`,
-      'END:VEVENT',
+      'END:VEVENT'
     ]),
-    'END:VCALENDAR',
+    'END:VCALENDAR'
   ].join('\r\n')
 }
 
@@ -440,7 +463,7 @@ describe('importIcs', () => {
       'DTSTART:20260306T090000Z',
       'SUMMARY:no uid',
       'END:VEVENT',
-      'END:VCALENDAR',
+      'END:VCALENDAR'
     ].join('\r\n')
     const res = await c.importIcs('/cal/personal/', broken)
     expect(res.imported).toBe(0)
@@ -478,7 +501,10 @@ describe('searchEvents', () => {
     searchEventsFn.mockResolvedValue([])
     await c.searchEvents('dentist')
     expect(searchEventsFn).toHaveBeenCalledTimes(2)
-    expect(searchEventsFn.mock.calls.map((call) => call[0]).sort()).toEqual([MUTTER.href, PERSONAL.href])
+    expect(searchEventsFn.mock.calls.map((call) => call[0]).sort()).toEqual([
+      MUTTER.href,
+      PERSONAL.href
+    ])
   })
 
   it('leaves out a calendar the user has unticked', async () => {
@@ -505,9 +531,21 @@ describe('searchEvents', () => {
 
   it('returns results in chronological order across calendars', async () => {
     const c = await withCalendars()
-    const later = { ...makeEvent(MUTTER.href), uid: 'later', start: new Date(2026, 8, 1), end: new Date(2026, 8, 1, 1) }
-    const earlier = { ...makeEvent(PERSONAL.href), uid: 'earlier', start: new Date(2026, 0, 1), end: new Date(2026, 0, 1, 1) }
-    searchEventsFn.mockImplementation(async (href: string) => (href === MUTTER.href ? [later] : [earlier]))
+    const later = {
+      ...makeEvent(MUTTER.href),
+      uid: 'later',
+      start: new Date(2026, 8, 1),
+      end: new Date(2026, 8, 1, 1)
+    }
+    const earlier = {
+      ...makeEvent(PERSONAL.href),
+      uid: 'earlier',
+      start: new Date(2026, 0, 1),
+      end: new Date(2026, 0, 1, 1)
+    }
+    searchEventsFn.mockImplementation(async (href: string) =>
+      href === MUTTER.href ? [later] : [earlier]
+    )
     const { events } = await c.searchEvents('dentist')
     expect(events.map((e) => e.uid)).toEqual(['earlier', 'later'])
   })
@@ -520,7 +558,12 @@ describe('searchEvents', () => {
 })
 
 describe('component-set filtering', () => {
-  const TASKS_CAL = { href: '/cal/tasks/', displayName: 'Tasks', supportsEvents: false, supportsTasks: true }
+  const TASKS_CAL = {
+    href: '/cal/tasks/',
+    displayName: 'Tasks',
+    supportsEvents: false,
+    supportsTasks: true
+  }
 
   it('loadEvents skips a VTODO-only calendar', async () => {
     listCalendars.mockResolvedValue([MUTTER, TASKS_CAL])
@@ -531,7 +574,12 @@ describe('component-set filtering', () => {
     await loadEvents(new Date(2026, 7, 1), new Date(2026, 7, 31))
 
     expect(fetchEvents).toHaveBeenCalledTimes(1)
-    expect(fetchEvents).toHaveBeenCalledWith('/cal/mutter/', expect.anything(), expect.anything(), expect.anything())
+    expect(fetchEvents).toHaveBeenCalledWith(
+      '/cal/mutter/',
+      expect.anything(),
+      expect.anything(),
+      expect.anything()
+    )
   })
 
   it('loadTasks fetches only VTODO-capable calendars', async () => {
@@ -547,10 +595,15 @@ describe('component-set filtering', () => {
   })
 
   it('loadTasks aggregates tasks from every task calendar', async () => {
-    const WORK_CAL = { href: '/cal/work/', displayName: 'Work', supportsEvents: true, supportsTasks: true }
+    const WORK_CAL = {
+      href: '/cal/work/',
+      displayName: 'Work',
+      supportsEvents: true,
+      supportsTasks: true
+    }
     listCalendars.mockResolvedValue([TASKS_CAL, WORK_CAL, MUTTER])
     fetchTasks.mockImplementation(async (href: string) =>
-      href === '/cal/tasks/' ? [makeTask('/cal/tasks/a.ics')] : [makeTask('/cal/work/b.ics')],
+      href === '/cal/tasks/' ? [makeTask('/cal/tasks/a.ics')] : [makeTask('/cal/work/b.ics')]
     )
 
     const { loadCalendars, loadTasks, tasks } = useCalendar()
@@ -582,7 +635,7 @@ describe('component-set filtering', () => {
       ...makeTask('/cal/tasks/a.ics'),
       status: 'COMPLETED',
       percentComplete: 100,
-      completedAt: new Date('2026-12-20T10:00:00Z'),
+      completedAt: new Date('2026-12-20T10:00:00Z')
     }
     fetchTasks.mockResolvedValue([done])
     updateTask.mockResolvedValue('etag-2')

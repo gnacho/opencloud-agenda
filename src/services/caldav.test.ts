@@ -1,8 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
-  escapeXml, escapeIcs, buildIcs, parseEvents, newEventHref,
-  safeColor, safeRrule, resolveHref, newExpansionBudget, CalDavClient,
-  utcStamp, paddedRange,
+  escapeXml,
+  escapeIcs,
+  buildIcs,
+  parseEvents,
+  newEventHref,
+  safeColor,
+  safeRrule,
+  resolveHref,
+  newExpansionBudget,
+  CalDavClient,
+  utcStamp,
+  paddedRange
 } from './caldav'
 
 describe('escapeXml', () => {
@@ -11,9 +20,12 @@ describe('escapeXml', () => {
   it('escapes greater-than', () => expect(escapeXml('a > b')).toBe('a &gt; b'))
   it('escapes double quote', () => expect(escapeXml('"hi"')).toBe('&quot;hi&quot;'))
   it('escapes single quote', () => expect(escapeXml("it's")).toBe('it&apos;s'))
-  it('passes through plain text unchanged', () => expect(escapeXml('hello world')).toBe('hello world'))
+  it('passes through plain text unchanged', () =>
+    expect(escapeXml('hello world')).toBe('hello world'))
   it('handles all special chars at once', () =>
-    expect(escapeXml('<a href="x&y">it\'s</a>')).toBe('&lt;a href=&quot;x&amp;y&quot;&gt;it&apos;s&lt;/a&gt;'))
+    expect(escapeXml('<a href="x&y">it\'s</a>')).toBe(
+      '&lt;a href=&quot;x&amp;y&quot;&gt;it&apos;s&lt;/a&gt;'
+    ))
 })
 
 describe('newEventHref', () => {
@@ -34,7 +46,7 @@ describe('newEventHref', () => {
       expect(url.search).toBe('')
       expect(url.hash).toBe('')
       expect(url.pathname.slice(new URL(cal).pathname.length)).not.toContain('/')
-    },
+    }
   )
 })
 
@@ -45,8 +57,10 @@ describe('escapeIcs', () => {
   it('escapes LF newline', () => expect(escapeIcs('a\nb')).toBe('a\\nb'))
   it('escapes CRLF newline', () => expect(escapeIcs('a\r\nb')).toBe('a\\nb'))
   it('escapes a bare CR as one newline', () => expect(escapeIcs('a\rb')).toBe('a\\nb'))
-  it('does not double up CRLF into two newlines', () => expect(escapeIcs('a\r\n\r\nb')).toBe('a\\n\\nb'))
-  it('passes through plain text unchanged', () => expect(escapeIcs('hello world')).toBe('hello world'))
+  it('does not double up CRLF into two newlines', () =>
+    expect(escapeIcs('a\r\n\r\nb')).toBe('a\\n\\nb'))
+  it('passes through plain text unchanged', () =>
+    expect(escapeIcs('hello world')).toBe('hello world'))
 })
 
 // Helper: split ICS into lines and return a Set for order-independent checks
@@ -60,7 +74,7 @@ describe('buildIcs', () => {
     title: 'Team Meeting',
     start: new Date('2026-04-06T09:00:00Z'),
     end: new Date('2026-04-06T10:00:00Z'),
-    allDay: false,
+    allDay: false
   }
 
   it('wraps in VCALENDAR and VEVENT', () => {
@@ -91,11 +105,16 @@ describe('buildIcs', () => {
   it('does not add a VTIMEZONE to an all-day event', () => {
     const ev = { ...baseEvent, allDay: true }
     const lines = icsLines(buildIcs(ev)!)
-    expect(lines.some(l => l.startsWith('BEGIN:VTIMEZONE'))).toBe(false)
+    expect(lines.some((l) => l.startsWith('BEGIN:VTIMEZONE'))).toBe(false)
   })
 
   it('uses DATE format for all-day event', () => {
-    const ev = { ...baseEvent, allDay: true, start: new Date('2026-04-06T00:00:00'), end: new Date('2026-04-07T00:00:00') }
+    const ev = {
+      ...baseEvent,
+      allDay: true,
+      start: new Date('2026-04-06T00:00:00'),
+      end: new Date('2026-04-07T00:00:00')
+    }
     const lines = icsLines(buildIcs(ev)!)
     expect(lines).toContain('DTSTART;VALUE=DATE:20260406')
     expect(lines).toContain('DTEND;VALUE=DATE:20260407')
@@ -122,8 +141,8 @@ describe('buildIcs', () => {
 
   it('omits DESCRIPTION and LOCATION when absent', () => {
     const lines = icsLines(buildIcs(baseEvent)!)
-    expect(lines.some(l => l.startsWith('DESCRIPTION:'))).toBe(false)
-    expect(lines.some(l => l.startsWith('LOCATION:'))).toBe(false)
+    expect(lines.some((l) => l.startsWith('DESCRIPTION:'))).toBe(false)
+    expect(lines.some((l) => l.startsWith('LOCATION:'))).toBe(false)
   })
 
   it('uses seriesUid as UID when set', () => {
@@ -141,15 +160,17 @@ describe('parseEvents', () => {
   afterEach(() => vi.useRealTimers())
 
   function makeIcs(veventBody: string): string {
-    return [
-      'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//test//EN',
-      'BEGIN:VEVENT',
-      veventBody.trim(),
-      'END:VEVENT',
-      'END:VCALENDAR',
-    ].join('\r\n') + '\r\n'
+    return (
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//test//EN',
+        'BEGIN:VEVENT',
+        veventBody.trim(),
+        'END:VEVENT',
+        'END:VCALENDAR'
+      ].join('\r\n') + '\r\n'
+    )
   }
 
   it('returns [] for invalid ICS', () => {
@@ -231,9 +252,9 @@ DTSTAMP:20260101T000000Z
 RRULE:FREQ=DAILY;COUNT=4
     `)
     const events = parseEvents(ics, href)
-    const uids = events.map(e => e.uid)
+    const uids = events.map((e) => e.uid)
     expect(new Set(uids).size).toBe(uids.length) // all unique
-    expect(uids.every(u => u.startsWith('recur-002_'))).toBe(true)
+    expect(uids.every((u) => u.startsWith('recur-002_'))).toBe(true)
   })
 
   // The regression the TZID change is about: a series written by this app has
@@ -246,7 +267,7 @@ RRULE:FREQ=DAILY;COUNT=4
       start: new Date('2026-10-20T10:00:00'),
       end: new Date('2026-10-20T11:00:00'),
       allDay: false,
-      rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=4',
+      rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=4'
     })!
     expect(ics).toContain('DTSTART;TZID=Europe/Berlin:20261020T100000')
 
@@ -254,12 +275,15 @@ RRULE:FREQ=DAILY;COUNT=4
     expect(events).toHaveLength(4)
 
     const fmt = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      timeZone: 'Europe/Berlin',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
     })
-    expect(events.map(e => fmt.format(e.start))).toEqual(['10:00', '10:00', '10:00', '10:00'])
+    expect(events.map((e) => fmt.format(e.start))).toEqual(['10:00', '10:00', '10:00', '10:00'])
     // The two sides of the switch really are different offsets, so the test
     // would catch a definition that simply froze one of them.
-    expect(new Set(events.map(e => e.start.toISOString().slice(11, 16))).size).toBe(2)
+    expect(new Set(events.map((e) => e.start.toISOString().slice(11, 16))).size).toBe(2)
   })
 
   it('returns (no title) when SUMMARY is missing', () => {
@@ -278,44 +302,45 @@ DTSTAMP:20260101T000000Z
   // iterator, not rendered as an extra event, and the occurrence must take the
   // fields of the edited copy.
   describe('RECURRENCE-ID overrides', () => {
-    const seriesWithOverride = [
-      'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//test//EN',
-      'BEGIN:VEVENT',
-      'UID:override-001',
-      'SUMMARY:Weekly Standup',
-      'DESCRIPTION:Series notes',
-      'LOCATION:Room A',
-      'DTSTART:20260406T090000Z',
-      'DTEND:20260406T093000Z',
-      'DTSTAMP:20260101T000000Z',
-      'RRULE:FREQ=WEEKLY;COUNT=4;BYDAY=MO',
-      'END:VEVENT',
-      'BEGIN:VEVENT',
-      'UID:override-001',
-      'SUMMARY:Standup (moved)',
-      'DESCRIPTION:Moved notes',
-      'LOCATION:Room B',
-      'RECURRENCE-ID:20260420T090000Z',
-      'DTSTART:20260420T130000Z',
-      'DTEND:20260420T133000Z',
-      'DTSTAMP:20260101T000000Z',
-      'END:VEVENT',
-      'END:VCALENDAR',
-    ].join('\r\n') + '\r\n'
+    const seriesWithOverride =
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//test//EN',
+        'BEGIN:VEVENT',
+        'UID:override-001',
+        'SUMMARY:Weekly Standup',
+        'DESCRIPTION:Series notes',
+        'LOCATION:Room A',
+        'DTSTART:20260406T090000Z',
+        'DTEND:20260406T093000Z',
+        'DTSTAMP:20260101T000000Z',
+        'RRULE:FREQ=WEEKLY;COUNT=4;BYDAY=MO',
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        'UID:override-001',
+        'SUMMARY:Standup (moved)',
+        'DESCRIPTION:Moved notes',
+        'LOCATION:Room B',
+        'RECURRENCE-ID:20260420T090000Z',
+        'DTSTART:20260420T130000Z',
+        'DTEND:20260420T133000Z',
+        'DTSTAMP:20260101T000000Z',
+        'END:VEVENT',
+        'END:VCALENDAR'
+      ].join('\r\n') + '\r\n'
 
     it('renders the edited occurrence once, not twice', () => {
       const events = parseEvents(seriesWithOverride, href)
       expect(events).toHaveLength(4)
-      const onEditedDay = events.filter(e => e.start.toISOString().startsWith('2026-04-20'))
+      const onEditedDay = events.filter((e) => e.start.toISOString().startsWith('2026-04-20'))
       expect(onEditedDay).toHaveLength(1)
       expect(onEditedDay[0].start.toISOString()).toBe('2026-04-20T13:00:00.000Z')
     })
 
     it('takes title, description and location from the override', () => {
       const events = parseEvents(seriesWithOverride, href)
-      const edited = events.find(e => e.start.toISOString() === '2026-04-20T13:00:00.000Z')
+      const edited = events.find((e) => e.start.toISOString() === '2026-04-20T13:00:00.000Z')
       expect(edited?.title).toBe('Standup (moved)')
       expect(edited?.description).toBe('Moved notes')
       expect(edited?.location).toBe('Room B')
@@ -323,18 +348,19 @@ DTSTAMP:20260101T000000Z
 
     it('keeps the master fields on the untouched occurrences', () => {
       const events = parseEvents(seriesWithOverride, href)
-      const untouched = events.filter(e => e.start.toISOString() !== '2026-04-20T13:00:00.000Z')
+      const untouched = events.filter((e) => e.start.toISOString() !== '2026-04-20T13:00:00.000Z')
       expect(untouched).toHaveLength(3)
-      expect(untouched.every(e => e.title === 'Weekly Standup')).toBe(true)
-      expect(untouched.every(e => e.location === 'Room A')).toBe(true)
-      expect(untouched.every(e => e.seriesUid === 'override-001')).toBe(true)
+      expect(untouched.every((e) => e.title === 'Weekly Standup')).toBe(true)
+      expect(untouched.every((e) => e.location === 'Room A')).toBe(true)
+      expect(untouched.every((e) => e.seriesUid === 'override-001')).toBe(true)
     })
   })
 })
 
 describe('safeColor', () => {
   it.each(['#abc', '#abcd', '#0082c9', '#0082C9FF', 'red', 'RebeccaPurple'])('accepts %s', (c) =>
-    expect(safeColor(c)).toBe(c))
+    expect(safeColor(c)).toBe(c)
+  )
   it('trims whitespace', () => expect(safeColor('  #fff \n')).toBe('#fff'))
 
   // Regression: colours from calendar-color, ICS COLOR and subscriptions.json
@@ -346,14 +372,18 @@ describe('safeColor', () => {
     'rgb(0 0 0)',
     '#12345',
     '#ggg',
-    '',
+    ''
   ])('rejects %s', (c) => expect(safeColor(c)).toBeUndefined())
-  it.each([null, undefined, 42, {}])('rejects non-string %s', (c) => expect(safeColor(c)).toBeUndefined())
+  it.each([null, undefined, 42, {}])('rejects non-string %s', (c) =>
+    expect(safeColor(c)).toBeUndefined()
+  )
 })
 
 describe('safeRrule', () => {
   it('keeps a valid rule', () =>
-    expect(safeRrule('FREQ=MONTHLY;UNTIL=20271231T000000Z')).toBe('FREQ=MONTHLY;UNTIL=20271231T000000Z'))
+    expect(safeRrule('FREQ=MONTHLY;UNTIL=20271231T000000Z')).toBe(
+      'FREQ=MONTHLY;UNTIL=20271231T000000Z'
+    ))
   it('returns undefined for empty input', () => expect(safeRrule(undefined)).toBeUndefined())
   it('drops a rule without a valid FREQ', () => expect(safeRrule('garbage')).toBeUndefined())
   it('drops a rule with an injected line break', () =>
@@ -366,7 +396,7 @@ describe('buildIcs — values from foreign ICS data', () => {
     title: 'T',
     start: new Date('2026-04-06T09:00:00Z'),
     end: new Date('2026-04-06T10:00:00Z'),
-    allDay: false,
+    allDay: false
   }
   const lines = (ics: string) => ics.split('\r\n').filter(Boolean)
 
@@ -376,27 +406,28 @@ describe('buildIcs — values from foreign ICS data', () => {
   it('escapes a line break in the UID instead of starting a new property', () => {
     const out = lines(buildIcs({ ...ev, uid: 'x\nATTACH:http://evil.example/a' }))
     expect(out).toContain('UID:x\\nATTACH:http://evil.example/a')
-    expect(out.some(l => l.startsWith('ATTACH'))).toBe(false)
+    expect(out.some((l) => l.startsWith('ATTACH'))).toBe(false)
   })
 
   it('cannot close the VEVENT through the UID', () => {
     const out = lines(buildIcs({ ...ev, seriesUid: 'x\nEND:VEVENT\nBEGIN:VEVENT' }))
-    expect(out.filter(l => l === 'BEGIN:VEVENT')).toHaveLength(1)
+    expect(out.filter((l) => l === 'BEGIN:VEVENT')).toHaveLength(1)
   })
 
   it('drops a COLOR that is not a plain colour', () => {
     const out = lines(buildIcs({ ...ev, color: 'red\nATTACH:x' }))
-    expect(out.some(l => l.startsWith('COLOR') || l.startsWith('ATTACH'))).toBe(false)
+    expect(out.some((l) => l.startsWith('COLOR') || l.startsWith('ATTACH'))).toBe(false)
   })
 
-  it('writes a valid COLOR', () => expect(lines(buildIcs({ ...ev, color: '#e67e22' }))).toContain('COLOR:#e67e22'))
+  it('writes a valid COLOR', () =>
+    expect(lines(buildIcs({ ...ev, color: '#e67e22' }))).toContain('COLOR:#e67e22'))
 
   it('drops an RRULE carrying a line break', () => {
     const out = lines(buildIcs({ ...ev, rrule: 'FREQ=DAILY\r\nATTACH:x' }))
     // Only the VEVENT is relevant here: a VTIMEZONE has RRULEs of its own.
     const vevent = out.slice(out.indexOf('BEGIN:VEVENT'), out.indexOf('END:VEVENT'))
-    expect(vevent.some(l => l.startsWith('RRULE'))).toBe(false)
-    expect(out.some(l => l.startsWith('ATTACH'))).toBe(false)
+    expect(vevent.some((l) => l.startsWith('RRULE'))).toBe(false)
+    expect(out.some((l) => l.startsWith('ATTACH'))).toBe(false)
   })
 })
 
@@ -423,18 +454,26 @@ describe('parseEvents — expansion budget', () => {
     const budget = { steps: 10, results: 100 }
     parseEvents(feed(1, 'FREQ=MINUTELY'), href, undefined, budget)
     expect(budget.steps).toBe(0)
-    expect(parseEvents(feed(1, 'FREQ=DAILY', '20260101T090000Z'), href, undefined, budget)).toEqual([])
+    expect(parseEvents(feed(1, 'FREQ=DAILY', '20260101T090000Z'), href, undefined, budget)).toEqual(
+      []
+    )
   })
 
   it('caps the number of returned events', () => {
     const budget = { steps: 100_000, results: 3 }
-    const events = parseEvents(feed(1, 'FREQ=DAILY;COUNT=10', '20260101T090000Z'), href, undefined, budget)
+    const events = parseEvents(
+      feed(1, 'FREQ=DAILY;COUNT=10', '20260101T090000Z'),
+      href,
+      undefined,
+      budget
+    )
     expect(events).toHaveLength(3)
     expect(budget.results).toBe(0)
   })
 
   it('ignores an ICS COLOR that is not a plain colour', () => {
-    const ics = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:c\r\nDTSTART:20260101T090000Z\r\n' +
+    const ics =
+      'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:c\r\nDTSTART:20260101T090000Z\r\n' +
       'DTEND:20260101T100000Z\r\nCOLOR:url(https://tracker.example/p.gif)\r\nSUMMARY:x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
     expect(parseEvents(ics, href)[0].color).toBeUndefined()
   })
@@ -457,7 +496,7 @@ describe('resolveHref', () => {
     '/caldav/u1/personal/../../u2/work/a.ics',
     '/caldav/u1/personal/%2e%2e/%2e%2e/u2/a.ics',
     '/caldav/u1/personal/x%2F..%2Fy.ics',
-    '/remote.php/dav/files/u1/x.ics',
+    '/remote.php/dav/files/u1/x.ics'
   ])('rejects %s', (href) => expect(resolveHref(href, scope, scope)).toBeNull())
 })
 
@@ -472,10 +511,16 @@ describe('CalDavClient — origin guard', () => {
   const client = () => new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
 
   it('refuses to send the app token to another origin', async () => {
-    await expect(client().deleteEvent({
-      uid: 'x', title: 'x', start: new Date(), end: new Date(), allDay: false,
-      calendarHref: 'https://evil.example/x.ics',
-    })).rejects.toThrow(/refused/)
+    await expect(
+      client().deleteEvent({
+        uid: 'x',
+        title: 'x',
+        start: new Date(),
+        end: new Date(),
+        allDay: false,
+        calendarHref: 'https://evil.example/x.ics'
+      })
+    ).rejects.toThrow(/refused/)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -487,13 +532,15 @@ describe('CalDavClient — origin guard', () => {
     const cal = (href: string, color: string) =>
       `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
       `<d:displayname>Cal</d:displayname><oc:calendar-color>${color}</oc:calendar-color></d:prop></d:propstat></d:response>`
-    fetchMock.mockResolvedValue(new Response(
-      `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:oc="http://owncloud.org/ns">` +
-      cal('/caldav/u1/personal/', 'url(https://tracker.example/p.gif)') +
-      cal('https://evil.example/caldav/u1/work/', '#fff') +
-      `</d:multistatus>`,
-      { status: 207 },
-    ))
+    fetchMock.mockResolvedValue(
+      new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:oc="http://owncloud.org/ns">` +
+          cal('/caldav/u1/personal/', 'url(https://tracker.example/p.gif)') +
+          cal('https://evil.example/caldav/u1/work/', '#fff') +
+          `</d:multistatus>`,
+        { status: 207 }
+      )
+    )
     const calendars = await client().listCalendars()
     expect(calendars).toEqual([
       {
@@ -504,8 +551,8 @@ describe('CalDavClient — origin guard', () => {
         supportsEvents: true,
         // No supported-calendar-component-set in this response, so both are
         // true: RFC 4791 5.2.3 makes "absent" mean "accepts everything".
-        supportsTasks: true,
-      },
+        supportsTasks: true
+      }
     ])
   })
 
@@ -515,14 +562,16 @@ describe('CalDavClient — origin guard', () => {
     // are accepted." Defaulting tasks to false would hide the whole task view
     // on any server that does not advertise the property, Radicale included,
     // even though the VTODO would have been accepted.
-    fetchMock.mockResolvedValue(new Response(
-      `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
-      `<d:response><d:href>/caldav/u1/silent/</d:href><d:propstat><d:prop>` +
-      `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
-      `<d:displayname>Silent</d:displayname>` +
-      `</d:prop></d:propstat></d:response></d:multistatus>`,
-      { status: 207 },
-    ))
+    fetchMock.mockResolvedValue(
+      new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+          `<d:response><d:href>/caldav/u1/silent/</d:href><d:propstat><d:prop>` +
+          `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
+          `<d:displayname>Silent</d:displayname>` +
+          `</d:prop></d:propstat></d:response></d:multistatus>`,
+        { status: 207 }
+      )
+    )
     const [calendar] = await client().listCalendars()
     expect(calendar.supportsEvents).toBe(true)
     expect(calendar.supportsTasks).toBe(true)
@@ -534,19 +583,21 @@ describe('CalDavClient — origin guard', () => {
       `<d:displayname>Cal</d:displayname>` +
       `<c:supported-calendar-component-set>${comps}</c:supported-calendar-component-set>` +
       `</d:prop></d:propstat></d:response>`
-    fetchMock.mockResolvedValue(new Response(
-      `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
-      cal('/caldav/u1/events/', '<c:comp name="VEVENT"/>') +
-      cal('/caldav/u1/tasks/', '<c:comp name="VTODO"/>') +
-      cal('/caldav/u1/both/', '<c:comp name="VEVENT"/><c:comp name="VTODO"/>') +
-      `</d:multistatus>`,
-      { status: 207 },
-    ))
+    fetchMock.mockResolvedValue(
+      new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+          cal('/caldav/u1/events/', '<c:comp name="VEVENT"/>') +
+          cal('/caldav/u1/tasks/', '<c:comp name="VTODO"/>') +
+          cal('/caldav/u1/both/', '<c:comp name="VEVENT"/><c:comp name="VTODO"/>') +
+          `</d:multistatus>`,
+        { status: 207 }
+      )
+    )
     const calendars = await client().listCalendars()
     expect(calendars.map((c) => [c.href, c.supportsEvents, c.supportsTasks])).toEqual([
       ['https://cloud.example/caldav/u1/events/', true, false],
       ['https://cloud.example/caldav/u1/tasks/', false, true],
-      ['https://cloud.example/caldav/u1/both/', true, true],
+      ['https://cloud.example/caldav/u1/both/', true, true]
     ])
   })
 })
@@ -572,7 +623,10 @@ describe('paddedRange', () => {
 
   it('covers the whole month a partial range reaches into', () => {
     // FullCalendar month views start and end mid-week, not on the 1st.
-    const { from, to } = paddedRange(new Date(Date.UTC(2026, 1, 23)), new Date(Date.UTC(2026, 3, 6)))
+    const { from, to } = paddedRange(
+      new Date(Date.UTC(2026, 1, 23)),
+      new Date(Date.UTC(2026, 3, 6))
+    )
     expect(from.toISOString()).toBe('2026-01-01T00:00:00.000Z')
     expect(to.toISOString()).toBe('2026-05-01T00:00:00.000Z')
   })
@@ -593,12 +647,14 @@ describe('fetchEvents REPORT body', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('constrains the query with the requested time-range', async () => {
-    fetchMock.mockResolvedValue(new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 }))
+    fetchMock.mockResolvedValue(
+      new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 })
+    )
     const client = new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
     await client.fetchEvents(
       'https://cloud.example/dav/calendars/alice/personal/',
       new Date(Date.UTC(2026, 1, 1)),
-      new Date(Date.UTC(2026, 4, 1)),
+      new Date(Date.UTC(2026, 4, 1))
     )
     const body = String(fetchMock.mock.calls[0][1].body)
     expect(body).toContain('<comp-filter name="VEVENT">')
@@ -636,7 +692,7 @@ describe('CalDavClient — calendar deletion and recolouring', () => {
     'https://evil.example/caldav/u1/personal/',
     'https://cloud.example/caldav/u2/personal/',
     'https://cloud.example/remote.php/dav/files/u1/',
-    `${home}personal/%2e%2e/%2e%2e/u2/work/`,
+    `${home}personal/%2e%2e/%2e%2e/u2/work/`
   ])('refuses to delete %s', async (href) => {
     await expect(client().deleteCalendar(href)).rejects.toThrow(/Refusing to delete/)
     expect(fetchMock).not.toHaveBeenCalled()
@@ -659,7 +715,7 @@ describe('CalDavClient — calendar deletion and recolouring', () => {
     // Same guard listCalendars applies when reading: a property value must
     // never end up as something a stylesheet would fetch.
     await expect(
-      client().setCalendarColor(`${home}personal/`, 'url(https://tracker.example/p.gif)'),
+      client().setCalendarColor(`${home}personal/`, 'url(https://tracker.example/p.gif)')
     ).rejects.toThrow(/unsafe calendar colour/)
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -684,7 +740,9 @@ describe('CalDavClient — ICS transfer', () => {
   it('asks for calendar-data with no time-range when exporting', async () => {
     // An export is the whole calendar, so the query must not be constrained
     // the way the view query is.
-    fetchMock.mockResolvedValue(new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 }))
+    fetchMock.mockResolvedValue(
+      new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 })
+    )
     await client().fetchCalendarObjects(`${home}personal/`)
     const [url, init] = fetchMock.mock.calls[0]
     expect(init.method).toBe('REPORT')
@@ -694,13 +752,19 @@ describe('CalDavClient — ICS transfer', () => {
   })
 
   it('refuses to export from another origin', async () => {
-    await expect(client().fetchCalendarObjects('https://evil.example/c/')).rejects.toThrow(/refused/)
+    await expect(client().fetchCalendarObjects('https://evil.example/c/')).rejects.toThrow(
+      /refused/
+    )
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('PUTs an imported object without overwriting an existing UID', async () => {
     fetchMock.mockResolvedValue(new Response('', { status: 201 }))
-    await client().putCalendarObject(`${home}personal/`, 'abc-123', 'BEGIN:VCALENDAR\r\nEND:VCALENDAR')
+    await client().putCalendarObject(
+      `${home}personal/`,
+      'abc-123',
+      'BEGIN:VCALENDAR\r\nEND:VCALENDAR'
+    )
     const [url, init] = fetchMock.mock.calls[0]
     expect(init.method).toBe('PUT')
     expect(String(url)).toBe(`${home}personal/abc-123.ics`)
@@ -711,9 +775,11 @@ describe('CalDavClient — ICS transfer', () => {
   })
 
   it('surfaces the 412 the If-None-Match guard produces', async () => {
-    fetchMock.mockResolvedValue(new Response('', { status: 412, statusText: 'Precondition Failed' }))
+    fetchMock.mockResolvedValue(
+      new Response('', { status: 412, statusText: 'Precondition Failed' })
+    )
     await expect(
-      client().putCalendarObject(`${home}personal/`, 'abc-123', 'BEGIN:VCALENDAR\r\nEND:VCALENDAR'),
+      client().putCalendarObject(`${home}personal/`, 'abc-123', 'BEGIN:VCALENDAR\r\nEND:VCALENDAR')
     ).rejects.toThrow(/412/)
   })
 })
@@ -734,7 +800,8 @@ describe('CalDavClient — event search', () => {
 
   const client = () => new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
   const home = 'https://cloud.example/caldav/u1/'
-  const empty = () => new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 })
+  const empty = () =>
+    new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 })
 
   it('asks each searchable property in its own query', async () => {
     fetchMock.mockImplementation(async () => empty())

@@ -8,8 +8,8 @@ async function flush() {
 import { useSubscriptions, mergeSubscriptions } from './useSubscriptions'
 
 vi.mock('@/services/caldav', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/services/caldav')>(),
-  parseEvents: () => [],
+  ...(await importOriginal<typeof import('@/services/caldav')>()),
+  parseEvents: () => []
 }))
 
 // ── localStorage stub ─────────────────────────────────────────────────────────
@@ -17,12 +17,16 @@ vi.mock('@/services/caldav', async (importOriginal) => ({
 const localStorageData: Record<string, string> = {}
 vi.stubGlobal('localStorage', {
   getItem: (k: string) => localStorageData[k] ?? null,
-  setItem: (k: string, v: string) => { localStorageData[k] = v },
-  removeItem: (k: string) => { delete localStorageData[k] },
+  setItem: (k: string, v: string) => {
+    localStorageData[k] = v
+  },
+  removeItem: (k: string) => {
+    delete localStorageData[k]
+  }
 })
 
 beforeEach(() => {
-  Object.keys(localStorageData).forEach(k => delete localStorageData[k])
+  Object.keys(localStorageData).forEach((k) => delete localStorageData[k])
   vi.useFakeTimers()
 })
 afterEach(() => {
@@ -35,7 +39,10 @@ afterEach(() => {
 function makeSubs(uid: string, token: string) {
   const userId = ref(uid)
   const accessToken = ref(token)
-  const result = useSubscriptions(() => userId.value, () => accessToken.value)
+  const result = useSubscriptions(
+    () => userId.value,
+    () => accessToken.value
+  )
   return { userId, accessToken, ...result }
 }
 
@@ -43,7 +50,9 @@ function makeSubs(uid: string, token: string) {
 
 describe('useSubscriptions — accessToken timing', () => {
   it('loads from server when token arrives after userId', async () => {
-    const serverSubs = [{ id: 'srv1', url: 'http://a.ics', name: 'A', color: '#f00', enabled: true }]
+    const serverSubs = [
+      { id: 'srv1', url: 'http://a.ics', name: 'A', color: '#f00', enabled: true }
+    ]
     const fetchMock = vi.fn(async (url: string) => {
       if (String(url).includes('subscriptions.json')) {
         return { ok: true, json: async () => serverSubs } as Response
@@ -64,13 +73,17 @@ describe('useSubscriptions — accessToken timing', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('subscriptions.json'),
-      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer tok-abc' }) }),
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-abc' })
+      })
     )
     expect(subscriptions.value).toEqual(serverSubs)
   })
 
   it('does not issue a second server load when token was already present at mount', async () => {
-    const serverSubs = [{ id: 'srv2', url: 'http://b.ics', name: 'B', color: '#0f0', enabled: true }]
+    const serverSubs = [
+      { id: 'srv2', url: 'http://b.ics', name: 'B', color: '#0f0', enabled: true }
+    ]
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => serverSubs }) as Response)
     vi.stubGlobal('fetch', fetchMock)
 
@@ -80,22 +93,37 @@ describe('useSubscriptions — accessToken timing', () => {
     await nextTick()
 
     const serverCalls = (fetchMock.mock.calls as unknown[][]).filter((args) =>
-      String(args[0]).includes('subscriptions.json'),
+      String(args[0]).includes('subscriptions.json')
     )
     // Exactly one GET (initial load) — no second load because token was already there
     expect(serverCalls).toHaveLength(1)
   })
 
   it('pushes local changes to server instead of overwriting when token arrives late', async () => {
-    const serverSubs = [{ id: 'srv-old', url: 'http://old.ics', name: 'Old', color: '#888', enabled: true }]
-    const localSub  = { id: 'local-1', url: 'http://new.ics', name: 'New', color: '#0f0', enabled: true }
+    const serverSubs = [
+      { id: 'srv-old', url: 'http://old.ics', name: 'Old', color: '#888', enabled: true }
+    ]
+    const localSub = {
+      id: 'local-1',
+      url: 'http://new.ics',
+      name: 'New',
+      color: '#0f0',
+      enabled: true
+    }
     const putBodies: string[] = []
 
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') { putBodies.push(init.body as string); return { ok: true } as Response }
-      if (String(url).includes('subscriptions.json')) return { ok: true, json: async () => serverSubs } as Response
-      return { ok: false } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          putBodies.push(init.body as string)
+          return { ok: true } as Response
+        }
+        if (String(url).includes('subscriptions.json'))
+          return { ok: true, json: async () => serverSubs } as Response
+        return { ok: false } as Response
+      })
+    )
 
     const { accessToken, subscriptions, addSubscription } = makeSubs('user-late', '')
 
@@ -113,25 +141,39 @@ describe('useSubscriptions — accessToken timing', () => {
     // Merged, not replaced: the offline addition survives AND the entry that
     // already existed on the server (e.g. added on another device) is kept.
     // Before the merge landed, pushing local state wiped srv-old off the server.
-    const urls = subscriptions.value.map(s => s.url)
+    const urls = subscriptions.value.map((s) => s.url)
     expect(urls).toContain(localSub.url)
     expect(urls).toContain('http://old.ics')
 
     // One PUT, carrying both
     expect(putBodies).toHaveLength(1)
     const saved = JSON.parse(putBodies[0]) as { url: string }[]
-    expect(saved.map(s => s.url)).toEqual(expect.arrayContaining([localSub.url, 'http://old.ics']))
+    expect(saved.map((s) => s.url)).toEqual(
+      expect.arrayContaining([localSub.url, 'http://old.ics'])
+    )
   })
 
   it('keeps locallyModified when the late-token push fails, so next reload retries', async () => {
-    const serverSubs = [{ id: 'srv-old', url: 'http://old.ics', name: 'Old', color: '#888', enabled: true }]
-    const localSub  = { id: 'local-2', url: 'http://new2.ics', name: 'New2', color: '#0f0', enabled: true }
+    const serverSubs = [
+      { id: 'srv-old', url: 'http://old.ics', name: 'Old', color: '#888', enabled: true }
+    ]
+    const localSub = {
+      id: 'local-2',
+      url: 'http://new2.ics',
+      name: 'New2',
+      color: '#0f0',
+      enabled: true
+    }
 
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') return { ok: false, status: 500 } as Response
-      if (String(url).includes('subscriptions.json')) return { ok: true, json: async () => serverSubs } as Response
-      return { ok: false } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') return { ok: false, status: 500 } as Response
+        if (String(url).includes('subscriptions.json'))
+          return { ok: true, json: async () => serverSubs } as Response
+        return { ok: false } as Response
+      })
+    )
 
     const { accessToken, subscriptions, addSubscription } = makeSubs('user-fail', '')
 
@@ -145,7 +187,7 @@ describe('useSubscriptions — accessToken timing', () => {
 
     // Local sub must still be in memory (not overwritten by old server copy);
     // the server entry is merged in rather than discarded.
-    const urlsAfterFail = subscriptions.value.map(s => s.url)
+    const urlsAfterFail = subscriptions.value.map((s) => s.url)
     expect(urlsAfterFail).toContain(localSub.url)
     expect(urlsAfterFail).toContain('http://old.ics')
   })
@@ -154,23 +196,31 @@ describe('useSubscriptions — accessToken timing', () => {
     // Scenario: user starts offline (no token), makes an edit, gets a token
     // (online write starts), loses token, makes another edit, old write resolves,
     // then gets token again — final load must push local state, not accept server copy.
-    const serverSubs = [{ id: 'srv-stale', url: 'http://stale.ics', name: 'Stale', color: '#888', enabled: true }]
+    const serverSubs = [
+      { id: 'srv-stale', url: 'http://stale.ics', name: 'Stale', color: '#888', enabled: true }
+    ]
 
     let resolveOnlinePut!: (v: Response) => void
     let putCount = 0
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') {
-        putCount++
-        return new Promise<Response>(r => { resolveOnlinePut = r })
-      }
-      if (String(url).includes('subscriptions.json')) return { ok: true, json: async () => serverSubs } as Response
-      return { ok: false } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          putCount++
+          return new Promise<Response>((r) => {
+            resolveOnlinePut = r
+          })
+        }
+        if (String(url).includes('subscriptions.json'))
+          return { ok: true, json: async () => serverSubs } as Response
+        return { ok: false } as Response
+      })
+    )
 
     const { accessToken, subscriptions, addSubscription } = makeSubs('user-interleave', '')
 
     await flush()
-    expect(subscriptions.value).toEqual([])  // started offline, localStorage empty
+    expect(subscriptions.value).toEqual([]) // started offline, localStorage empty
 
     // Offline edit #1
     addSubscription('http://sub-a.ics', 'Sub-A', '#f00')
@@ -197,7 +247,7 @@ describe('useSubscriptions — accessToken timing', () => {
     await flush()
 
     // Both offline subs must be present; stale server sub must not have replaced them
-    const urls = subscriptions.value.map(s => s.url)
+    const urls = subscriptions.value.map((s) => s.url)
     expect(urls).toContain('http://sub-a.ics')
     expect(urls).toContain('http://sub-b.ics')
     // The server entry is merged in, not discarded — what matters is that it did
@@ -211,10 +261,13 @@ describe('useSubscriptions — accessToken timing', () => {
 describe('useSubscriptions — persist debounce', () => {
   it('coalesces rapid writes: server receives only the final snapshot', async () => {
     const putBodies: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') putBodies.push(init.body as string)
-      return { ok: true, json: async () => [] } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') putBodies.push(init.body as string)
+        return { ok: true, json: async () => [] } as Response
+      })
+    )
 
     const { addSubscription } = makeSubs('user-3', 'tok-xyz')
 
@@ -234,15 +287,18 @@ describe('useSubscriptions — persist debounce', () => {
     // Exactly one PUT containing both subscriptions
     expect(putBodies).toHaveLength(1)
     const saved = JSON.parse(putBodies[0]) as { url: string }[]
-    expect(saved.map(s => s.url)).toEqual(['http://c.ics', 'http://d.ics'])
+    expect(saved.map((s) => s.url)).toEqual(['http://c.ics', 'http://d.ics'])
   })
 
   it('writes latest state when add is immediately followed by remove', async () => {
     const putBodies: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') putBodies.push(init.body as string)
-      return { ok: true, json: async () => [] } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') putBodies.push(init.body as string)
+        return { ok: true, json: async () => [] } as Response
+      })
+    )
 
     const { addSubscription, removeSubscription, subscriptions } = makeSubs('user-4', 'tok-abc')
 
@@ -265,14 +321,20 @@ describe('useSubscriptions — persist debounce', () => {
 
   it('does not write user A data to user B when account switches before debounce fires', async () => {
     const writes: { uid: string; body: string }[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') writes.push({ uid: String(url), body: init.body as string })
-      return { ok: true, json: async () => [] } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') writes.push({ uid: String(url), body: init.body as string })
+        return { ok: true, json: async () => [] } as Response
+      })
+    )
 
     const userId = ref('user-A')
     const accessToken = ref('tok')
-    const { addSubscription } = useSubscriptions(() => userId.value, () => accessToken.value)
+    const { addSubscription } = useSubscriptions(
+      () => userId.value,
+      () => accessToken.value
+    )
 
     await flush()
 
@@ -298,24 +360,35 @@ describe('useSubscriptions — persist debounce', () => {
 describe('useSubscriptions — fetching state', () => {
   it('lists a subscription while its feed is in flight, success or failure', async () => {
     const pending = new Map<string, (v: Response) => void>()
-    vi.stubGlobal('fetch', vi.fn((url: string) => {
-      if (String(url).includes('subscriptions.json')) {
-        return Promise.resolve({ ok: true, json: async () => [
-          { id: 'ok', url: 'https://a.test/a.ics', name: 'A', color: '#f00', enabled: true },
-          { id: 'bad', url: 'https://b.test/b.ics', name: 'B', color: '#0f0', enabled: true },
-          { id: 'off', url: 'https://c.test/c.ics', name: 'C', color: '#00f', enabled: false },
-        ], headers: { get: () => null } } as unknown as Response)
-      }
-      const id = String(url).includes('a.test') ? 'ok' : 'bad'
-      return new Promise<Response>(r => pending.set(id, r))
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (String(url).includes('subscriptions.json')) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => [
+              { id: 'ok', url: 'https://a.test/a.ics', name: 'A', color: '#f00', enabled: true },
+              { id: 'bad', url: 'https://b.test/b.ics', name: 'B', color: '#0f0', enabled: true },
+              { id: 'off', url: 'https://c.test/c.ics', name: 'C', color: '#00f', enabled: false }
+            ],
+            headers: { get: () => null }
+          } as unknown as Response)
+        }
+        const id = String(url).includes('a.test') ? 'ok' : 'bad'
+        return new Promise<Response>((r) => pending.set(id, r))
+      })
+    )
 
     const { fetchingSubscriptions } = makeSubs('user-fetching', 'tok')
     await flush()
     // Only the enabled ones are being fetched
     expect([...fetchingSubscriptions.value].sort()).toEqual(['bad', 'ok'])
 
-    pending.get('ok')!({ ok: true, text: async () => 'BEGIN:VCALENDAR\nEND:VCALENDAR', headers: { get: () => 'text/calendar' } } as unknown as Response)
+    pending.get('ok')!({
+      ok: true,
+      text: async () => 'BEGIN:VCALENDAR\nEND:VCALENDAR',
+      headers: { get: () => 'text/calendar' }
+    } as unknown as Response)
     await flush()
     expect([...fetchingSubscriptions.value]).toEqual(['bad'])
 
@@ -327,11 +400,17 @@ describe('useSubscriptions — fetching state', () => {
 
 describe('useSubscriptions — logout cleanup', () => {
   it('clears subscriptionErrors when userId becomes empty', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false }) as Response))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false }) as Response)
+    )
 
     const userId = ref('user-X')
     const accessToken = ref('tok')
-    const { subscriptionErrors } = useSubscriptions(() => userId.value, () => accessToken.value)
+    const { subscriptionErrors } = useSubscriptions(
+      () => userId.value,
+      () => accessToken.value
+    )
 
     await flush()
 
@@ -348,11 +427,27 @@ describe('useSubscriptions — logout cleanup', () => {
   // Feed URLs can be capability URLs (Google/Outlook private feeds); the cache
   // must not outlive the login on a shared machine.
   it('removes the localStorage cache when userId becomes empty', async () => {
-    const serverSubs = [{ id: 's', url: 'https://example.org/private-token.ics', name: 'S', color: '#f00', enabled: true }]
-    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
-      String(url).includes('subscriptions.json')
-        ? { ok: true, json: async () => serverSubs, headers: { get: () => null } } as unknown as Response
-        : { ok: false } as Response))
+    const serverSubs = [
+      {
+        id: 's',
+        url: 'https://example.org/private-token.ics',
+        name: 'S',
+        color: '#f00',
+        enabled: true
+      }
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        String(url).includes('subscriptions.json')
+          ? ({
+              ok: true,
+              json: async () => serverSubs,
+              headers: { get: () => null }
+            } as unknown as Response)
+          : ({ ok: false } as Response)
+      )
+    )
 
     const { userId } = makeSubs('user-cache', 'tok')
     await flush()
@@ -364,11 +459,21 @@ describe('useSubscriptions — logout cleanup', () => {
   })
 
   it('removes the cache when the access token goes away while the user is still set', async () => {
-    const serverSubs = [{ id: 's', url: 'https://example.org/x.ics', name: 'S', color: '#f00', enabled: true }]
-    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
-      String(url).includes('subscriptions.json')
-        ? { ok: true, json: async () => serverSubs, headers: { get: () => null } } as unknown as Response
-        : { ok: false } as Response))
+    const serverSubs = [
+      { id: 's', url: 'https://example.org/x.ics', name: 'S', color: '#f00', enabled: true }
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        String(url).includes('subscriptions.json')
+          ? ({
+              ok: true,
+              json: async () => serverSubs,
+              headers: { get: () => null }
+            } as unknown as Response)
+          : ({ ok: false } as Response)
+      )
+    )
 
     const { accessToken, subscriptions } = makeSubs('user-tok', 'tok')
     await flush()
@@ -384,9 +489,14 @@ describe('useSubscriptions — logout cleanup', () => {
 
   it('pushes unsynced changes with the still-valid bearer on logout, then drops the cache', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') return { ok: true, headers: { get: () => '"e2"' } } as unknown as Response
+      if (init?.method === 'PUT')
+        return { ok: true, headers: { get: () => '"e2"' } } as unknown as Response
       if (String(url).includes('subscriptions.json')) {
-        return { ok: true, json: async () => [], headers: { get: () => '"e1"' } } as unknown as Response
+        return {
+          ok: true,
+          json: async () => [],
+          headers: { get: () => '"e1"' }
+        } as unknown as Response
       }
       return { ok: false } as Response
     })
@@ -405,10 +515,11 @@ describe('useSubscriptions — logout cleanup', () => {
     expect(put).toBeDefined()
     expect(put![1]).toMatchObject({
       keepalive: true,
-      headers: expect.objectContaining({ Authorization: 'Bearer tok', 'If-Match': '"e1"' }),
+      headers: expect.objectContaining({ Authorization: 'Bearer tok', 'If-Match': '"e1"' })
     })
-    expect(JSON.parse(put![1]!.body as string).map((s: { url: string }) => s.url))
-      .toEqual(['https://example.org/private-secret.ics'])
+    expect(JSON.parse(put![1]!.body as string).map((s: { url: string }) => s.url)).toEqual([
+      'https://example.org/private-secret.ics'
+    ])
     expect(localStorageData['agenda_subscriptions_user-flush']).toBeUndefined()
     expect(localStorageData['agenda_subscriptions_user-flush_unsynced']).toBeUndefined()
 
@@ -419,7 +530,10 @@ describe('useSubscriptions — logout cleanup', () => {
   })
 
   it('without any bearer, keeps an unsynced cache — nothing else could carry the change', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false }) as Response))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false }) as Response)
+    )
 
     // No token: the add below stays local and marks the cache unsynced
     const { userId, addSubscription } = makeSubs('user-dirty', '')
@@ -434,12 +548,20 @@ describe('useSubscriptions — logout cleanup', () => {
 
   it('discards load() result that resolves after logout', async () => {
     let resolveLoad!: (v: Response) => void
-    const slowFetch = vi.fn(() => new Promise<Response>(r => { resolveLoad = r }))
+    const slowFetch = vi.fn(
+      () =>
+        new Promise<Response>((r) => {
+          resolveLoad = r
+        })
+    )
     vi.stubGlobal('fetch', slowFetch)
 
     const userId = ref('user-Y')
     const accessToken = ref('tok')
-    const { subscriptions } = useSubscriptions(() => userId.value, () => accessToken.value)
+    const { subscriptions } = useSubscriptions(
+      () => userId.value,
+      () => accessToken.value
+    )
 
     await flush()
     // load() is in flight — resolveLoad not called yet
@@ -450,7 +572,12 @@ describe('useSubscriptions — logout cleanup', () => {
     expect(subscriptions.value).toEqual([])
 
     // Now the slow server response arrives — should be ignored
-    resolveLoad({ ok: true, json: async () => [{ id: 'stale', url: 'http://x.ics', name: 'X', color: '#f00', enabled: true }] } as Response)
+    resolveLoad({
+      ok: true,
+      json: async () => [
+        { id: 'stale', url: 'http://x.ics', name: 'X', color: '#f00', enabled: true }
+      ]
+    } as Response)
     await flush()
 
     // State must remain cleared, not repopulated with the old user's data
@@ -459,22 +586,30 @@ describe('useSubscriptions — logout cleanup', () => {
 
   it('discards fetchOne() events/errors that resolve after user switch', async () => {
     let resolveFeed!: (v: Response) => void
-    vi.stubGlobal('fetch', vi.fn((url: string) => {
-      if (String(url).includes('ics-proxy')) {
-        return new Promise<Response>(r => { resolveFeed = r })
-      }
-      return Promise.resolve({ ok: false } as Response)
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (String(url).includes('ics-proxy')) {
+          return new Promise<Response>((r) => {
+            resolveFeed = r
+          })
+        }
+        return Promise.resolve({ ok: false } as Response)
+      })
+    )
 
     const userId = ref('user-Z')
     const accessToken = ref('tok')
     const { subscriptions, subscriptionEvents, subscriptionErrors, fetchAll } = useSubscriptions(
-      () => userId.value, () => accessToken.value,
+      () => userId.value,
+      () => accessToken.value
     )
     await flush()
 
     // Seed a subscription and kick off a feed fetch — it hangs
-    subscriptions.value = [{ id: 'sub-z', url: 'http://z.ics', name: 'Z', color: '#00f', enabled: true }]
+    subscriptions.value = [
+      { id: 'sub-z', url: 'http://z.ics', name: 'Z', color: '#00f', enabled: true }
+    ]
     fetchAll()
 
     // Switch user before the feed response arrives
@@ -490,17 +625,23 @@ describe('useSubscriptions — logout cleanup', () => {
   })
 
   it('clears events and errors immediately when switching from user A to user B', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false }) as Response))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false }) as Response)
+    )
 
     const userId = ref('user-A')
     const accessToken = ref('tok')
     const { subscriptions, subscriptionEvents, subscriptionErrors } = useSubscriptions(
-      () => userId.value, () => accessToken.value,
+      () => userId.value,
+      () => accessToken.value
     )
     await flush()
 
     // Pre-seed state as if user A had loaded subscriptions, events and an error
-    subscriptions.value = [{ id: 'sub-a', url: 'http://a.ics', name: 'A', color: '#f00', enabled: true }]
+    subscriptions.value = [
+      { id: 'sub-a', url: 'http://a.ics', name: 'A', color: '#f00', enabled: true }
+    ]
     subscriptionEvents.value = [{ uid: 'sub_a_1' } as never]
     subscriptionErrors.value = { 'sub-a': 'HTTP 503' }
 
@@ -521,24 +662,35 @@ describe('useSubscriptions — feed content validation', () => {
   // Seeds one enabled subscription and runs fetchOne() against the given feed response.
   async function fetchFeed(body: string, contentType: string) {
     const onError = vi.fn()
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (String(url).includes('ics-proxy')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: (h: string) => (h.toLowerCase() === 'content-type' ? contentType : null) },
-          text: async () => body,
-        } as unknown as Response
-      }
-      return { ok: false } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('ics-proxy')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: {
+              get: (h: string) => (h.toLowerCase() === 'content-type' ? contentType : null)
+            },
+            text: async () => body
+          } as unknown as Response
+        }
+        return { ok: false } as Response
+      })
+    )
 
     const userId = ref('user-V')
     const accessToken = ref('tok')
-    const subs = useSubscriptions(() => userId.value, () => accessToken.value, onError)
+    const subs = useSubscriptions(
+      () => userId.value,
+      () => accessToken.value,
+      onError
+    )
     await flush()
 
-    subs.subscriptions.value = [{ id: 'sub-v', url: 'http://v.ics', name: 'V', color: '#0f0', enabled: true }]
+    subs.subscriptions.value = [
+      { id: 'sub-v', url: 'http://v.ics', name: 'V', color: '#0f0', enabled: true }
+    ]
     await subs.fetchAll()
     await flush()
 
@@ -548,7 +700,8 @@ describe('useSubscriptions — feed content validation', () => {
   it('reports an error when the proxy route falls through to the OpenCloud SPA', async () => {
     // Exactly what an unconfigured /ics-proxy/ route returns: HTTP 200 + index.html
     const { subscriptionErrors, onError } = await fetchFeed(
-      '<!DOCTYPE html><html lang="en"><head><base href="/"/>', 'text/html; charset=utf-8',
+      '<!DOCTYPE html><html lang="en"><head><base href="/"/>',
+      'text/html; charset=utf-8'
     )
 
     expect(subscriptionErrors.value['sub-v']).toMatch(/ICS proxy unreachable/)
@@ -563,7 +716,8 @@ describe('useSubscriptions — feed content validation', () => {
 
   it('accepts a valid feed and records no error', async () => {
     const { subscriptionErrors, onError } = await fetchFeed(
-      'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n', 'text/calendar; charset=utf-8',
+      'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n',
+      'text/calendar; charset=utf-8'
     )
 
     expect(subscriptionErrors.value).toEqual({})
@@ -572,7 +726,8 @@ describe('useSubscriptions — feed content validation', () => {
 
   it('accepts a feed prefixed with a UTF-8 BOM', async () => {
     const { subscriptionErrors } = await fetchFeed(
-      '﻿BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n', 'text/calendar',
+      '﻿BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n',
+      'text/calendar'
     )
 
     expect(subscriptionErrors.value).toEqual({})
@@ -587,18 +742,24 @@ describe('useSubscriptions — surviving a failed server write', () => {
   // load replaced the local list with the older server copy — wiping the entry
   // from localStorage too. It was unrecoverable and completely silent.
   it('keeps a subscription whose write failed, across a reload', async () => {
-    const serverSubs = [{ id: 'srv-1', url: 'http://old.ics', name: 'Old', color: '#888', enabled: true }]
+    const serverSubs = [
+      { id: 'srv-1', url: 'http://old.ics', name: 'Old', color: '#888', enabled: true }
+    ]
     let putFails = true
     const putBodies: string[] = []
 
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') {
-        putBodies.push(init.body as string)
-        return { ok: !putFails, status: putFails ? 503 : 200 } as Response
-      }
-      if (String(url).includes('subscriptions.json')) return { ok: true, json: async () => serverSubs } as Response
-      return { ok: false } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          putBodies.push(init.body as string)
+          return { ok: !putFails, status: putFails ? 503 : 200 } as Response
+        }
+        if (String(url).includes('subscriptions.json'))
+          return { ok: true, json: async () => serverSubs } as Response
+        return { ok: false } as Response
+      })
+    )
 
     // Session 1 — user adds the feed, the write fails
     const s1 = makeSubs('user-reload', 'tok')
@@ -615,27 +776,34 @@ describe('useSubscriptions — surviving a failed server write', () => {
     const s2 = makeSubs('user-reload', 'tok')
     await flush()
 
-    const urls = s2.subscriptions.value.map(x => x.url)
+    const urls = s2.subscriptions.value.map((x) => x.url)
     expect(urls).toContain('http://fortuna.ics')
     expect(urls).toContain('http://old.ics')
 
     // …and it gets pushed up rather than only living locally
     const lastPut = JSON.parse(putBodies[putBodies.length - 1]) as { url: string }[]
-    expect(lastPut.map(x => x.url)).toContain('http://fortuna.ics')
+    expect(lastPut.map((x) => x.url)).toContain('http://fortuna.ics')
   })
 
   it('reports a failed write instead of swallowing it', async () => {
     const onSyncError = vi.fn()
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') return { ok: false, status: 500 } as Response
-      if (String(url).includes('subscriptions.json')) return { ok: true, json: async () => [] } as Response
-      return { ok: false } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') return { ok: false, status: 500 } as Response
+        if (String(url).includes('subscriptions.json'))
+          return { ok: true, json: async () => [] } as Response
+        return { ok: false } as Response
+      })
+    )
 
     const userId = ref('user-msg')
     const accessToken = ref('tok')
     const { addSubscription } = useSubscriptions(
-      () => userId.value, () => accessToken.value, undefined, onSyncError,
+      () => userId.value,
+      () => accessToken.value,
+      undefined,
+      onSyncError
     )
     await flush()
     addSubscription('http://x.ics', 'X', '#fff')
@@ -643,18 +811,24 @@ describe('useSubscriptions — surviving a failed server write', () => {
     vi.runAllTimers()
     await flush()
 
-    expect(onSyncError).toHaveBeenCalledWith(expect.stringMatching(/could not be saved on the server/))
+    expect(onSyncError).toHaveBeenCalledWith(
+      expect.stringMatching(/could not be saved on the server/)
+    )
   })
 
   it('does not resurrect an entry deleted elsewhere once the write was confirmed', async () => {
     // Guards the merge: after a successful write the marker is cleared, so a
     // later load takes the server copy verbatim rather than re-adding old items.
     let serverSubs = [{ id: 'a', url: 'http://a.ics', name: 'A', color: '#111', enabled: true }]
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') return { ok: true } as Response
-      if (String(url).includes('subscriptions.json')) return { ok: true, json: async () => serverSubs } as Response
-      return { ok: false } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') return { ok: true } as Response
+        if (String(url).includes('subscriptions.json'))
+          return { ok: true, json: async () => serverSubs } as Response
+        return { ok: false } as Response
+      })
+    )
 
     const s1 = makeSubs('user-del', 'tok')
     await flush()
@@ -673,17 +847,23 @@ describe('useSubscriptions — surviving a failed server write', () => {
 })
 
 describe('mergeSubscriptions', () => {
-  const sub = (id: string, name: string) => ({ id, url: `http://${id}.ics`, name, color: '#000', enabled: true })
+  const sub = (id: string, name: string) => ({
+    id,
+    url: `http://${id}.ics`,
+    name,
+    color: '#000',
+    enabled: true
+  })
 
   it('keeps entries that exist on only one side', () => {
     const merged = mergeSubscriptions([sub('local', 'L')], [sub('server', 'S')])
-    expect(merged.map(s => s.id)).toEqual(['server', 'local'])
+    expect(merged.map((s) => s.id)).toEqual(['server', 'local'])
   })
 
   it('lets the local version win for the same id', () => {
     const merged = mergeSubscriptions(
       [{ ...sub('x', 'renamed'), enabled: false }],
-      [sub('x', 'original')],
+      [sub('x', 'original')]
     )
     expect(merged).toHaveLength(1)
     expect(merged[0].name).toBe('renamed')
@@ -691,8 +871,8 @@ describe('mergeSubscriptions', () => {
   })
 
   it('handles empty sides', () => {
-    expect(mergeSubscriptions([], [sub('s', 'S')]).map(s => s.id)).toEqual(['s'])
-    expect(mergeSubscriptions([sub('l', 'L')], []).map(s => s.id)).toEqual(['l'])
+    expect(mergeSubscriptions([], [sub('s', 'S')]).map((s) => s.id)).toEqual(['s'])
+    expect(mergeSubscriptions([sub('l', 'L')], []).map((s) => s.id)).toEqual(['l'])
     expect(mergeSubscriptions([], [])).toEqual([])
   })
 })
@@ -701,7 +881,9 @@ describe('mergeSubscriptions', () => {
 
 // A fake WebDAV file that honours If-Match, so the conflict path is exercised
 // for real rather than asserted against a hand-rolled 412.
-function fakeWebdav(initial: { id: string; url: string; name: string; color: string; enabled: boolean }[]) {
+function fakeWebdav(
+  initial: { id: string; url: string; name: string; color: string; enabled: boolean }[]
+) {
   const state = { list: initial, etag: 'v1', version: 1, puts: [] as (string | undefined)[] }
   const headers = () => ({ get: (h: string) => (h.toLowerCase() === 'etag' ? state.etag : null) })
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -724,7 +906,13 @@ function fakeWebdav(initial: { id: string; url: string; name: string; color: str
   return { state, fetchMock }
 }
 
-const sub = (id: string, name: string) => ({ id, url: `http://${id}.ics`, name, color: '#000', enabled: true })
+const sub = (id: string, name: string) => ({
+  id,
+  url: `http://${id}.ics`,
+  name,
+  color: '#000',
+  enabled: true
+})
 
 describe('useSubscriptions — concurrent writes', () => {
   it('sends If-Match once an ETag is known', async () => {
@@ -744,16 +932,19 @@ describe('useSubscriptions — concurrent writes', () => {
   it('omits If-Match when the server sends no ETag', async () => {
     // Backwards compatible: on a server without ETags nothing changes.
     const puts: (string | undefined)[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') {
-        puts.push((init.headers as Record<string, string>)?.['If-Match'])
-        return { ok: true } as Response
-      }
-      if (String(url).includes('subscriptions.json')) {
-        return { ok: true, json: async () => [sub('a', 'A')] } as Response
-      }
-      return { ok: false } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          puts.push((init.headers as Record<string, string>)?.['If-Match'])
+          return { ok: true } as Response
+        }
+        if (String(url).includes('subscriptions.json')) {
+          return { ok: true, json: async () => [sub('a', 'A')] } as Response
+        }
+        return { ok: false } as Response
+      })
+    )
 
     const { toggleSubscription, subscriptions } = makeSubs('user-noetag', 'tok')
     await flush()
@@ -791,35 +982,41 @@ describe('useSubscriptions — concurrent writes', () => {
     expect(state.puts).toHaveLength(2)
     expect(state.puts[0]).toBe('v1')
 
-    const ids = state.list.map(x => x.id)
-    expect(ids).toContain('fortuna')          // the other tab's addition survived
-    expect(state.list.find(x => x.id === 'a')!.enabled).toBe(false)  // our toggle applied
+    const ids = state.list.map((x) => x.id)
+    expect(ids).toContain('fortuna') // the other tab's addition survived
+    expect(state.list.find((x) => x.id === 'a')!.enabled).toBe(false) // our toggle applied
 
     // The UI adopts the reconciled list rather than showing a stale one
-    expect(subscriptions.value.map(x => x.id)).toContain('fortuna')
+    expect(subscriptions.value.map((x) => x.id)).toContain('fortuna')
   })
 
   it('gives up after repeated conflicts and keeps the unsynced marker', async () => {
     const onSyncError = vi.fn()
     // A server that never accepts our write: the ETag moves on every read.
     let n = 0
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') return { ok: false, status: 412 } as Response
-      if (String(url).includes('subscriptions.json')) {
-        n++
-        return {
-          ok: true,
-          headers: { get: () => `v${n}` },
-          json: async () => [sub('a', 'A')],
-        } as unknown as Response
-      }
-      return { ok: false } as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') return { ok: false, status: 412 } as Response
+        if (String(url).includes('subscriptions.json')) {
+          n++
+          return {
+            ok: true,
+            headers: { get: () => `v${n}` },
+            json: async () => [sub('a', 'A')]
+          } as unknown as Response
+        }
+        return { ok: false } as Response
+      })
+    )
 
     const userId = ref('user-conflict')
     const accessToken = ref('tok')
     const { toggleSubscription, subscriptions } = useSubscriptions(
-      () => userId.value, () => accessToken.value, undefined, onSyncError,
+      () => userId.value,
+      () => accessToken.value,
+      undefined,
+      onSyncError
     )
     await flush()
     toggleSubscription(subscriptions.value[0].id)
@@ -836,16 +1033,30 @@ describe('useSubscriptions — concurrent writes', () => {
 // ── issue #6: unguarded storage write and no request cancellation ────────────
 describe('useSubscriptions — storage failures and feed fetch cancellation (issue #6)', () => {
   it('surfaces a failed localStorage write via onSyncError and still fetches the feed', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (String(url).includes('subscriptions.json')) {
-        return { ok: true, json: async () => [], headers: { get: () => null } } as unknown as Response
-      }
-      return { ok: true, status: 200, text: async () => 'BEGIN:VCALENDAR\nEND:VCALENDAR', headers: { get: () => 'text/calendar' } } as unknown as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('subscriptions.json')) {
+          return {
+            ok: true,
+            json: async () => [],
+            headers: { get: () => null }
+          } as unknown as Response
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => 'BEGIN:VCALENDAR\nEND:VCALENDAR',
+          headers: { get: () => 'text/calendar' }
+        } as unknown as Response
+      })
+    )
 
     // Quota exceeded (or private mode) from the very first write.
     const originalSetItem = localStorage.setItem
-    localStorage.setItem = () => { throw new Error('QuotaExceededError') }
+    localStorage.setItem = () => {
+      throw new Error('QuotaExceededError')
+    }
 
     try {
       const userId = ref('user-quota')
@@ -855,14 +1066,16 @@ describe('useSubscriptions — storage failures and feed fetch cancellation (iss
         () => userId.value,
         () => accessToken.value,
         undefined,
-        (m: string) => syncErrors.push(m),
+        (m: string) => syncErrors.push(m)
       )
       await flush()
       // load() could not cache the list: the user is told, once.
       expect(syncErrors.length).toBe(1)
 
       const fetchMock = vi.mocked(fetch)
-      const before = fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).includes('ics-proxy')).length
+      const before = fetchMock.mock.calls.filter((c: unknown[]) =>
+        String(c[0]).includes('ics-proxy')
+      ).length
 
       api.addSubscription('https://quota.test/q.ics', 'Q', '#123abc')
       await flush()
@@ -871,8 +1084,12 @@ describe('useSubscriptions — storage failures and feed fetch cancellation (iss
       expect(syncErrors.length).toBe(2)
       expect(syncErrors[1]).toContain('could not be stored in this browser')
       // …the subscription is in the list, and its feed was fetched anyway.
-      expect(api.subscriptions.value.map((s: { url: string }) => s.url)).toContain('https://quota.test/q.ics')
-      const after = fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).includes('ics-proxy')).length
+      expect(api.subscriptions.value.map((s: { url: string }) => s.url)).toContain(
+        'https://quota.test/q.ics'
+      )
+      const after = fetchMock.mock.calls.filter((c: unknown[]) =>
+        String(c[0]).includes('ics-proxy')
+      ).length
       expect(after).toBeGreaterThan(before)
     } finally {
       localStorage.setItem = originalSetItem
@@ -881,16 +1098,28 @@ describe('useSubscriptions — storage failures and feed fetch cancellation (iss
 
   it('addSubscription fetches only the new feed, not every feed again', async () => {
     const feedCalls: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (String(url).includes('subscriptions.json')) {
-        return { ok: true, json: async () => [
-          { id: 'a', url: 'https://a.test/a.ics', name: 'A', color: '#f00', enabled: true },
-          { id: 'b', url: 'https://b.test/b.ics', name: 'B', color: '#0f0', enabled: true },
-        ], headers: { get: () => null } } as unknown as Response
-      }
-      feedCalls.push(String(url))
-      return { ok: true, status: 200, text: async () => 'BEGIN:VCALENDAR\nEND:VCALENDAR', headers: { get: () => 'text/calendar' } } as unknown as Response
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('subscriptions.json')) {
+          return {
+            ok: true,
+            json: async () => [
+              { id: 'a', url: 'https://a.test/a.ics', name: 'A', color: '#f00', enabled: true },
+              { id: 'b', url: 'https://b.test/b.ics', name: 'B', color: '#0f0', enabled: true }
+            ],
+            headers: { get: () => null }
+          } as unknown as Response
+        }
+        feedCalls.push(String(url))
+        return {
+          ok: true,
+          status: 200,
+          text: async () => 'BEGIN:VCALENDAR\nEND:VCALENDAR',
+          headers: { get: () => 'text/calendar' }
+        } as unknown as Response
+      })
+    )
 
     const { addSubscription, subscriptions } = makeSubs('user-addfeed', 'tok')
     await flush()
@@ -908,17 +1137,25 @@ describe('useSubscriptions — storage failures and feed fetch cancellation (iss
   it('aborts a superseded feed fetch; the old one stays silent', async () => {
     const signals: AbortSignal[] = []
     const pending: Array<(v: Response) => void> = []
-    vi.stubGlobal('fetch', vi.fn((url: string, opts?: { signal?: AbortSignal }) => {
-      if (String(url).includes('subscriptions.json')) {
-        return Promise.resolve({ ok: true, json: async () => [
-          { id: 's1', url: 'https://a.test/a.ics', name: 'A', color: '#f00', enabled: true },
-        ], headers: { get: () => null } } as unknown as Response)
-      }
-      signals.push(opts!.signal!)
-      return new Promise<Response>((r) => pending.push(r))
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, opts?: { signal?: AbortSignal }) => {
+        if (String(url).includes('subscriptions.json')) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => [
+              { id: 's1', url: 'https://a.test/a.ics', name: 'A', color: '#f00', enabled: true }
+            ],
+            headers: { get: () => null }
+          } as unknown as Response)
+        }
+        signals.push(opts!.signal!)
+        return new Promise<Response>((r) => pending.push(r))
+      })
+    )
 
-    const { toggleSubscription, subscriptionErrors, fetchingSubscriptions, subscriptions } = makeSubs('user-abort', 'tok')
+    const { toggleSubscription, subscriptionErrors, fetchingSubscriptions, subscriptions } =
+      makeSubs('user-abort', 'tok')
     await flush()
     expect(signals).toHaveLength(1)
 
@@ -938,7 +1175,12 @@ describe('useSubscriptions — storage failures and feed fetch cancellation (iss
     expect(Object.keys(subscriptionErrors.value)).toHaveLength(0)
     expect(fetchingSubscriptions.value.has('s1')).toBe(true)
 
-    pending[1]({ ok: true, status: 200, text: async () => 'BEGIN:VCALENDAR\nEND:VCALENDAR', headers: { get: () => 'text/calendar' } } as unknown as Response)
+    pending[1]({
+      ok: true,
+      status: 200,
+      text: async () => 'BEGIN:VCALENDAR\nEND:VCALENDAR',
+      headers: { get: () => 'text/calendar' }
+    } as unknown as Response)
     await flush()
     expect(fetchingSubscriptions.value.has('s1')).toBe(false)
     expect(Object.keys(subscriptionErrors.value)).toHaveLength(0)

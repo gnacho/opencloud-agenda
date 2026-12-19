@@ -1,6 +1,12 @@
 <template>
   <div class="event-dialog-overlay" @click.self="$emit('close')">
-    <div ref="dialogEl" class="event-dialog" role="dialog" aria-modal="true" :aria-label="isNew ? t('New Event') : t('Edit Event')">
+    <div
+      ref="dialogEl"
+      class="event-dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="isNew ? t('New Event') : t('Edit Event')"
+    >
       <h2>{{ isNew ? t('New Event') : t('Edit Event') }}</h2>
 
       <label>
@@ -50,25 +56,57 @@
       <div class="attendees">
         <span class="muted">{{ t('Guests') }}</span>
         <div v-for="(att, i) in form.attendees" :key="i" class="attendee-row">
-          <input v-model="att.email" type="text" :placeholder="t('Email address')" :disabled="attendeesReadonly" />
+          <input
+            v-model="att.email"
+            type="text"
+            :placeholder="t('Email address')"
+            :disabled="attendeesReadonly"
+          />
           <span v-if="att.cn" class="attendee-badge">{{ att.cn }}</span>
           <span v-if="att.partstat" class="attendee-badge">{{ partstatLabel(att.partstat) }}</span>
           <span v-if="att.role" class="attendee-badge">{{ roleLabel(att.role) }}</span>
           <span v-if="att.rsvp" class="attendee-badge">RSVP</span>
-          <span v-if="att.cutype && att.cutype !== 'INDIVIDUAL'" class="attendee-badge">{{ att.cutype }}</span>
-          <button v-if="!attendeesReadonly" type="button" class="btn-attendee-remove" :title="t('Remove')" @click="removeAttendee(i)">×</button>
+          <span v-if="att.cutype && att.cutype !== 'INDIVIDUAL'" class="attendee-badge">{{
+            att.cutype
+          }}</span>
+          <button
+            v-if="!attendeesReadonly"
+            type="button"
+            class="btn-attendee-remove"
+            :title="t('Remove')"
+            @click="removeAttendee(i)"
+          >
+            ×
+          </button>
         </div>
-        <button v-if="!attendeesReadonly" type="button" class="btn-add-attendee" @click="addAttendee()">+ {{ t('Add guest') }}</button>
+        <button
+          v-if="!attendeesReadonly"
+          type="button"
+          class="btn-add-attendee"
+          @click="addAttendee()"
+        >
+          + {{ t('Add guest') }}
+        </button>
         <p v-if="form.attendees.length" class="scheduling-note">
-          {{ t('Guests are saved with the event. No invitation is sent, because this app does not implement calendar scheduling.') }}
+          {{
+            t(
+              'Guests are saved with the event. No invitation is sent, because this app does not implement calendar scheduling.'
+            )
+          }}
         </p>
       </div>
 
       <!-- Repeat — always editable; note shown when editing a recurring series -->
-      <p v-if="event?.seriesUid" class="series-note">{{ t('This event repeats. Saving asks which events the change applies to.') }}</p>
+      <p v-if="event?.seriesUid" class="series-note">
+        {{ t('This event repeats. Saving asks which events the change applies to.') }}
+      </p>
 
       <p v-if="unmodelledParts.length" class="series-note">
-        {{ t('This repetition rule cannot be shown in full here. It is kept as it is unless you change the repetition below.') }}
+        {{
+          t(
+            'This repetition rule cannot be shown in full here. It is kept as it is unless you change the repetition below.'
+          )
+        }}
       </p>
 
       <label>
@@ -84,24 +122,46 @@
 
       <label v-if="form.repeatFreq !== 'NONE'" class="row repeat-interval">
         {{ t('Every') }}
-        <input type="number" v-model.number="form.repeatInterval" min="1" max="99" class="count-input" @change="markRecurrenceEdited" />
+        <input
+          v-model.number="form.repeatInterval"
+          type="number"
+          min="1"
+          max="99"
+          class="count-input"
+          @change="markRecurrenceEdited"
+        />
         {{ intervalUnitLabel }}
       </label>
 
       <div v-if="form.repeatFreq === 'MONTHLY'" class="repeat-monthly">
         <label class="row">
-          <input type="radio" v-model="form.monthlyType" value="DAYOFMONTH" @change="markRecurrenceEdited" />
+          <input
+            v-model="form.monthlyType"
+            type="radio"
+            value="DAYOFMONTH"
+            @change="markRecurrenceEdited"
+          />
           {{ t('On day') }} {{ autoMonthDay }}
         </label>
         <label class="row">
-          <input type="radio" v-model="form.monthlyType" value="NTHWEEKDAY" @change="markRecurrenceEdited" />
+          <input
+            v-model="form.monthlyType"
+            type="radio"
+            value="NTHWEEKDAY"
+            @change="markRecurrenceEdited"
+          />
           {{ t('On the') }} {{ autoNthWeekdayLabel }}
         </label>
       </div>
 
       <div v-if="form.repeatFreq === 'WEEKLY'" class="repeat-days">
         <label v-for="(label, day) in weekDayLabels" :key="day" class="day-label">
-          <input type="checkbox" :value="day" v-model="form.repeatDays" @change="markRecurrenceEdited" />
+          <input
+            v-model="form.repeatDays"
+            type="checkbox"
+            :value="day"
+            @change="markRecurrenceEdited"
+          />
           {{ label }}
         </label>
       </div>
@@ -116,10 +176,22 @@
           </select>
         </label>
         <label v-if="form.repeatEndType === 'COUNT'" class="row">
-          <input type="number" v-model.number="form.repeatCount" min="1" max="999" class="count-input" @change="markRecurrenceEdited" />
+          <input
+            v-model.number="form.repeatCount"
+            type="number"
+            min="1"
+            max="999"
+            class="count-input"
+            @change="markRecurrenceEdited"
+          />
           {{ t('times') }}
         </label>
-        <input v-if="form.repeatEndType === 'UNTIL'" type="date" v-model="form.repeatUntil" @change="markRecurrenceEdited" />
+        <input
+          v-if="form.repeatEndType === 'UNTIL'"
+          v-model="form.repeatUntil"
+          type="date"
+          @change="markRecurrenceEdited"
+        />
       </div>
 
       <!-- Reminder - hidden when editing a recurring series: the series edit
@@ -163,22 +235,18 @@
 
       <div v-if="!scopeMode" class="actions">
         <template v-if="!isNew">
-          <button
-            v-if="!event?.seriesUid"
-            class="danger"
-            :disabled="saving"
-            @click="handleDelete"
-          >{{ t('Delete') }}</button>
-          <button
-            v-else
-            class="danger"
-            :disabled="saving"
-            @click="scopeMode = 'delete'"
-          >{{ t('Delete') }}</button>
+          <button v-if="!event?.seriesUid" class="danger" :disabled="saving" @click="handleDelete">
+            {{ t('Delete') }}
+          </button>
+          <button v-else class="danger" :disabled="saving" @click="scopeMode = 'delete'">
+            {{ t('Delete') }}
+          </button>
         </template>
         <span class="spacer" />
         <button :disabled="saving" @click="$emit('close')">{{ t('Cancel') }}</button>
-        <button class="primary" :disabled="saving" @click="handleSave">{{ saving ? t('Saving…') : t('Save') }}</button>
+        <button class="primary" :disabled="saving" @click="handleSave">
+          {{ saving ? t('Saving…') : t('Save') }}
+        </button>
       </div>
 
       <p v-if="saveError" class="error-msg">{{ saveError }}</p>
@@ -195,12 +263,11 @@ import type { Calendar, CalendarEvent, Attendee } from '@/services/caldav'
 import { useI18n } from '@/composables/useI18n'
 import { useDialogA11y } from '@/composables/useDialogA11y'
 import {
-  DAY_NAMES,
   getNthWeekday,
   parseRrule,
   buildRrule as buildRruleUtil,
   resolveRrule,
-  unmodelledRruleParts,
+  unmodelledRruleParts
 } from '@/utils/rrule'
 import { findCalendarByHref } from '@/utils/calendarMatch'
 import type { RepeatFreq, RepeatEnd } from '@/utils/rrule'
@@ -221,7 +288,10 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'save', event: Omit<CalendarEvent, 'uid' | 'calendarHref' | 'etag'> & { calendarHref: string }): void
+  (
+    e: 'save',
+    event: Omit<CalendarEvent, 'uid' | 'calendarHref' | 'etag'> & { calendarHref: string }
+  ): void
   (e: 'update', event: CalendarEvent): void
   (e: 'update-instance', event: CalendarEvent): void
   (e: 'update-following', event: CalendarEvent): void
@@ -238,16 +308,16 @@ const organizer = computed(() => props.event?.organizer ?? null)
 
 const PARTSTAT_LABELS: Record<string, string> = {
   'NEEDS-ACTION': t('Needs action'),
-  'ACCEPTED': t('Accepted'),
-  'DECLINED': t('Declined'),
-  'TENTATIVE': t('Tentative'),
-  'DELEGATED': t('Delegated'),
+  ACCEPTED: t('Accepted'),
+  DECLINED: t('Declined'),
+  TENTATIVE: t('Tentative'),
+  DELEGATED: t('Delegated')
 }
 const ROLE_LABELS: Record<string, string> = {
-  'CHAIR': t('Chair'),
+  CHAIR: t('Chair'),
   'REQ-PARTICIPANT': t('Required'),
   'OPT-PARTICIPANT': t('Optional'),
-  'NON-PARTICIPANT': t('Non-participant'),
+  'NON-PARTICIPANT': t('Non-participant')
 }
 function partstatLabel(partstat: string): string {
   return PARTSTAT_LABELS[partstat] ?? partstat
@@ -273,18 +343,39 @@ function normalizedAttendees(): Attendee[] {
 // Which scope question is open, if any. It is per dialog: opening another
 // event must not inherit it.
 const scopeMode = ref<'save' | 'delete' | null>(null)
-watch(() => props.event, () => { scopeMode.value = null })
+watch(
+  () => props.event,
+  () => {
+    scopeMode.value = null
+  }
+)
 
 const scopeOptions = computed(() => [
-  { id: 'this', label: t('This event'), hint: t('Only this event changes. The rest of the series stays as it is.') },
-  { id: 'following', label: t('This and following events'), hint: t('This event and the ones after it change. The earlier ones stay.') },
-  { id: 'all', label: t('All events'), hint: t('The whole series changes, earlier events included.') },
+  {
+    id: 'this',
+    label: t('This event'),
+    hint: t('Only this event changes. The rest of the series stays as it is.')
+  },
+  {
+    id: 'following',
+    label: t('This and following events'),
+    hint: t('This event and the ones after it change. The earlier ones stay.')
+  },
+  {
+    id: 'all',
+    label: t('All events'),
+    hint: t('The whole series changes, earlier events included.')
+  }
 ])
-const scopeTitle = computed(() => scopeMode.value === 'delete' ? t('Delete events') : t('Save changes'))
-const scopeQuestion = computed(() => scopeMode.value === 'delete'
-  ? t('Which events do you want to delete?')
-  : t('Which events should the change apply to?'))
-const scopeConfirm = computed(() => scopeMode.value === 'delete' ? t('Delete') : t('Save'))
+const scopeTitle = computed(() =>
+  scopeMode.value === 'delete' ? t('Delete events') : t('Save changes')
+)
+const scopeQuestion = computed(() =>
+  scopeMode.value === 'delete'
+    ? t('Which events do you want to delete?')
+    : t('Which events should the change apply to?')
+)
+const scopeConfirm = computed(() => (scopeMode.value === 'delete' ? t('Delete') : t('Save')))
 
 function onScope(id: string) {
   const mode = scopeMode.value
@@ -305,20 +396,30 @@ const isSeriesEvent = computed(() => !isNew.value && !!props.event?.seriesUid)
 const attendeesReadonly = computed(() => isSeriesEvent.value)
 
 const weekDayLabels: Record<string, string> = {
-  MO: t('Mo'), TU: t('Tu'), WE: t('We'), TH: t('Th'),
-  FR: t('Fr'), SA: t('Sa'), SU: t('Su'),
+  MO: t('Mo'),
+  TU: t('Tu'),
+  WE: t('We'),
+  TH: t('Th'),
+  FR: t('Fr'),
+  SA: t('Sa'),
+  SU: t('Su')
 }
 
 const DAY_LABELS: Record<string, string> = {
-  SU: t('Sun'), MO: t('Mon'), TU: t('Tue'), WE: t('Wed'),
-  TH: t('Thu'), FR: t('Fri'), SA: t('Sat'),
+  SU: t('Sun'),
+  MO: t('Mon'),
+  TU: t('Tue'),
+  WE: t('Wed'),
+  TH: t('Thu'),
+  FR: t('Fri'),
+  SA: t('Sat')
 }
 const ORDINALS = [t('1st'), t('2nd'), t('3rd'), t('4th')]
 
 function nthWeekdayLabel(byday: string): string {
   const m = byday.match(/^(-?\d+)([A-Z]{2})$/)
   if (!m) return byday
-  const n = parseInt(m[1])
+  const n = parseInt(m[1], 10)
   const day = DAY_LABELS[m[2]] ?? m[2]
   const ord = n === -1 ? t('Last') : (ORDINALS[n - 1] ?? `${n}.`)
   return `${ord} ${day}`
@@ -335,10 +436,12 @@ function toLocalDateTimeString(d: Date) {
 
 const defaultStart = props.defaultStart ?? new Date()
 const defaultEnd = props.defaultEnd ?? new Date(defaultStart.getTime() + 60 * 60 * 1000)
-const defaultCalHref =
-  props.event?.calendarHref
-    ? findCalendarByHref(props.calendars, props.event!.calendarHref)?.href ?? props.activeCalendarHref ?? props.calendars[0]?.href ?? ''
-    : props.activeCalendarHref ?? props.calendars[0]?.href ?? ''
+const defaultCalHref = props.event?.calendarHref
+  ? (findCalendarByHref(props.calendars, props.event!.calendarHref)?.href ??
+    props.activeCalendarHref ??
+    props.calendars[0]?.href ??
+    '')
+  : (props.activeCalendarHref ?? props.calendars[0]?.href ?? '')
 
 // For all-day events, iCal DTEND is exclusive (= last day + 1).
 // Show the inclusive last day in the dialog; add 1 day back when saving.
@@ -361,9 +464,7 @@ const form = reactive({
   allDay: props.event?.allDay ?? props.defaultAllDay ?? false,
   startDate: toLocalDateString(props.event?.start ?? defaultStart),
   endDate: toLocalDateString(
-    props.event?.allDay
-      ? allDayEndForDisplay(props.event.end)
-      : (props.event?.end ?? defaultEnd),
+    props.event?.allDay ? allDayEndForDisplay(props.event.end) : (props.event?.end ?? defaultEnd)
   ),
   startDateTime: toLocalDateTimeString(props.event?.start ?? defaultStart),
   endDateTime: toLocalDateTimeString(props.event?.end ?? defaultEnd),
@@ -372,29 +473,34 @@ const form = reactive({
   // Editable email list. Addresses are kept bare (mailto: stripped) for the
   // input and re-wrapped on save; the other fields carry over for display and
   // for being written back unchanged.
-  attendees: props.event?.attendees?.map((a) => ({ ...a, email: displayEmail(a.email) })) ?? [] as Attendee[],
+  attendees:
+    props.event?.attendees?.map((a) => ({ ...a, email: displayEmail(a.email) })) ??
+    ([] as Attendee[]),
   calendarHref: defaultCalHref,
   repeatFreq: (parsedRrule?.freq ?? 'NONE') as RepeatFreq,
   repeatInterval: parsedRrule?.interval ?? 1,
-  repeatDays: parsedRrule?.days ?? [] as string[],
+  repeatDays: parsedRrule?.days ?? ([] as string[]),
   monthlyType: (parsedRrule?.monthlyType ?? 'DAYOFMONTH') as 'DAYOFMONTH' | 'NTHWEEKDAY',
   monthlyByday: parsedRrule?.monthlyByday ?? '',
   repeatEndType: (parsedRrule?.endType ?? 'NEVER') as RepeatEnd,
   repeatCount: parsedRrule?.count ?? 10,
   repeatUntil: parsedRrule?.until ?? '',
-  reminder: initialReminder(),
+  reminder: initialReminder()
 })
 
 // Auto-compute Nth weekday from start date (used as default for monthly NTHWEEKDAY)
-const startDateForCalc = computed(() =>
-  new Date(form.allDay ? form.startDate + 'T00:00:00' : form.startDateTime)
+const startDateForCalc = computed(
+  () => new Date(form.allDay ? form.startDate + 'T00:00:00' : form.startDateTime)
 )
 const autoNthWeekday = computed(() => getNthWeekday(startDateForCalc.value))
 const autoNthWeekdayLabel = computed(() => nthWeekdayLabel(autoNthWeekday.value))
 const autoMonthDay = computed(() => startDateForCalc.value.getDate())
 
 const INTERVAL_UNITS: Record<string, string> = {
-  DAILY: t('day(s)'), WEEKLY: t('week(s)'), MONTHLY: t('month(s)'), YEARLY: t('year(s)'),
+  DAILY: t('day(s)'),
+  WEEKLY: t('week(s)'),
+  MONTHLY: t('month(s)'),
+  YEARLY: t('year(s)')
 }
 const intervalUnitLabel = computed(() => INTERVAL_UNITS[form.repeatFreq] ?? '')
 
@@ -407,7 +513,7 @@ function markRecurrenceEdited() {
 }
 
 const unmodelledParts = computed(() =>
-  props.event?.rrule ? unmodelledRruleParts(props.event.rrule) : [],
+  props.event?.rrule ? unmodelledRruleParts(props.event.rrule) : []
 )
 
 function buildRrule(): string | undefined {
@@ -421,7 +527,7 @@ function buildRrule(): string | undefined {
     count: form.repeatCount,
     until: form.repeatUntil,
     startDate: startDateForCalc.value,
-    allDay: form.allDay,
+    allDay: form.allDay
   })
 }
 
@@ -431,7 +537,7 @@ function rruleForSave(): string | undefined {
   return resolveRrule({
     original: props.event?.rrule,
     rebuilt: buildRrule(),
-    recurrenceEdited: recurrenceEdited.value,
+    recurrenceEdited: recurrenceEdited.value
   })
 }
 
@@ -441,21 +547,28 @@ function parseDates() {
 
 function validateForm(): { start: Date; end: Date } | null {
   saveError.value = null
-  if (!form.title.trim()) { saveError.value = t('Title is required.'); return null }
+  if (!form.title.trim()) {
+    saveError.value = t('Title is required.')
+    return null
+  }
   const { start, end } = parseDates()
   // Checks validity, not just the order: an empty field yields an Invalid Date,
   // which compares false against everything and used to reach the ICS builder.
   const dateError = validateFormDates(start, end)
-  if (dateError) { saveError.value = t(dateError); return null }
-  if (!form.calendarHref) { saveError.value = t('Please select a calendar.'); return null }
+  if (dateError) {
+    saveError.value = t(dateError)
+    return null
+  }
+  if (!form.calendarHref) {
+    saveError.value = t('Please select a calendar.')
+    return null
+  }
   return { start, end }
 }
 
 // Map the select value back to the model fields the CalDAV layer writes.
 function reminderMinutesValue(): number | undefined {
-  return form.reminder === 'none' || form.reminder === 'foreign'
-    ? undefined
-    : Number(form.reminder)
+  return form.reminder === 'none' || form.reminder === 'foreign' ? undefined : Number(form.reminder)
 }
 
 function foreignAlarmValue(): boolean | undefined {
@@ -490,7 +603,7 @@ function buildUpdatedEvent(start: Date, end: Date): CalendarEvent | null {
     rrule: rruleForSave(),
     reminderMinutes: reminderMinutesValue(),
     foreignAlarm: foreignAlarmValue(),
-    attendees: normalizedAttendees(),
+    attendees: normalizedAttendees()
   }
 }
 
@@ -509,7 +622,7 @@ function handleSave() {
       calendarHref: form.calendarHref,
       rrule: rruleForSave(),
       reminderMinutes: reminderMinutesValue(),
-      attendees: normalizedAttendees(),
+      attendees: normalizedAttendees()
     })
     return
   }

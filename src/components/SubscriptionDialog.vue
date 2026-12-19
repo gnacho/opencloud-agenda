@@ -1,6 +1,12 @@
 <template>
   <div class="dialog-overlay" @click.self="$emit('close')">
-    <div ref="dialogEl" class="dialog" role="dialog" aria-modal="true" :aria-label="t('Add Subscription')">
+    <div
+      ref="dialogEl"
+      class="dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="t('Add Subscription')"
+    >
       <h2>{{ t('Add Subscription') }}</h2>
 
       <label>
