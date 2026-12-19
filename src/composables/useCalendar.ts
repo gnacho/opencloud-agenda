@@ -299,6 +299,32 @@ export function useCalendar() {
     )
   }
 
+  async function setCalendarColor(href: string, color: string): Promise<void> {
+    const c = await getClient()
+    await c.setCalendarColor(href, color)
+    calendars.value = calendars.value.map(cal => (cal.href === href ? { ...cal, color } : cal))
+  }
+
+  /**
+   * Delete a calendar and drop everything the app held about it.
+   *
+   * The events of a deleted collection cannot stay in `events`, and its cache
+   * entry and hidden flag would otherwise outlive it and be inherited by a new
+   * calendar that happened to reuse the href.
+   */
+  async function deleteCalendar(href: string): Promise<void> {
+    const c = await getClient()
+    await c.deleteCalendar(href)
+    calendars.value = calendars.value.filter(cal => cal.href !== href)
+    events.value = events.value.filter(e => !e.calendarHref.startsWith(href))
+    if (activeCalendarHref.value === href) activeCalendarHref.value = calendars.value[0]?.href ?? null
+    if (hiddenCalendars.value.has(href)) {
+      const next = new Set(hiddenCalendars.value)
+      next.delete(href)
+      hiddenCalendars.value = next
+    }
+  }
+
   async function deleteEvent(event: CalendarEvent): Promise<void> {
     const c = await getMutatingClient(event.calendarHref)
     await c.deleteEvent(event)
@@ -419,5 +445,7 @@ export function useCalendar() {
     deleteOccurrence,
     deleteSeriesFrom,
     renameCalendar,
+    setCalendarColor,
+    deleteCalendar,
   }
 }

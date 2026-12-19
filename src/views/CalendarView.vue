@@ -27,7 +27,7 @@
           />
           <span
             class="cal-dot"
-            :style="{ backgroundColor: cal.color ?? '#0082c9' }"
+            :style="{ backgroundColor: cal.color ?? DEFAULT_CALENDAR_COLOR }"
           />
           <input
             v-if="renamingHref === cal.href"
@@ -44,6 +44,13 @@
             class="cal-name"
             @dblclick.stop="startRename(cal)"
           >{{ cal.displayName }}</span>
+          <button
+            v-if="renamingHref !== cal.href"
+            class="btn-cal-edit"
+            :title="t('Edit calendar')"
+            :aria-label="t('Edit calendar')"
+            @click.stop="editingCalendar = cal"
+          >&#9881;</button>
         </li>
       </ul>
 
@@ -103,11 +110,18 @@
     <!-- Help overlay -->
     <HelpView v-if="helpOpen" @close="helpOpen = false" />
 
-    <!-- Calendar creation dialog -->
+    <!-- Calendar dialog: creation, or editing when a calendar is passed -->
     <CalendarDialog
-      v-if="calendarDialogOpen"
+      v-if="calendarDialogOpen || editingCalendar"
+      :key="editingCalendar?.href ?? 'new'"
+      :calendar="editingCalendar ?? undefined"
+      :event-count="editingCalendarEventCount"
+      :busy="saving"
+      :error="calendarDialogError"
       @create="handleCreateCalendar"
-      @close="calendarDialogOpen = false"
+      @save="handleSaveCalendar"
+      @delete="handleDeleteCalendar"
+      @close="closeCalendarDialog"
     />
 
     <!-- Subscription URL / QR dialog -->
@@ -182,7 +196,8 @@ import type { IcsSubscription } from '@/composables/useSubscriptions'
 import { useAuth } from '@/composables/useAuth'
 import { currentLanguage, useI18n } from '@/composables/useI18n'
 import { useMessages } from '@opencloud-eu/web-pkg'
-import type { CalendarEvent } from '@/services/caldav'
+import type { Calendar, CalendarEvent } from '@/services/caldav'
+import { DEFAULT_CALENDAR_COLOR } from '@/constants'
 import { addDays, formatEventRange } from '@/utils/eventFormat'
 import { findCalendarByHref } from '@/utils/calendarMatch'
 import { contrastText, isNearWhite, schemeForBackground } from '@/utils/theme'
@@ -203,6 +218,8 @@ const {
   loadEvents,
   createCalendar,
   renameCalendar,
+  setCalendarColor,
+  deleteCalendar,
   createEvent,
   updateEvent,
   updateInstance,
@@ -263,15 +280,63 @@ async function commitRename(href: string) {
 
 // --- calendar dialog state ---
 const calendarDialogOpen = ref(false)
+const editingCalendar = ref<Calendar | null>(null)
+const calendarDialogError = ref<string | null>(null)
+
+// Only the events already loaded can be counted, so the delete confirmation
+// says "currently holds", not "holds".
+const editingCalendarEventCount = computed(() => {
+  const href = editingCalendar.value?.href
+  if (!href) return 0
+  return events.value.filter(e => e.calendarHref.startsWith(href)).length
+})
+
+function closeCalendarDialog() {
+  calendarDialogOpen.value = false
+  editingCalendar.value = null
+  calendarDialogError.value = null
+}
 
 async function handleCreateCalendar(name: string, color: string) {
   // Same rule as the event dialog: close on success, not before the request.
   saving.value = true
+  calendarDialogError.value = null
   try {
     await createCalendar(name, color)
-    calendarDialogOpen.value = false
+    closeCalendarDialog()
   } catch (e: unknown) {
-    alert(e instanceof Error ? e.message : String(e))
+    calendarDialogError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleSaveCalendar(name: string, color: string) {
+  const cal = editingCalendar.value
+  if (!cal) return
+  saving.value = true
+  calendarDialogError.value = null
+  try {
+    if (name !== cal.displayName) await renameCalendar(cal.href, name)
+    if (color !== cal.color) await setCalendarColor(cal.href, color)
+    closeCalendarDialog()
+  } catch (e: unknown) {
+    calendarDialogError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleDeleteCalendar() {
+  const cal = editingCalendar.value
+  if (!cal) return
+  saving.value = true
+  calendarDialogError.value = null
+  try {
+    await deleteCalendar(cal.href)
+    closeCalendarDialog()
+  } catch (e: unknown) {
+    calendarDialogError.value = e instanceof Error ? e.message : String(e)
   } finally {
     saving.value = false
   }
@@ -336,7 +401,7 @@ const fcEvents = computed(() => {
 })
 
 function activeCalColor(href: string): string {
-  return findCalendarByHref(calendars.value, href)?.color ?? '#0082c9'
+  return findCalendarByHref(calendars.value, href)?.color ?? DEFAULT_CALENDAR_COLOR
 }
 
 // The colour is the user's choice and can be anything, including white. The
@@ -803,6 +868,23 @@ watch(calendars, () => {
   color: var(--oc-role-on-surface-variant);
   text-transform: uppercase;
   letter-spacing: 0.05em;
+}
+
+.btn-cal-edit {
+  margin-left: auto;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0 0.15rem;
+  font-size: 0.9rem;
+  line-height: 1;
+  opacity: 0;
+  color: var(--oc-role-on-surface-variant, #666);
+}
+
+.calendar-list li:hover .btn-cal-edit,
+.btn-cal-edit:focus-visible {
+  opacity: 1;
 }
 
 .btn-new-cal {

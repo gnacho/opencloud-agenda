@@ -1093,6 +1093,44 @@ export class CalDavClient {
     await this.request('PROPPATCH', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
   }
 
+  /**
+   * PROPPATCH the colour of an existing calendar.
+   *
+   * Both namespaces are written, for the same reason createCalendar writes
+   * both: ownCloud's is what this app reads, Apple's is what Thunderbird,
+   * DAVx5 and iOS read.
+   */
+  async setCalendarColor(href: string, color: string): Promise<void> {
+    const safe = safeColor(color)
+    if (!safe) throw new Error(`Refusing to write an unsafe calendar colour: ${color}`)
+    const body = `<?xml version="1.0" encoding="utf-8"?>
+<d:propertyupdate xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:x="http://apple.com/ns/ical/">
+  <d:set>
+    <d:prop>
+      <oc:calendar-color>${escapeXml(safe)}</oc:calendar-color>
+      <x:calendar-color>${escapeXml(safe)}</x:calendar-color>
+    </d:prop>
+  </d:set>
+</d:propertyupdate>`
+    await this.request('PROPPATCH', href, body, { 'Content-Type': 'application/xml; charset=utf-8' })
+  }
+
+  /**
+   * DELETE a calendar collection and everything in it.
+   *
+   * The href is checked against the user's own calendar home first: a DELETE
+   * is not recoverable, and the origin guard in request() alone would still
+   * allow a path inside this origin but outside the user's collection.
+   */
+  async deleteCalendar(href: string): Promise<void> {
+    const resolved = resolveHref(href, this.baseUrl, this.baseUrl)
+    if (!resolved) throw new Error(`Refusing to delete a calendar outside the user collection: ${href}`)
+    if (resolved.replace(/\/$/, '') === this.baseUrl.replace(/\/$/, '')) {
+      throw new Error('Refusing to delete the calendar home itself')
+    }
+    await this.request('DELETE', resolved)
+  }
+
   // Build URL for a new event in a given calendar
   newEventHref(calendarHref: string, uid: string): string {
     return newEventHref(calendarHref, uid)

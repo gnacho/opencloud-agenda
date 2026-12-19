@@ -555,3 +555,62 @@ describe('fetchEvents REPORT body', () => {
     expect(body).toContain('<time-range start="20260201T000000Z" end="20260501T000000Z"/>')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #48: calendars could be created and renamed but not deleted or
+// recoloured. A DELETE on a collection cannot be undone, so its guard matters
+// more than the convenience.
+// ---------------------------------------------------------------------------
+
+describe('CalDavClient — calendar deletion and recolouring', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    fetchMock.mockResolvedValue(new Response('', { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const client = () => new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
+  const home = 'https://cloud.example/caldav/u1/'
+
+  it('deletes a calendar inside the user collection', async () => {
+    await client().deleteCalendar(`${home}personal/`)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(init.method).toBe('DELETE')
+    expect(String(url)).toBe(`${home}personal/`)
+  })
+
+  it.each([
+    'https://evil.example/caldav/u1/personal/',
+    'https://cloud.example/caldav/u2/personal/',
+    'https://cloud.example/remote.php/dav/files/u1/',
+    `${home}personal/%2e%2e/%2e%2e/u2/work/`,
+  ])('refuses to delete %s', async (href) => {
+    await expect(client().deleteCalendar(href)).rejects.toThrow(/Refusing to delete/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses to delete the calendar home itself', async () => {
+    await expect(client().deleteCalendar(home)).rejects.toThrow(/calendar home/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('PROPPATCHes the colour in both namespaces', async () => {
+    await client().setCalendarColor(`${home}personal/`, '#e67e22')
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init.method).toBe('PROPPATCH')
+    expect(String(init.body)).toContain('<oc:calendar-color>#e67e22</oc:calendar-color>')
+    expect(String(init.body)).toContain('<x:calendar-color>#e67e22</x:calendar-color>')
+  })
+
+  it('refuses a colour that is not a colour', async () => {
+    // Same guard listCalendars applies when reading: a property value must
+    // never end up as something a stylesheet would fetch.
+    await expect(
+      client().setCalendarColor(`${home}personal/`, 'url(https://tracker.example/p.gif)'),
+    ).rejects.toThrow(/unsafe calendar colour/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
