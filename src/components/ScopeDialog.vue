@@ -1,6 +1,6 @@
 <template>
   <div class="scope-overlay" @click.self="$emit('cancel')">
-    <div class="scope-card" role="dialog" aria-modal="true" :aria-label="title">
+    <div ref="dialogEl" class="scope-card" role="dialog" aria-modal="true" :aria-label="title">
       <h3>{{ title }}</h3>
       <p class="scope-question">{{ question }}</p>
 
@@ -27,6 +27,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useI18n } from '@/composables/useI18n'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 
 export interface ScopeOption {
   id: string
@@ -66,6 +67,10 @@ function confirm() {
   lastChoice = choice.value
   emit('confirm', choice.value)
 }
+
+// Escape, focus trap and focus restore: markup alone cannot express them.
+const dialogEl = ref<HTMLElement | null>(null)
+useDialogA11y(dialogEl, () => emit('cancel'))
 </script>
 
 <style scoped>

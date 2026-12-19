@@ -1,6 +1,6 @@
 <template>
   <div class="dialog-overlay" @click.self="$emit('close')">
-    <div class="dialog">
+    <div ref="dialogEl" class="dialog" role="dialog" aria-modal="true" :aria-label="t('Add Subscription')">
       <h2>{{ t('Add Subscription') }}</h2>
 
       <label>
@@ -31,6 +31,7 @@
 <script setup lang="ts">
 import { reactive, computed, ref } from 'vue'
 import { useI18n } from '@/composables/useI18n'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import { normalizeSubscriptionUrl } from '@/utils/subscriptionUrl'
 
 const { t } = useI18n()
@@ -60,6 +61,10 @@ function submit() {
   emit('add', normalized, form.name.trim(), form.color)
   emit('close')
 }
+
+// Escape, focus trap and focus restore: markup alone cannot express them.
+const dialogEl = ref<HTMLElement | null>(null)
+useDialogA11y(dialogEl, () => emit('close'))
 </script>
 
 <style scoped>

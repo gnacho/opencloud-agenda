@@ -1,7 +1,7 @@
 <template>
   <div class="help-overlay" @click.self="$emit('close')">
-  <div class="help-view">
-    <button class="close-btn" @click="$emit('close')">×</button>
+  <div ref="dialogEl" class="help-view" role="dialog" aria-modal="true" :aria-label="t('Help - Agenda')">
+    <button class="close-btn" :aria-label="t('Close')" :title="t('Close')" @click="emit('close')">×</button>
     <div class="help-content">
       <h1>{{ t('Help - Agenda') }}</h1>
 
@@ -90,14 +90,20 @@
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from '@/composables/useI18n'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 
-defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{ (e: 'close'): void }>()
 
 const { t } = useI18n()
 
 declare const __APP_VERSION__: string
 const version = __APP_VERSION__
+
+// Escape, focus trap and focus restore: markup alone cannot express them.
+const dialogEl = ref<HTMLElement | null>(null)
+useDialogA11y(dialogEl, () => emit('close'))
 </script>
 
 <style scoped>

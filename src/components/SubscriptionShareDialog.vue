@@ -1,6 +1,6 @@
 <template>
   <div class="dialog-overlay" @click.self="$emit('close')">
-    <div class="dialog">
+    <div ref="dialogEl" class="dialog" role="dialog" aria-modal="true" :aria-label="subscription.name">
       <h2>{{ subscription.name }}</h2>
       <p class="hint">{{ t('Scan this code to add the calendar on another device.') }}</p>
 
@@ -50,6 +50,7 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import QrCreator from 'qr-creator'
 import { useI18n } from '@/composables/useI18n'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import { copyText } from '@/utils/clipboard'
 import { toWebcalUrl, canonicalFeedUrl } from '@/utils/subscriptionUrl'
 import type { IcsSubscription } from '@/composables/useSubscriptions'
@@ -57,7 +58,7 @@ import type { IcsSubscription } from '@/composables/useSubscriptions'
 const { t } = useI18n()
 
 const props = defineProps<{ subscription: IcsSubscription }>()
-defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{ (e: 'close'): void }>()
 
 const qrCanvas = ref<HTMLCanvasElement | null>(null)
 const urlInput = ref<HTMLInputElement | null>(null)
@@ -118,6 +119,10 @@ async function copy() {
   copyState.value = (await copyText(shareUrl.value)) ? 'copied' : 'failed'
   if (copyState.value === 'failed') selectAll()
 }
+
+// Escape, focus trap and focus restore: markup alone cannot express them.
+const dialogEl = ref<HTMLElement | null>(null)
+useDialogA11y(dialogEl, () => emit('close'))
 </script>
 
 <style scoped>
