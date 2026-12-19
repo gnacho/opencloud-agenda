@@ -34,7 +34,8 @@
           <li>{{ t('Repeat options: daily · weekly (choose weekdays) · monthly (on day X or the Nth weekday) · yearly') }}</li>
           <li>{{ t('Use "Every N …" to set an interval, e.g. every 2 weeks (biweekly)') }}</li>
           <li>{{ t('Series end: never · after N occurrences · until a date') }}</li>
-          <li>{{ t('Editing or moving a recurring event always updates the entire series') }}</li>
+          <li>{{ t('When you edit, move or delete a recurring event, you choose what it applies to: only this event, this and all following, or the whole series') }}</li>
+          <li>{{ t('A repetition rule this dialog cannot show in full (for example "last Friday of the month") is kept unchanged unless you edit the repetition yourself') }}</li>
           <li>{{ t('Events from Thunderbird or other CalDAV clients are correctly shown as a series and can be edited here') }}</li>
         </ul>
       </section>
