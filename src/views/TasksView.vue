@@ -1,5 +1,6 @@
 <template>
   <div class="tasks-view">
+    <UpdateBanner />
     <aside class="sidebar">
       <div class="sidebar-header">
         <span class="sidebar-title">{{ t('Tasks') }}</span>
@@ -104,6 +105,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import UpdateBanner from '@/components/UpdateBanner.vue'
 import TaskDialog from '@/components/TaskDialog.vue'
 import ViewSwitcher from '@/components/ViewSwitcher.vue'
 import { useCalendar } from '@/composables/useCalendar'
