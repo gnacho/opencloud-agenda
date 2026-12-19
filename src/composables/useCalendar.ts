@@ -305,6 +305,37 @@ export function useCalendar() {
   }
 
   /**
+   * Search every visible calendar at once.
+   *
+   * Hidden calendars are left out: a result the user cannot see in the grid,
+   * from a calendar they have unticked, is a result they have to work out the
+   * origin of. A failing calendar does not take the search down with it; its
+   * name is reported so the result list can say what is missing rather than
+   * quietly showing less.
+   */
+  async function searchEvents(
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<{ events: CalendarEvent[]; failed: string[] }> {
+    const trimmed = query.trim()
+    if (!trimmed) return { events: [], failed: [] }
+    const client = await getClient()
+    const targets = calendars.value.filter(cal => !hiddenCalendars.value.has(cal.href))
+
+    const results = await Promise.allSettled(
+      targets.map(cal => client.searchEvents(cal.href, trimmed, signal)),
+    )
+    const events: CalendarEvent[] = []
+    const failed: string[] = []
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') events.push(...r.value)
+      else failed.push(targets[i].displayName)
+    })
+    events.sort((a, b) => a.start.getTime() - b.start.getTime())
+    return { events, failed }
+  }
+
+  /**
    * Import an iCalendar file into a calendar, one object per UID.
    *
    * A failure is reported per event rather than aborting the batch: a file of
@@ -484,6 +515,7 @@ export function useCalendar() {
     deleteOccurrence,
     deleteSeriesFrom,
     renameCalendar,
+    searchEvents,
     setCalendarColor,
     deleteCalendar,
     importIcs,

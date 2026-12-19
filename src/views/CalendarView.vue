@@ -14,6 +14,8 @@
         <button class="btn-new-event" @click="openNewEvent()">{{ t('+ New') }}</button>
       </div>
 
+      <EventSearch :search="searchEvents" @select="goToEvent" />
+
       <div class="calendars-header">
         <span class="calendars-label">{{ t('Calendars') }}</span>
         <button
@@ -261,6 +263,7 @@ import esLocale from '@fullcalendar/core/locales/es'
 import EventDialog from '@/components/EventDialog.vue'
 import ScopeDialog from '@/components/ScopeDialog.vue'
 import CalendarDialog from '@/components/CalendarDialog.vue'
+import EventSearch from '@/components/EventSearch.vue'
 import SubscriptionDialog from '@/components/SubscriptionDialog.vue'
 import SubscriptionShareDialog from '@/components/SubscriptionShareDialog.vue'
 import HelpView from '@/views/HelpView.vue'
@@ -290,6 +293,7 @@ const {
   hiddenCalendars,
   toggleCalendar,
   loadCalendars,
+  searchEvents,
   invalidateEvents,
   importIcs,
   exportIcs,
@@ -357,6 +361,18 @@ async function commitRename(href: string) {
 }
 
 // --- calendar dialog state ---
+/**
+ * Jump the grid to a search result and open it.
+ *
+ * The event is opened from the search result itself rather than looked up in
+ * `events`, which only holds what the current view fetched: a result from
+ * another month is not in there, and going looking for it would find nothing.
+ */
+function goToEvent(event: CalendarEvent) {
+  fcRef.value?.getApi().gotoDate(event.start)
+  openEditEvent(event)
+}
+
 // Accessible names that have to carry the item they refer to: a sidebar full of
 // buttons all announced as "Delete" tells a screen reader user nothing.
 // Interpolated rather than concatenated, so a translation can put the name

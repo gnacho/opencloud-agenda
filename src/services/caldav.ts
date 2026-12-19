@@ -868,6 +868,12 @@ export function resolveHref(href: string, base: string, scope: string): string |
   return url.href
 }
 
+/**
+ * The properties a search looks in. DESCRIPTION is included because a meeting
+ * link or an agenda lives there, which is exactly what people look for.
+ */
+const SEARCHED_PROPERTIES = ['SUMMARY', 'LOCATION', 'DESCRIPTION'] as const
+
 export class CalDavClient {
   private baseUrl: string
   private origin: string
@@ -1045,6 +1051,70 @@ export class CalDavClient {
       'Content-Type': 'text/calendar; charset=utf-8',
       'If-None-Match': '*',
     })
+  }
+
+  /**
+   * Find events whose summary, location or description contains `query`.
+   *
+   * One REPORT per property, run concurrently and merged by href. That looks
+   * wasteful until you read the grammar: RFC 4791 9.7 defines no `test`
+   * attribute on comp-filter or prop-filter, so sibling filters are ANDed and
+   * there is no way to ask one query for "summary OR location OR description".
+   * The CardDAV `test="anyof"` of RFC 6352 has no CalDAV counterpart.
+   *
+   * `collation="i;ascii-casemap"` is stated rather than left to the default
+   * because it is the one collation RFC 4791 7.5.1 requires every server to
+   * support. It folds ASCII case only, so "Reunion" does not find "Reunión":
+   * that is a server-side limit, not something the client can paper over.
+   */
+  async searchEvents(calendarHref: string, query: string, signal?: AbortSignal): Promise<CalendarEvent[]> {
+    const trimmed = query.trim()
+    if (!trimmed) return []
+
+    const scope = calendarHref.endsWith('/') ? calendarHref : `${calendarHref}/`
+    const byHref = new Map<string, CalendarEvent[]>()
+    const budget = newExpansionBudget()
+
+    const queries = SEARCHED_PROPERTIES.map(async (prop) => {
+      const body = `<?xml version="1.0" encoding="utf-8"?>
+<calendar-query xmlns="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:">
+  <d:prop>
+    <d:getetag/>
+    <calendar-data/>
+  </d:prop>
+  <filter>
+    <comp-filter name="VCALENDAR">
+      <comp-filter name="VEVENT">
+        <prop-filter name="${prop}">
+          <text-match collation="i;ascii-casemap">${escapeXml(trimmed)}</text-match>
+        </prop-filter>
+      </comp-filter>
+    </comp-filter>
+  </filter>
+</calendar-query>`
+      const res = await this.request('REPORT', calendarHref, body, {
+        'Content-Type': 'application/xml; charset=utf-8',
+        Depth: '1',
+      }, signal)
+      return parseXml(await res.text())
+    })
+
+    for (const doc of await Promise.all(queries)) {
+      for (const response of Array.from(doc.getElementsByTagNameNS('DAV:', 'response'))) {
+        const rawHref = getTagText(response, 'href')
+        const href = rawHref && resolveHref(rawHref, calendarHref, scope)
+        if (!href || href === scope) continue
+        // The same object comes back from more than one of the three queries
+        // when the text appears in more than one property.
+        if (byHref.has(href)) continue
+        const icsData = getTagText(response, 'calendar-data')
+        if (!icsData) continue
+        const etag = getTagText(response, 'getetag').replace(/"/g, '')
+        byHref.set(href, parseEvents(icsData, href, etag, budget))
+      }
+    }
+
+    return Array.from(byHref.values()).flat()
   }
 
   // PUT: create or update an event; returns the new etag from the server.
