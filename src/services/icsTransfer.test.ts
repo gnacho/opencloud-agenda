@@ -1,0 +1,233 @@
+import { describe, it, expect } from 'vitest'
+import {
+  splitCalendarObjects,
+  joinCalendarObjects,
+  countEvents,
+  exportFileName,
+} from './icsTransfer'
+
+function vcalendar(...body: string[]): string {
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN', ...body, 'END:VCALENDAR'].join('\r\n')
+}
+
+function vevent(uid: string, extra: string[] = []): string[] {
+  return [
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    'DTSTAMP:20260101T000000Z',
+    'DTSTART:20260306T090000Z',
+    'DTEND:20260306T100000Z',
+    `SUMMARY:${uid}`,
+    ...extra,
+    'END:VEVENT',
+  ]
+}
+
+const BERLIN = [
+  'BEGIN:VTIMEZONE',
+  'TZID:Europe/Berlin',
+  'BEGIN:STANDARD',
+  'DTSTART:19701025T030000',
+  'TZOFFSETFROM:+0200',
+  'TZOFFSETTO:+0100',
+  'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU',
+  'TZNAME:CET',
+  'END:STANDARD',
+  'BEGIN:DAYLIGHT',
+  'DTSTART:19700329T020000',
+  'TZOFFSETFROM:+0100',
+  'TZOFFSETTO:+0200',
+  'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU',
+  'TZNAME:CEST',
+  'END:DAYLIGHT',
+  'END:VTIMEZONE',
+]
+
+describe('splitCalendarObjects', () => {
+  it('splits a multi-event file into one object per UID', () => {
+    const { objects, skipped } = splitCalendarObjects(vcalendar(...vevent('a'), ...vevent('b')))
+    expect(objects.map((o) => o.uid).sort()).toEqual(['a', 'b'])
+    expect(skipped).toEqual([])
+    for (const o of objects) {
+      expect(o.ics).toContain('BEGIN:VCALENDAR')
+      expect(o.ics).toContain('END:VCALENDAR')
+      expect(countEvents(o.ics)).toBe(1)
+    }
+  })
+
+  it('keeps a series and its overrides in one object', () => {
+    // A CalDAV server expects every component of a series in the same object,
+    // so splitting them by component instead of by UID would break the series.
+    const ics = vcalendar(
+      ...vevent('series', ['RRULE:FREQ=WEEKLY']),
+      ...vevent('series', ['RECURRENCE-ID:20260313T090000Z', 'SUMMARY:moved']),
+      ...vevent('other'),
+    )
+    const { objects } = splitCalendarObjects(ics)
+    expect(objects).toHaveLength(2)
+    const series = objects.find((o) => o.uid === 'series')!
+    expect(countEvents(series.ics)).toBe(2)
+    // Master before overrides.
+    expect(series.ics.indexOf('RRULE:FREQ=WEEKLY')).toBeLessThan(series.ics.indexOf('RECURRENCE-ID'))
+  })
+
+  it('copies the time zones an event refers to into its object', () => {
+    const ics = vcalendar(
+      ...BERLIN,
+      'BEGIN:VEVENT',
+      'UID:zoned',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;TZID=Europe/Berlin:20260306T090000',
+      'DTEND;TZID=Europe/Berlin:20260306T100000',
+      'SUMMARY:zoned',
+      'END:VEVENT',
+      ...vevent('utc'),
+    )
+    const { objects } = splitCalendarObjects(ics)
+    const zoned = objects.find((o) => o.uid === 'zoned')!
+    const utc = objects.find((o) => o.uid === 'utc')!
+    expect(zoned.ics).toContain('TZID:Europe/Berlin')
+    // The zone is only carried where it is used, so an object that needs no
+    // zone does not drag one along.
+    expect(utc.ics).not.toContain('VTIMEZONE')
+  })
+
+  it('reports events it cannot import instead of inventing data', () => {
+    const ics = vcalendar(
+      'BEGIN:VEVENT',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260306T090000Z',
+      'SUMMARY:no uid',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:no-start',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:no start',
+      'END:VEVENT',
+      ...vevent('fine'),
+    )
+    const { objects, skipped } = splitCalendarObjects(ics)
+    expect(objects.map((o) => o.uid)).toEqual(['fine'])
+    expect(skipped).toEqual([
+      { reason: 'missing UID', summary: 'no uid' },
+      { reason: 'missing DTSTART', summary: 'no start' },
+    ])
+  })
+
+  it('rejects input that is not an iCalendar file', () => {
+    expect(() => splitCalendarObjects('<!doctype html><html></html>')).toThrow(/not a valid icalendar/i)
+    expect(() => splitCalendarObjects('')).toThrow(/not a valid icalendar/i)
+  })
+
+  it('accepts a file with no events at all', () => {
+    const { objects, skipped } = splitCalendarObjects(vcalendar(...BERLIN))
+    expect(objects).toEqual([])
+    expect(skipped).toEqual([])
+  })
+})
+
+describe('joinCalendarObjects', () => {
+  it('merges objects into one calendar', () => {
+    const out = joinCalendarObjects([vcalendar(...vevent('a')), vcalendar(...vevent('b'))])
+    expect(countEvents(out)).toBe(2)
+    expect(out.match(/BEGIN:VCALENDAR/g)).toHaveLength(1)
+    expect(out).toContain('UID:a')
+    expect(out).toContain('UID:b')
+  })
+
+  it('writes each time zone once', () => {
+    const zoned = vcalendar(...BERLIN, ...vevent('a'))
+    const out = joinCalendarObjects([zoned, vcalendar(...BERLIN, ...vevent('b'))])
+    expect(out.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
+  })
+
+  it('carries through components this app does not model', () => {
+    // An export that dropped alarms or tasks would not round-trip, which is
+    // the one thing a backup has to do.
+    const withAlarm = vcalendar(
+      'BEGIN:VEVENT',
+      'UID:alarmed',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260306T090000Z',
+      'DTEND:20260306T100000Z',
+      'SUMMARY:alarmed',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'TRIGGER:-PT10M',
+      'DESCRIPTION:ring',
+      'END:VALARM',
+      'END:VEVENT',
+      'BEGIN:VTODO',
+      'UID:task',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:a task',
+      'END:VTODO',
+    )
+    const out = joinCalendarObjects([withAlarm])
+    expect(out).toContain('BEGIN:VALARM')
+    expect(out).toContain('TRIGGER:-PT10M')
+    expect(out).toContain('BEGIN:VTODO')
+  })
+
+  it('skips an unreadable object instead of failing the whole export', () => {
+    const out = joinCalendarObjects([vcalendar(...vevent('a')), 'not ical at all', vcalendar(...vevent('b'))])
+    expect(countEvents(out)).toBe(2)
+  })
+
+  it('round-trips split then join', () => {
+    const source = vcalendar(
+      ...BERLIN,
+      ...vevent('a', ['RRULE:FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1']),
+      ...vevent('a', ['RECURRENCE-ID:20260327T090000Z']),
+      ...vevent('b'),
+    )
+    const { objects } = splitCalendarObjects(source)
+    const out = joinCalendarObjects(objects.map((o) => o.ics))
+    expect(countEvents(out)).toBe(3)
+    expect(out).toContain('BYSETPOS=-1')
+    expect(out).toContain('RECURRENCE-ID')
+  })
+})
+
+describe('exportFileName', () => {
+  it.each([
+    ['Personal', 'personal.ics'],
+    ['Trabajo y Ocio', 'trabajo-y-ocio.ics'],
+    ['  ', 'calendar.ics'],
+    ['../../etc/passwd', 'etc-passwd.ics'],
+    ['календарь', 'calendar.ics'],
+  ])('%s becomes %s', (input, expected) => {
+    expect(exportFileName(input)).toBe(expected)
+  })
+})
+
+describe('component identity', () => {
+  // ICAL.Component.addSubcomponent() re-parents what it is given. Adding the
+  // live component instead of a copy moved a shared VTIMEZONE out of the first
+  // object that used it, and skipped entries while iterating a parent's list.
+  it('gives every object that needs a zone its own copy', () => {
+    const ics = vcalendar(
+      ...BERLIN,
+      'BEGIN:VEVENT',
+      'UID:one',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;TZID=Europe/Berlin:20260306T090000',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:two',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;TZID=Europe/Berlin:20260307T090000',
+      'END:VEVENT',
+    )
+    const { objects } = splitCalendarObjects(ics)
+    expect(objects).toHaveLength(2)
+    for (const o of objects) expect(o.ics).toContain('TZID:Europe/Berlin')
+  })
+
+  it('does not consume the source when joining', () => {
+    const source = vcalendar(...vevent('a'), ...vevent('b'))
+    expect(countEvents(joinCalendarObjects([source]))).toBe(2)
+    // The same input joined again must give the same result.
+    expect(countEvents(joinCalendarObjects([source]))).toBe(2)
+  })
+})

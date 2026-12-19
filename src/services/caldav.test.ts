@@ -614,3 +614,56 @@ describe('CalDavClient — calendar deletion and recolouring', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #47: there was no way to get events into or out of the app. Export has
+// to take the body the server stores, and import must not overwrite.
+// ---------------------------------------------------------------------------
+
+describe('CalDavClient — ICS transfer', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const client = () => new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
+  const home = 'https://cloud.example/caldav/u1/'
+
+  it('asks for calendar-data with no time-range when exporting', async () => {
+    // An export is the whole calendar, so the query must not be constrained
+    // the way the view query is.
+    fetchMock.mockResolvedValue(new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 }))
+    await client().fetchCalendarObjects(`${home}personal/`)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(init.method).toBe('REPORT')
+    expect(String(url)).toBe(`${home}personal/`)
+    expect(String(init.body)).toContain('<calendar-data/>')
+    expect(String(init.body)).not.toContain('time-range')
+  })
+
+  it('refuses to export from another origin', async () => {
+    await expect(client().fetchCalendarObjects('https://evil.example/c/')).rejects.toThrow(/refused/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('PUTs an imported object without overwriting an existing UID', async () => {
+    fetchMock.mockResolvedValue(new Response('', { status: 201 }))
+    await client().putCalendarObject(`${home}personal/`, 'abc-123', 'BEGIN:VCALENDAR\r\nEND:VCALENDAR')
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(init.method).toBe('PUT')
+    expect(String(url)).toBe(`${home}personal/abc-123.ics`)
+    // Without this header a second import of the same file would silently
+    // overwrite whatever the calendar holds today.
+    expect(init.headers['If-None-Match']).toBe('*')
+    expect(init.headers['Content-Type']).toContain('text/calendar')
+  })
+
+  it('surfaces the 412 the If-None-Match guard produces', async () => {
+    fetchMock.mockResolvedValue(new Response('', { status: 412, statusText: 'Precondition Failed' }))
+    await expect(
+      client().putCalendarObject(`${home}personal/`, 'abc-123', 'BEGIN:VCALENDAR\r\nEND:VCALENDAR'),
+    ).rejects.toThrow(/412/)
+  })
+})
