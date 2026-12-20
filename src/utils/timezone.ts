@@ -55,6 +55,12 @@ export function userTimeZone(): string {
 
 /** Offset of `zone` at the given instant, in milliseconds (positive east). */
 export function zoneOffsetMs(zone: string, at: number): number {
+  // Measured as an equivalent in #161: the sub-second part cancels out. The
+  // formatter answers to the second, so keeping the milliseconds in `whole`
+  // would subtract them from the offset and the only callers that pass a
+  // sub-second instant add them straight back (`at + zoneOffsetMs(zone, at)`),
+  // while formatOffset rounds to the minute anyway. It stays because an offset
+  // that is not a whole number of seconds is not an offset.
   const whole = Math.floor(at / 1000) * 1000
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: zone,
@@ -133,6 +139,9 @@ export function zoneTransitions(zone: string, fromYear: number, toYear: number):
   while (cursor < end) {
     const next = new Date(cursor)
     next.setUTCMonth(next.getUTCMonth() + 1)
+    // Equivalent, measured in #161: the cursor steps whole months from 1
+    // January and `end` is also 1 January, so the step never overshoots. Kept
+    // because that is a property of the window, not of this loop.
     const nextStart = Math.min(next.getTime(), end)
     const t = transitionInMonth(zone, cursor, nextStart)
     if (t) out.push(t)
@@ -189,6 +198,16 @@ function buildRules(zone: string, transitions: ZoneTransition[]): ZoneRule[] {
     })
     const [first] = shape
     // A yearly rule needs the same month, time and weekday slot every year.
+    //
+    // The weekday clause here and the `find` below are a redundant pair: each
+    // one alone already refuses a zone that changes on a fixed calendar date
+    // (Asia/Tehran, 22 March every year, a different weekday each time), so
+    // #161 measured each as a survivor and caught them only when broken at the
+    // same time. They both stay: `stable` is the question being asked, and the
+    // `find` is the answer being used. The month and time clauses are defence
+    // in depth with no deterministic case - isolating either needs a zone that
+    // changed only its month or only its time mid-window, and pinning a test to
+    // that is pinning it to the host's tzdata.
     const stable =
       group.length >= 2 &&
       shape.every(
@@ -229,6 +248,10 @@ function buildRules(zone: string, transitions: ZoneTransition[]): ZoneRule[] {
 
 /** VTIMEZONE component lines for `zone`, or [] when it cannot be built. */
 export function buildVTimeZone(zone: string, now: Date = new Date()): string[] {
+  // The catch below answers the same for an empty name - Intl throws
+  // `RangeError: Invalid time zone specified:` - so this line is an equivalent,
+  // measured in #161. It stays because "no zone" is not an error to recover
+  // from, and because reading it here is cheaper than reading the catch.
   if (!zone) return []
   let transitions: ZoneTransition[]
   let offset: number
