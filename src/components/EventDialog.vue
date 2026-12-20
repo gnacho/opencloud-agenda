@@ -454,6 +454,15 @@ function toLocalDateString(d: Date) {
   return d.toLocaleDateString('sv') // 'sv' locale gives YYYY-MM-DD
 }
 function toLocalDateTimeString(d: Date) {
+  // The slice keeps this to HH:MM because that is what datetime-local wants,
+  // but nothing observable depends on it and no test can: measured (#192),
+  // both the DOM and the parse normalise the seconds away.
+  //
+  //   seconds included   field value "2026-03-10T09:00", payload unchanged
+  //   seconds dropped    field value "2026-03-10T09:00", payload unchanged
+  //
+  // The input normalises its own value, and `new Date('…T09:00:00')` is the
+  // same instant as `new Date('…T09:00')`, so the mutation is equivalent.
   return d.toLocaleDateString('sv') + 'T' + d.toTimeString().slice(0, 5)
 }
 
