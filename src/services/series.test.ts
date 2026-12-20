@@ -105,6 +105,34 @@ describe('patchSeriesIcs', () => {
     expect(s).toContain('2026-01-19T15:00:00.000Z')
   })
 
+  it('moves every exclusion, not just the first one it finds', () => {
+    // SERIES carries one EXDATE with one value, so neither the loop over the
+    // EXDATE properties nor the map over the values inside one of them was
+    // watched (#167). Both spellings are ordinary: RFC 5545 lets a property
+    // carry a list, and clients differ on which they write. An exclusion left
+    // behind no longer lines up with an occurrence of the moved series, so the
+    // date the user deleted comes back.
+    const ics = SERIES.replace(
+      'EXDATE;TZID=Europe/Madrid:20260112T100000',
+      [
+        'EXDATE;TZID=Europe/Madrid:20260112T100000,20260126T100000',
+        'EXDATE;TZID=Europe/Madrid:20260202T100000'
+      ].join('\r\n')
+    )
+    const moved = { start: new Date('2026-02-02T10:00:00Z'), end: new Date('2026-02-02T11:00:00Z') }
+    const out = patchSeriesIcs(
+      ics,
+      's1',
+      { title: 'Reunion', ...moved, allDay: false, rrule: 'FREQ=WEEKLY;COUNT=6' },
+      occ.start
+    )
+
+    expect(lines(out, /^EXDATE/)).toEqual([
+      'EXDATE;TZID=Europe/Madrid:20260112T110000,20260126T110000',
+      'EXDATE;TZID=Europe/Madrid:20260202T110000'
+    ])
+  })
+
   it('never writes a UTC value under a TZID', () => {
     const moved = { start: new Date('2026-02-02T10:00:00Z'), end: new Date('2026-02-02T11:00:00Z') }
     const out = patchSeriesIcs(SERIES, 's1', { title: 'x', ...moved, allDay: false }, occ.start)
@@ -185,6 +213,47 @@ describe('truncateSeriesIcs', () => {
   })
 })
 
+describe('truncateSeriesIcs and its exclusions', () => {
+  // The cut is after every exclusion below, so all of them are "before the
+  // cut" and have to survive it.
+  const cutoff = new Date('2026-03-02T09:00:00Z')
+  const withExdates = (...exdates: string[]) =>
+    SERIES.replace('EXDATE;TZID=Europe/Madrid:20260112T100000', exdates.join('\r\n'))
+
+  it('keeps every date inside one EXDATE property', () => {
+    // Truncating rebuilds the exclusions value by value, and every fixture had
+    // a single one, so the loop over the values of a property was unwatched
+    // (#167). A dropped value is a deleted occurrence coming back.
+    const out = truncateSeriesIcs(
+      withExdates('EXDATE;TZID=Europe/Madrid:20260112T100000,20260119T100000'),
+      's1',
+      cutoff
+    )!
+
+    expect(lines(out, /^EXDATE/)).toEqual([
+      'EXDATE;TZID=Europe/Madrid:20260112T100000,20260119T100000'
+    ])
+  })
+
+  it('keeps a floating exclusion next to a zoned one, each with its own zone', () => {
+    // The exclusions are regrouped by TZID and written back one property per
+    // zone, and both of those loops only ever saw one group (#167). The code
+    // says why the parameter has to travel: a floating EXDATE means local time,
+    // not the series' zone. A file with both is what two clients in different
+    // zones leave behind.
+    const out = truncateSeriesIcs(
+      withExdates('EXDATE;TZID=Europe/Madrid:20260112T100000', 'EXDATE:20260119T100000'),
+      's1',
+      cutoff
+    )!
+
+    expect(lines(out, /^EXDATE/)).toEqual([
+      'EXDATE;TZID=Europe/Madrid:20260112T100000',
+      'EXDATE:20260119T100000'
+    ])
+  })
+})
+
 describe('overrideInstanceIcs', () => {
   const jan26 = new Date('2026-01-26T09:00:00Z') // its slot: 10:00 Madrid
 
@@ -231,6 +300,47 @@ describe('overrideInstanceIcs', () => {
 
 describe('splitSeriesIcs', () => {
   const jan26 = new Date('2026-01-26T09:00:00Z')
+
+  it('carries every time zone of the file into the new object', () => {
+    // SERIES holds one VTIMEZONE, so the loop that copies them was unwatched
+    // (#167) and a second zone would have stayed behind, leaving whatever
+    // refers to it floating. A file with two zones is what you get when one
+    // occurrence was moved while its owner was in another country, which is
+    // the situation that makes someone split a series in the first place.
+    const newYork = [
+      'BEGIN:VTIMEZONE',
+      'TZID:America/New_York',
+      'BEGIN:STANDARD',
+      'DTSTART:19701101T020000',
+      'TZOFFSETFROM:-0400',
+      'TZOFFSETTO:-0500',
+      'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU',
+      'END:STANDARD',
+      'BEGIN:DAYLIGHT',
+      'DTSTART:19700308T020000',
+      'TZOFFSETFROM:-0500',
+      'TZOFFSETTO:-0400',
+      'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU',
+      'END:DAYLIGHT',
+      'END:VTIMEZONE'
+    ].join('\r\n')
+    const ics = SERIES.replace('BEGIN:VEVENT', `${newYork}\r\nBEGIN:VEVENT`)
+
+    const { created } = splitSeriesIcs(
+      ics,
+      's1',
+      jan26,
+      {
+        title: 'Desde aqui',
+        start: new Date('2026-01-26T11:00:00Z'),
+        end: new Date('2026-01-26T12:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
+
+    expect(lines(created!, /^TZID:/)).toEqual(['TZID:Europe/Madrid', 'TZID:America/New_York'])
+  })
 
   it('keeps the past in the original object and starts a new series at the edit', () => {
     const { truncated, created } = splitSeriesIcs(

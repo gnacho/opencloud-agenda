@@ -199,6 +199,22 @@ describe('reading events out of a multistatus', () => {
     ])
   })
 
+  it('returns every task in the collection, not just the first', async () => {
+    // The test above answers with one task, so reducing the loop over the
+    // objects to `objects[0]` passed (#167) - while `fetchEvents`, three lines
+    // up, is watched only because its fixture answers with two.
+    fetchMock.mockResolvedValue(
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}t1.ics`, { data: task('task-1', 'Write report') }),
+        response(`${new URL(CALENDAR).pathname}t2.ics`, {
+          data: task('task-2', 'Call the plumber')
+        })
+      )
+    )
+
+    expect((await client().fetchTasks(CALENDAR)).map((t) => t.uid)).toEqual(['task-1', 'task-2'])
+  })
+
   it('returns the stored bodies for export, skipping entries without data', async () => {
     const stored = event('evt-7', 'Exported')
     fetchMock.mockResolvedValue(
@@ -214,6 +230,56 @@ describe('reading events out of a multistatus', () => {
     // that RFC 5545 section 3.1 asks for. Asserted as it really comes back,
     // rather than claiming a byte-for-byte copy this layer does not deliver.
     expect(await client().fetchCalendarObjects(CALENDAR)).toEqual([stored.replace(/\r\n/g, '\n')])
+  })
+
+  it('exports every body, not just the first one with data', async () => {
+    // The fixture above is one object with data and one 404, so taking only
+    // the first response still returned the single body it asserts (#167). An
+    // export that stops at the first object is an empty backup.
+    const first = event('evt-9', 'One')
+    const second = event('evt-10', 'Two')
+    fetchMock.mockResolvedValue(
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}a.ics`, { data: first }),
+        response(`${new URL(CALENDAR).pathname}b.ics`, { data: second })
+      )
+    )
+
+    expect(await client().fetchCalendarObjects(CALENDAR)).toEqual([
+      first.replace(/\r\n/g, '\n'),
+      second.replace(/\r\n/g, '\n')
+    ])
+  })
+
+  it('collects every answer of the search and every object inside one answer', async () => {
+    // Five tests cover searchEvents and all but one assert the request. The one
+    // that reads a result answers all three queries with the same object, so
+    // neither the loop over the three answers nor the loop over the responses
+    // inside one of them was watched (#167): a search that matched on the
+    // description alone would have found nothing.
+    const answers = [
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}s.ics`, { data: event('by-summary', 'dentist') })
+      ),
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}l.ics`, { data: event('by-location', 'x') })
+      ),
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}d.ics`, { data: event('by-description', 'y') }),
+        response(`${new URL(CALENDAR).pathname}d2.ics`, { data: event('second-in-answer', 'z') })
+      )
+    ]
+    let call = 0
+    fetchMock.mockImplementation(() => Promise.resolve(answers[call++]))
+
+    const found = await client().searchEvents(CALENDAR, 'dentist')
+
+    expect(found.map((e) => e.uid).sort()).toEqual([
+      'by-description',
+      'by-location',
+      'by-summary',
+      'second-in-answer'
+    ])
   })
 
   it('reports an object found by more than one search query only once', async () => {
