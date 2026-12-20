@@ -105,6 +105,16 @@ describe('what the QR actually encodes', () => {
     expect(qr.renders[0].opts.quiet).toBe(4)
     expect(qr.renders[0].opts.ecLevel).toBe('M')
   })
+
+  it('comes out big enough for a phone camera to resolve', () => {
+    // The one parameter that decides whether the code is readable at all, and
+    // the only one of the three that was not asserted (#180). A ~110-character
+    // feed URL is a version-7 code: 45 modules, 53 across with the quiet zone,
+    // so 240 px is 4.5 px per module against the ~3 px a camera needs. Halved,
+    // it is 2.2 px and the code stops scanning - with every test still passing.
+    dialog()
+    expect(qr.renders[0].opts.size).toBe(240)
+  })
 })
 
 describe('the address it hands out', () => {
@@ -179,6 +189,22 @@ describe('copying', () => {
     expect(select).toHaveBeenCalled()
   })
 
+  it('leaves the text alone when copying worked', async () => {
+    // The other direction of the fallback above, which nothing watched (#180).
+    // A successful copy that also highlights the whole field leaves the user
+    // looking at a selection, which is exactly what "copying is unavailable"
+    // looks like, with no way to tell the two apart.
+    const w = dialog()
+    const input = w.find('.url-label input').element as HTMLInputElement
+    const select = vi.spyOn(input, 'select')
+
+    await button(w, 'Copy URL').trigger('click')
+    await nextTick()
+
+    expect(w.find('.hint.warn').exists()).toBe(false)
+    expect(select).not.toHaveBeenCalled()
+  })
+
   it('selects the whole address when the field is focused', async () => {
     const w = dialog()
     const input = w.find('.url-label input')
@@ -199,5 +225,19 @@ describe('closing', () => {
 
     await button(w, 'Close').trigger('click')
     expect(w.emitted('close')!.length).toBe(2)
+  })
+
+  it('closes on Escape, which is the one thing markup cannot express', async () => {
+    // `useDialogA11y` has its own tests; this is the wiring, and the wiring is
+    // what was unwatched (#180): handing the composable a callback that does
+    // nothing left every test in this file passing, with the dialog unclosable
+    // by keyboard.
+    const w = dialog()
+    await nextTick()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+
+    expect(w.emitted('close')!.length).toBe(1)
   })
 })
