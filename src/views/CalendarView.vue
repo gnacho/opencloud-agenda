@@ -273,7 +273,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch } from 'vue'
 import UpdateBanner from '@/components/UpdateBanner.vue'
 import FullCalendar from '@fullcalendar/vue3'
 import type {
@@ -289,8 +289,6 @@ import dayGridPlugin from '@fullcalendar/daygrid'
 import timeGridPlugin from '@fullcalendar/timegrid'
 import listPlugin from '@fullcalendar/list'
 import interactionPlugin from '@fullcalendar/interaction'
-import deLocale from '@fullcalendar/core/locales/de'
-import esLocale from '@fullcalendar/core/locales/es'
 import EventDialog from '@/components/EventDialog.vue'
 import ViewSwitcher from '@/components/ViewSwitcher.vue'
 import ScopeDialog from '@/components/ScopeDialog.vue'
@@ -304,17 +302,22 @@ import { useCalendar } from '@/composables/useCalendar'
 import { useSubscriptions } from '@/composables/useSubscriptions'
 import type { IcsSubscription } from '@/composables/useSubscriptions'
 import { useAuth } from '@/composables/useAuth'
-import { currentLanguage, useI18n } from '@/composables/useI18n'
+import { useI18n } from '@/composables/useI18n'
 import { useMessages } from '@opencloud-eu/web-pkg'
 import type { Calendar, CalendarEvent } from '@/services/caldav'
 import { DEFAULT_CALENDAR_COLOR } from '@/constants'
-import { countEvents, exportFileName } from '@/services/icsTransfer'
 import { addDays, formatEventRange } from '@/utils/eventFormat'
+import { useEventTooltip } from '@/composables/useEventTooltip'
 import { findCalendarByHref } from '@/utils/calendarMatch'
+import { useIcsTransfer } from '@/composables/useIcsTransfer'
+import { useColorScheme } from '@/composables/useColorScheme'
+import { useCalendarRename } from '@/composables/useCalendarRename'
+import { useMoveScope } from '@/composables/useMoveScope'
+import { useFcEvents } from '@/composables/useFcEvents'
+import { getInitialView, getFcLocale } from '@/utils/fcView'
 import { describeError, type DescribedError } from '@/utils/errorMessage'
-import { contrastText, isNearWhite, schemeForBackground } from '@/utils/theme'
 
-const { t, isGerman, localeTag } = useI18n()
+const { t, localeTag } = useI18n()
 const helpOpen = ref(false)
 
 const {
@@ -377,38 +380,11 @@ const subscriptionDialogOpen = ref(false)
 const sharingSubscription = ref<IcsSubscription | null>(null)
 
 // --- calendar rename state ---
-const renamingHref = ref<string | null>(null)
-const renameValue = ref('')
-// A template ref declared inside a v-for is filled with an ARRAY, even though
-// the v-if on this input means only one can exist at a time. Annotating it as a
-// single element was a claim TypeScript never checks against the template, and
-// the `?.` below looked like a guard while the array sailed straight through it:
-// `.select` is undefined on an array, so every rename threw a TypeError and the
-// name was never selected (#82).
-const renameInputRef = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
-
-function renameInput(): HTMLInputElement | null {
-  const held = renameInputRef.value
-  return Array.isArray(held) ? (held[0] ?? null) : held
-}
-
-function startRename(cal: { href: string; displayName: string }) {
-  renamingHref.value = cal.href
-  renameValue.value = cal.displayName
-  nextTick(() => renameInput()?.select())
-}
-
-async function commitRename(href: string) {
-  if (renamingHref.value !== href) return
-  renamingHref.value = null
-  const name = renameValue.value.trim()
-  if (!name) return
-  try {
-    await renameCalendar(href, name)
-  } catch (e: unknown) {
-    reportError(e)
-  }
-}
+// In its own composable (#77), the array-shaped template ref of #82 with it.
+const { renamingHref, renameValue, renameInputRef, startRename, commitRename } = useCalendarRename({
+  renameCalendar,
+  reportError
+})
 
 // --- calendar dialog state ---
 /**
@@ -463,72 +439,16 @@ function closeCalendarDialog() {
 }
 
 // --- ICS import and export -------------------------------------------------
-const importInputRef = ref<HTMLInputElement | null>(null)
-const transferBusy = ref(false)
-const transferMessage = ref<string | null>(null)
-
-function activeCalendar() {
-  return findCalendarByHref(calendars.value, activeCalendarHref.value ?? '')
-}
-
-function pickImportFile() {
-  transferMessage.value = null
-  importInputRef.value?.click()
-}
-
-async function handleImportFile(e: Event) {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  // Cleared right away so picking the same file twice fires change again.
-  input.value = ''
-  const href = activeCalendarHref.value
-  if (!file || !href) return
-
-  transferBusy.value = true
-  transferMessage.value = t('Importing…')
-  try {
-    const { imported, failed, skipped } = await importIcs(href, await file.text())
-    const parts = [t('Imported %{count} events').replace('%{count}', String(imported))]
-    if (failed.length) {
-      parts.push(t('%{count} could not be written').replace('%{count}', String(failed.length)))
-    }
-    if (skipped.length) {
-      parts.push(t('%{count} were not importable').replace('%{count}', String(skipped.length)))
-    }
-    transferMessage.value = parts.join('. ')
-    if (imported > 0) await reload()
-  } catch (err: unknown) {
-    transferMessage.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    transferBusy.value = false
-  }
-}
-
-async function handleExport() {
-  const cal = activeCalendar()
-  const href = activeCalendarHref.value
-  if (!cal || !href) return
-
-  transferBusy.value = true
-  transferMessage.value = t('Exporting…')
-  try {
-    const ics = await exportIcs(href)
-    const count = countEvents(ics)
-    const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = exportFileName(cal.displayName)
-    a.click()
-    // Revoked on the next tick: revoking synchronously after click() can cancel
-    // the download in some browsers.
-    setTimeout(() => URL.revokeObjectURL(url), 0)
-    transferMessage.value = t('Exported %{count} events').replace('%{count}', String(count))
-  } catch (err: unknown) {
-    transferMessage.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    transferBusy.value = false
-  }
-}
+// In its own composable (#77): the view keeps the input and the status line,
+// the work behind them moved.
+const {
+  importInputRef,
+  transferBusy,
+  transferMessage,
+  pickImportFile,
+  handleImportFile,
+  handleExport
+} = useIcsTransfer({ calendars, activeCalendarHref, reload, importIcs, exportIcs })
 
 async function handleCreateCalendar(name: string, color: string) {
   // Same rule as the event dialog: close on success, not before the request.
@@ -600,182 +520,27 @@ function openEditEvent(event: CalendarEvent) {
 }
 
 // --- FullCalendar event mapping ---
-const fcEvents = computed(() => {
-  const caldavEvents = events.value
-    .filter((e) => {
-      const cal = findCalendarByHref(calendars.value, e.calendarHref)
-      return cal ? !hiddenCalendars.value.has(cal.href) : true
-    })
-    .map((e) => ({
-      id: e.uid,
-      title: e.title,
-      start: e.start,
-      end: e.end,
-      allDay: e.allDay,
-      // Always the calendar's colour: a per-event COLOR is not a feature this
-      // app offers, and stale ones left in .ics files by earlier versions would
-      // otherwise override the calendar the event now lives in.
-      ...eventColors(activeCalColor(e.calendarHref)),
-      extendedProps: { event: e, readonly: false }
-    }))
-
-  const subEvents = subscriptionEvents.value.map((e) => ({
-    id: e.uid,
-    title: e.title,
-    start: e.start,
-    end: e.end,
-    allDay: e.allDay,
-    ...eventColors(e.color ?? '#888'),
-    editable: false,
-    extendedProps: { event: e, readonly: true }
-  }))
-
-  return [...caldavEvents, ...subEvents]
+// In its own composable (#77): the colour rule and the read-only rule with it.
+const { fcEvents } = useFcEvents({
+  events,
+  calendars,
+  hiddenCalendars,
+  subscriptionEvents
 })
-
-function activeCalColor(href: string): string {
-  return findCalendarByHref(calendars.value, href)?.color ?? DEFAULT_CALENDAR_COLOR
-}
-
-// The colour is the user's choice and can be anything, including white. The
-// text follows it (black on light, white on dark), and a near-white chip gets
-// the outline token as border so it does not dissolve into the day cell — the
-// list view's dot and the time-grid block are drawn from borderColor too.
-function eventColors(color: string) {
-  return {
-    backgroundColor: color,
-    borderColor: isNearWhite(color) ? 'var(--oc-role-outline, #b0b0b0)' : color,
-    textColor: contrastText(color)
-  }
-}
 
 // --- native control theming ---
-// OpenCloud has no theme class to key on, so `color-scheme` — which native date
-// pickers and selects obey — is derived from the theme's own surface colour.
-// Left at the CSS default it follows the operating system, which is how a dark
-// picker ended up inside a light dialog.
-
-const rootEl = ref<HTMLElement | null>(null)
-let themeObserver: MutationObserver | null = null
-
-function syncColorScheme() {
-  if (!rootEl.value) return
-  const surface = getComputedStyle(document.documentElement).getPropertyValue('--oc-role-surface')
-  rootEl.value.style.colorScheme = schemeForBackground(surface)
-}
-
-onMounted(() => {
-  syncColorScheme()
-  // OpenCloud rewrites the custom properties in place when the theme changes;
-  // that shows up as an attribute change on <html>, not as an event.
-  themeObserver = new MutationObserver(syncColorScheme)
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['style', 'class']
-  })
-})
-
-onBeforeUnmount(() => {
-  themeObserver?.disconnect()
-  themeObserver = null
-})
+// In its own composable (#77), watcher and teardown included.
+const { rootEl } = useColorScheme()
 
 // --- hover tooltip ---
-// Month view truncates titles, and subscription events are read-only so there is
-// no dialog to open. The tooltip is the only way to read the full entry there.
-
-const DESC_LIMIT = 400
-// One shared tooltip for the whole grid, so it needs a stable id for the
-// aria-describedby of whichever event is pointing at it.
-const TOOLTIP_ID = 'calendar-event-tooltip'
-
-let tooltipEl: HTMLDivElement | null = null
-
-function ensureTooltip(): HTMLDivElement {
-  if (!tooltipEl) {
-    // Appended to <body> rather than the component root: FullCalendar's scroll
-    // containers would clip a tooltip rendered inside the grid.
-    tooltipEl = document.createElement('div')
-    tooltipEl.className = 'calendar-event-tooltip'
-    tooltipEl.id = TOOLTIP_ID
-    tooltipEl.setAttribute('role', 'tooltip')
-    tooltipEl.hidden = true
-    document.body.appendChild(tooltipEl)
-  }
-  return tooltipEl
-}
-
-function fillTooltip(ev: CalendarEvent) {
-  const el = ensureTooltip()
-  el.replaceChildren()
-  const addLine = (text: string | undefined, cls: string) => {
-    if (!text) return
-    const line = document.createElement('div')
-    line.className = cls
-    // textContent, never innerHTML — subscription feeds are third-party content
-    line.textContent = text.length > DESC_LIMIT ? text.slice(0, DESC_LIMIT) + '…' : text
-    el.appendChild(line)
-  }
-  addLine(ev.title, 'tt-title')
-  addLine(formatEventRange(ev, localeTag()), 'tt-time')
-  addLine(ev.location, 'tt-location')
-  addLine(ev.description, 'tt-desc')
-}
-
-function positionTooltip(x: number, y: number) {
-  const el = ensureTooltip()
-  const pad = 12
-  const rect = el.getBoundingClientRect()
-  let left = x + pad
-  let top = y + pad
-  // Flip to the other side of the cursor when the tooltip would leave the viewport
-  if (left + rect.width > window.innerWidth - pad) left = x - rect.width - pad
-  if (top + rect.height > window.innerHeight - pad) top = y - rect.height - pad
-  el.style.left = `${Math.max(pad, left)}px`
-  el.style.top = `${Math.max(pad, top)}px`
-}
-
-/**
- * Place the tooltip against an element rather than the cursor.
- *
- * The keyboard has no cursor, so the focused event's own box is what the
- * tooltip hangs off. Reusing positionTooltip keeps the viewport flipping in
- * one place.
- */
-function positionTooltipAt(el: HTMLElement) {
-  const rect = el.getBoundingClientRect()
-  positionTooltip(rect.left, rect.bottom)
-}
-
-function hideTooltip() {
-  if (tooltipEl) tooltipEl.hidden = true
-}
-
-// A tooltip left visible while the grid scrolls away would float over unrelated
-// content, so any scroll dismisses it.
-window.addEventListener('scroll', hideTooltip, true)
-
-onBeforeUnmount(() => {
-  window.removeEventListener('scroll', hideTooltip, true)
-  tooltipEl?.remove()
-  tooltipEl = null
-})
+// Lives in its own composable: it owns a DOM element outside the component
+// tree and the listeners that dismiss it (#77).
+const { TOOLTIP_ID, fillTooltip, showTooltip, positionTooltip, positionTooltipAt, hideTooltip } =
+  useEventTooltip()
 
 // --- initial view via URL path ---
-function getInitialView(): string {
-  const path = window.location.pathname
-  if (path.endsWith('/week')) return 'timeGridWeek'
-  if (path.endsWith('/day')) return 'timeGridDay'
-  if (path.endsWith('/list')) return 'listWeek'
-  return 'dayGridMonth'
-}
-
-// FullCalendar needs its own locale object; only de and es are translated here.
-function getFcLocale() {
-  if (isGerman()) return deLocale
-  if (currentLanguage().startsWith('es')) return esLocale
-  return 'en'
-}
+// Both helpers moved to @/utils/fcView (#77): pure functions of the URL and the
+// language, with nothing of the view in them.
 
 // current range being displayed — re-fetch when it changes
 let currentRange = { start: new Date(), end: new Date() }
@@ -842,7 +607,7 @@ const calendarOptions = computed<CalendarOptions>(() => ({
 
     const show = (position: () => void) => {
       fillTooltip(ev)
-      ensureTooltip().hidden = false
+      showTooltip()
       position()
     }
     info.el.addEventListener('mouseenter', (e: MouseEvent) =>
@@ -913,69 +678,16 @@ const calendarOptions = computed<CalendarOptions>(() => ({
 }))
 
 // --- move/resize scope ---
-// Dragging an event of a series used to rewrite the whole series. Ask first,
-// the same way saving and deleting do.
-interface MovePrompt {
-  /** The event as the calendar had it, before the drag. */
-  original: CalendarEvent
-  /** The event after the drag. */
-  moved: CalendarEvent
-  revert: () => void
-}
-
-const movePrompt = ref<MovePrompt | null>(null)
-const moveBusy = ref(false)
-const moveError = ref<string | null>(null)
-
-const moveOptions = computed(() => [
-  {
-    id: 'this',
-    label: t('This event'),
-    hint: t('Only this event changes. The rest of the series stays as it is.')
-  },
-  {
-    id: 'following',
-    label: t('This and following events'),
-    hint: t('This event and the ones after it change. The earlier ones stay.')
-  },
-  {
-    id: 'all',
-    label: t('All events'),
-    hint: t('The whole series changes, earlier events included.')
-  }
-])
-
-function promptMoveScope(original: CalendarEvent, moved: CalendarEvent, revert: () => void) {
-  moveError.value = null
-  movePrompt.value = { original, moved, revert }
-}
-
-async function applyMoveScope(scope: string) {
-  const pending = movePrompt.value
-  if (!pending) return
-  moveBusy.value = true
-  moveError.value = null
-  try {
-    if (scope === 'this') await updateInstance(pending.moved)
-    else if (scope === 'following') await updateSeriesFrom(pending.moved)
-    else await moveSeries(pending.moved, pending.original.start)
-    // The server is the truth: reload whatever the operation wrote, so the
-    // calendar shows exactly what is stored, not an optimistic guess.
-    await loadEvents(currentRange.start, currentRange.end)
-    movePrompt.value = null
-  } catch (e: unknown) {
-    pending.revert()
-    moveError.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    moveBusy.value = false
-  }
-}
-
-function cancelMoveScope() {
-  movePrompt.value?.revert()
-  movePrompt.value = null
-  moveError.value = null
-}
+// In its own composable (#77): three answers, three different operations.
+const {
+  movePrompt,
+  moveBusy,
+  moveError,
+  moveOptions,
+  promptMoveScope,
+  applyMoveScope,
+  cancelMoveScope
+} = useMoveScope({ updateInstance, updateSeriesFrom, moveSeries, loadEvents, currentRange })
 
 // --- handlers ---
 // The dialog stays open until the server confirms: closing it before the await
