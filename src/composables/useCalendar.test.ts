@@ -862,6 +862,275 @@ describe('creating an event', () => {
   })
 })
 
+describe('writing a task', () => {
+  const TASKS_OK = {
+    ...TAGGED,
+    href: '/cal/withtasks/',
+    displayName: 'With tasks',
+    supportsTasks: true
+  }
+  const EVENTS_ONLY = {
+    ...TAGGED,
+    href: '/cal/eventsonly/',
+    displayName: 'Events only',
+    supportsTasks: false
+  }
+
+  function aTask(uid: string, href: string): CalendarTask {
+    return {
+      uid,
+      title: uid,
+      status: 'NEEDS-ACTION',
+      percentComplete: 0,
+      calendarHref: `${href}${uid}.ics`
+    }
+  }
+
+  it('never puts a task in a collection that says it takes none', async () => {
+    // A VTODO written into an events-only collection is either rejected or
+    // accepted and never shown again, depending on the server. Picking the
+    // first calendar instead of the first one that takes tasks is how that
+    // happens.
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([EVENTS_ONLY, TASKS_OK])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    c.activeTaskCalendarHref.value = null
+    saveTaskFn.mockResolvedValue('"t1"')
+
+    const made = await c.createTask({ title: 'Report', status: 'NEEDS-ACTION', percentComplete: 0 })
+
+    expect(made.calendarHref.startsWith(TASKS_OK.href)).toBe(true)
+  })
+
+  it('writes to the task calendar the user selected, not the first that takes tasks', async () => {
+    // With two collections that both take tasks, ignoring the selection sends
+    // every task to whichever one the server listed first. The test above
+    // cannot see it: there the selection is empty on purpose, so the fallback
+    // is the right answer either way (#182).
+    const SECOND_TASKS = { ...TASKS_OK, href: '/cal/moretasks/', displayName: 'More tasks' }
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([TASKS_OK, SECOND_TASKS])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    c.activeTaskCalendarHref.value = SECOND_TASKS.href
+    saveTaskFn.mockResolvedValue('"t1"')
+
+    const made = await c.createTask({ title: 'Report', status: 'NEEDS-ACTION', percentComplete: 0 })
+
+    expect(made.calendarHref.startsWith(SECOND_TASKS.href)).toBe(true)
+  })
+
+  it('deletes the task it was given and no other', async () => {
+    // Inverted, the list keeps exactly the task the server just deleted and
+    // drops the rest, so a tick on one task empties the view.
+    const c = await loadedWithCalendar(TASKS_OK)
+    deleteTaskFn.mockResolvedValue(undefined)
+    c.tasks.value = [aTask('t1', TASKS_OK.href), aTask('t2', TASKS_OK.href)]
+
+    await c.deleteTask(aTask('t1', TASKS_OK.href))
+
+    expect(c.tasks.value.map((t) => t.uid)).toEqual(['t2'])
+  })
+})
+
+describe('editing one occurrence of a series', () => {
+  /** A weekly series with two occurrences loaded, 08:00 to 09:00. */
+  async function withSeries() {
+    const c = await loadedWithCalendar(TAGGED)
+    c.events.value = [
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o1',
+        seriesUid: 's1',
+        calendarHref: `${TAGGED.href}s.ics`,
+        start: new Date(2026, 7, 14, 8, 0),
+        end: new Date(2026, 7, 14, 9, 0)
+      },
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o2',
+        seriesUid: 's1',
+        calendarHref: `${TAGGED.href}s.ics`,
+        start: new Date(2026, 7, 21, 8, 0),
+        end: new Date(2026, 7, 21, 9, 0)
+      }
+    ]
+    return c
+  }
+
+  /** The dragged occurrence: two hours later and half an hour longer. */
+  function dragged() {
+    return {
+      ...makeEvent(TAGGED.href),
+      uid: 'o1',
+      seriesUid: 's1',
+      calendarHref: `${TAGGED.href}s.ics`,
+      start: new Date(2026, 7, 14, 10, 0),
+      end: new Date(2026, 7, 14, 11, 30)
+    }
+  }
+
+  it('tells the server where the occurrence was, so the series moves BY that much', async () => {
+    // Without the original start, patchRecurringEvent has nothing to measure
+    // the move against and moves the series TO that date instead: a weekly
+    // meeting dragged one hour becomes a weekly meeting that only ever happens
+    // on the day the user dragged.
+    const c = await withSeries()
+    patchRecurringEvent.mockResolvedValue('"patched"')
+
+    await c.updateEvent(dragged())
+
+    expect(patchRecurringEvent).toHaveBeenCalledWith(
+      `${TAGGED.href}s.ics`,
+      's1',
+      expect.objectContaining({ start: new Date(2026, 7, 14, 10, 0) }),
+      new Date(2026, 7, 14, 8, 0)
+    )
+  })
+
+  it('shifts every occurrence on screen by the same amount', async () => {
+    // The optimistic half of the same move. Without it the drag snaps back to
+    // where it was until a refetch; with only the start shifted, every
+    // occurrence of a resized series keeps its old end and the one the user
+    // dragged is the only one the right length.
+    const c = await withSeries()
+    patchRecurringEvent.mockResolvedValue('"patched"')
+
+    await c.updateEvent(dragged())
+
+    expect(
+      c.events.value.map((e) => [e.uid, e.start.getHours(), e.end.getHours(), e.end.getMinutes()])
+    ).toEqual([
+      ['o1', 10, 11, 30],
+      ['o2', 10, 11, 30]
+    ])
+  })
+})
+
+describe('deleting part of a series', () => {
+  /** Three weekly occurrences on the 7th, 14th and 21st, all with an etag. */
+  async function withThree(recurrenceIds = false) {
+    const c = await loadedWithCalendar(TAGGED)
+    c.events.value = [7, 14, 21].map((day, i) => ({
+      ...makeEvent(TAGGED.href),
+      uid: `o${i + 1}`,
+      seriesUid: 's1',
+      calendarHref: `${TAGGED.href}s.ics`,
+      start: new Date(2026, 7, day, 8, 0),
+      end: new Date(2026, 7, day, 9, 0),
+      recurrenceId: recurrenceIds ? new Date(2026, 7, day, 8, 0) : undefined,
+      etag: '"e1"'
+    }))
+    return c
+  }
+
+  it('clears the etags of the occurrences that survive one deletion', async () => {
+    // Deleting an occurrence adds an EXDATE to the master ICS, so its etag
+    // changes. Kept, the next "delete series" sends a stale If-Match and comes
+    // back 412 - which is the failure the comment on that line exists to
+    // prevent, and which nothing was checking.
+    const c = await withThree()
+    deleteOccurrenceFn.mockResolvedValue(undefined)
+    c.events.value = [
+      ...c.events.value,
+      { ...makeEvent(TAGGED.href), uid: 'z1', calendarHref: `${TAGGED.href}z.ics`, etag: '"z"' }
+    ]
+
+    await c.deleteOccurrence({ ...c.events.value[0] })
+
+    expect(c.events.value.map((e) => [e.uid, e.etag ?? null])).toEqual([
+      ['o2', null],
+      ['o3', null],
+      ['z1', '"z"']
+    ])
+  })
+
+  it('cuts the series at the occurrence, taking it with the rest', async () => {
+    // "Delete this and everything after" includes this one: left out, the
+    // occurrence the user asked to remove is the one that stays behind.
+    const c = await withThree()
+    deleteSeriesFromFn.mockResolvedValue(undefined)
+
+    await c.deleteSeriesFrom({ ...c.events.value[1] })
+
+    expect(c.events.value.map((e) => e.uid)).toEqual(['o1'])
+  })
+
+  it('cuts at the slot the occurrence belongs to, not where it was dragged', async () => {
+    // An occurrence moved to a later date still belongs to its original slot,
+    // which is what RECURRENCE-ID records and what the server cuts at. Using
+    // the visible start instead cuts later than the user asked and leaves
+    // occurrences the server has already deleted on the grid.
+    const c = await withThree(true)
+    deleteSeriesFromFn.mockResolvedValue(undefined)
+
+    await c.deleteSeriesFrom({
+      ...c.events.value[1],
+      start: new Date(2026, 7, 28, 8, 0),
+      end: new Date(2026, 7, 28, 9, 0)
+    })
+
+    expect(c.events.value.map((e) => e.uid)).toEqual(['o1'])
+  })
+})
+
+describe('a token the server no longer knows', () => {
+  /** An instance past the load the immediate watcher fires on construction. */
+  async function fresh() {
+    listCalendars.mockResolvedValue([MUTTER])
+    fetchEvents.mockResolvedValue([])
+    const c = useCalendar()
+    await flush()
+    listCalendars.mockReset()
+    return c
+  }
+
+  it('fetches a new token and retries once', async () => {
+    // The app token can be revoked from OpenCloud settings at any time. The
+    // retry is what turns that into a blink rather than an error the user has
+    // to react to.
+    const c = await fresh()
+    listCalendars.mockRejectedValueOnce(new Error('401 Unauthorized')).mockResolvedValue([MUTTER])
+
+    await c.loadCalendars()
+
+    expect(listCalendars).toHaveBeenCalledTimes(2)
+    expect(c.error.value).toBeNull()
+  })
+
+  it('recognises a 401 wherever it sits in the message', async () => {
+    // The text comes from whichever layer raised it, so anchoring the match to
+    // the start of the message turns the retry off for every wrapper that
+    // prefixes it - and the user is shown a bare "HTTP 401" they can do nothing
+    // about.
+    const c = await fresh()
+    listCalendars
+      .mockRejectedValueOnce(new Error('HTTP 401 on PROPFIND'))
+      .mockResolvedValue([MUTTER])
+
+    await c.loadCalendars()
+
+    expect(listCalendars).toHaveBeenCalledTimes(2)
+    expect(c.error.value).toBeNull()
+  })
+
+  it('does not retry a refusal that a new token cannot fix', async () => {
+    // A 403 is the server saying this user may not have it, and asking again
+    // with a fresh token spends a round trip to be told the same thing while
+    // the real reason is hidden from the user.
+    const c = await fresh()
+    listCalendars.mockRejectedValueOnce(new Error('403 Forbidden')).mockResolvedValue([MUTTER])
+
+    await c.loadCalendars()
+
+    expect(listCalendars).toHaveBeenCalledTimes(1)
+    expect(c.error.value).toBe('403 Forbidden')
+  })
+})
+
 describe('the calendars themselves', () => {
   /** Two calendars loaded, the first active, one event in each. */
   async function withTwo() {
