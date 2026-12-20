@@ -100,6 +100,11 @@ const form = reactive({
   description: props.task?.description ?? '',
   due: props.task?.due ? toLocalDateString(props.task.due) : '',
   priority: bucketPriority(props.task?.priority),
+  // The task's own href only matters while the select is on screen, and the
+  // select is `v-if="isNew"`. The update path emits `{ ...props.task, ...fields }`
+  // without this field, so an existing task keeps its collection either way.
+  // Measured as an equivalent mutant in #151; kept because reading the task
+  // first is what the other fields do and the asymmetry would be the surprise.
   calendarHref:
     props.task?.calendarHref ?? props.activeCalendarHref ?? props.calendars[0]?.href ?? ''
 })

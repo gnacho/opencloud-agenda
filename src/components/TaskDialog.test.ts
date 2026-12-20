@@ -164,6 +164,20 @@ describe('priority, which is nine values shown as three', () => {
 })
 
 describe('editing an existing task', () => {
+  it('keeps a description it was not asked to change', async () => {
+    // Not inert on the way out: `handleSave` sends `description: form.description
+    // || undefined` and taskIcs calls `removeProperty('description')` for that,
+    // so an unfilled textarea deletes the notes. Measured in #151 - opening the
+    // form without preloading the description passed all 1056 tests, which means
+    // ticking a task off would have wiped whatever it carried.
+    const w = dialog({ task: task({ description: 'Bring the receipt' }) })
+    expect((field(w, 'Description').element as HTMLTextAreaElement).value).toBe('Bring the receipt')
+
+    await fill(w, 'Title', 'Pay rent today')
+    await save(w)
+    expect(payload(w, 'update').description).toBe('Bring the receipt')
+  })
+
   it('keeps the identity the write is matched on', async () => {
     const w = dialog({ task: task() })
     await fill(w, 'Title', 'Renamed')
