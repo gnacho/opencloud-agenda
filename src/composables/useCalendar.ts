@@ -211,6 +211,12 @@ export function useCalendar() {
         // padding exists so a neighbouring month is already in hand, and
         // requiring the padded window to be covered would defeat that.
         const cached = eventCache.get(cal.href)
+        // `cal.ctag !== undefined` here and the same check around eventCache.set
+        // below are a redundant PAIR, measured (#189): entries are only written
+        // for a calendar that has a ctag, so `cached.ctag` is always a defined
+        // string and the equality below is already false without one. Each half
+        // survives alone; breaking both at once is caught, by the test named
+        // "never caches a calendar that reports no ctag".
         const usable =
           cached !== undefined &&
           cal.ctag !== undefined &&
