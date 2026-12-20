@@ -261,6 +261,13 @@ async function saveToServer(
     if (res.status === 412) return { ok: false, etag: null, conflict: true }
     return {
       ok: res.ok,
+      // The `res.ok` arm is redundant with both callers and kept anyway: the
+      // retry loop only assigns `serverEtag` inside `if (res.ok)`, and
+      // adoptLegacyFile reads `write.ok ? write.etag : null`, so an ETag
+      // returned alongside a failure is discarded twice over. Measured as an
+      // equivalent mutant in #145; it stays because the alternative is a
+      // WriteResult that hands out a precondition for a write that never
+      // happened, which is only safe for as long as nobody reads it.
       etag: res.ok ? (res.headers?.get?.('etag') ?? null) : null,
       conflict: false
     }
