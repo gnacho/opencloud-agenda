@@ -65,6 +65,11 @@ export function splitCalendarObjects(ics: string): SplitResult {
   const timezones = new Map<string, ICAL.Component>()
   for (const vtz of root.getAllSubcomponents('vtimezone')) {
     const tzid = vtz.getFirstPropertyValue('tzid')
+    // A VTIMEZONE with no TZID is legal input, and indexing it under an empty
+    // key would change nothing: `tzidsUsedBy` only ever returns truthy ids, so
+    // the empty key is never looked up and the component is dropped either way.
+    // Measured as an equivalent in #163; the check stays because a zone that
+    // cannot be named cannot be asked for.
     if (typeof tzid === 'string' && tzid) timezones.set(tzid, vtz)
   }
 

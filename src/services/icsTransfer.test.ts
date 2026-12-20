@@ -100,6 +100,54 @@ describe('splitCalendarObjects', () => {
     expect(utc.ics).not.toContain('VTIMEZONE')
   })
 
+  it('copies a zone that only an override refers to', () => {
+    // A series written in UTC with one occurrence dragged elsewhere: the moved
+    // one is the only component naming a zone, which is what a client writes
+    // when it reschedules a single date. Asking only the first VEVENT of the
+    // UID for its zones passed every other test here (#163), and the override
+    // would have arrived with a TZID no VTIMEZONE defines - floating, which is
+    // exactly what copying the zones is for.
+    const ics = vcalendar(
+      ...BERLIN,
+      ...vevent('series', ['RRULE:FREQ=DAILY;COUNT=3']),
+      'BEGIN:VEVENT',
+      'UID:series',
+      'DTSTAMP:20260101T000000Z',
+      'RECURRENCE-ID:20260307T090000Z',
+      'DTSTART;TZID=Europe/Berlin:20260307T110000',
+      'DTEND;TZID=Europe/Berlin:20260307T120000',
+      'SUMMARY:moved',
+      'END:VEVENT'
+    )
+    const { objects } = splitCalendarObjects(ics)
+
+    expect(objects).toHaveLength(1)
+    expect(objects[0].ics).toContain('TZID:Europe/Berlin')
+  })
+
+  it('imports an event that names a zone the file never defines', () => {
+    // The TZID comes from whoever exported the file, so the zone it names may
+    // simply not be there. Without the `if (vtz)` guard the importer clones
+    // `undefined` and the whole import dies with a TypeError (#163). The event
+    // keeps its TZID: dropping it would move the event, and the calendar
+    // server resolves the zone by name anyway.
+    const ics = vcalendar(
+      'BEGIN:VEVENT',
+      'UID:orphan-zone',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;TZID=Europe/Madrid:20260306T090000',
+      'DTEND;TZID=Europe/Madrid:20260306T100000',
+      'SUMMARY:orphan-zone',
+      'END:VEVENT'
+    )
+    const { objects, skipped } = splitCalendarObjects(ics)
+
+    expect(skipped).toEqual([])
+    expect(objects).toHaveLength(1)
+    expect(objects[0].ics).toContain('TZID=Europe/Madrid')
+    expect(objects[0].ics).not.toContain('BEGIN:VTIMEZONE')
+  })
+
   it('reports events it cannot import instead of inventing data', () => {
     const ics = vcalendar(
       'BEGIN:VEVENT',
@@ -200,6 +248,34 @@ describe('joinCalendarObjects', () => {
     expect(countEvents(out)).toBe(3)
     expect(out).toContain('BYSETPOS=-1')
     expect(out).toContain('RECURRENCE-ID')
+  })
+})
+
+describe('countEvents', () => {
+  it('counts the events, not the components around them', () => {
+    // This is the only number the user is ever told about an export
+    // ("Exported %{count} events"), and every other assertion here counts a
+    // file whose only components are events. Counting every subcomponent
+    // instead passed them all, while this file answered 4 (#163).
+    const ics = vcalendar(
+      ...BERLIN,
+      ...vevent('one'),
+      'BEGIN:VTODO',
+      'UID:a-task',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:a-task',
+      'END:VTODO'
+    )
+
+    expect(countEvents(ics)).toBe(1)
+  })
+
+  it('answers zero for a body it cannot parse', () => {
+    // The body it is given is what the server sent, not something this app
+    // built, so an error page served with a 200 reaches it. Throwing here
+    // would replace a finished download with an error message (#163).
+    expect(countEvents('not an iCalendar file at all')).toBe(0)
+    expect(countEvents('')).toBe(0)
   })
 })
 
