@@ -65,6 +65,22 @@ describe('displayEmail / normalizeEmail', () => {
     expect(normalizeEmail('mailto:luis@example.org')).toBe('mailto:luis@example.org')
     expect(normalizeEmail('urn:uuid:1234')).toBe('urn:uuid:1234')
   })
+
+  it('recognises the scheme whatever its case', () => {
+    // URI schemes are case-insensitive (RFC 3986 §3.1) and clients do write
+    // MAILTO:. Matching case-sensitively would prepend a second scheme and put
+    // a CAL-ADDRESS with two of them into the file (#174).
+    expect(normalizeEmail('MAILTO:luis@example.org')).toBe('MAILTO:luis@example.org')
+    expect(normalizeEmail('Mailto:luis@example.org')).toBe('Mailto:luis@example.org')
+  })
+
+  it('only accepts a scheme at the start of the value', () => {
+    // An address may carry a colon inside a quoted local part (RFC 5321
+    // §4.1.2). Unanchored, the test matches that colon, decides the value is
+    // already a URI and hands a bare address to a field that requires one
+    // (#174).
+    expect(normalizeEmail('"a:b"@example.org')).toBe('mailto:"a:b"@example.org')
+  })
 })
 
 describe('parseEvents reads ORGANIZER and ATTENDEE', () => {
@@ -89,6 +105,99 @@ describe('parseEvents reads ORGANIZER and ATTENDEE', () => {
       cn: 'Roberto',
       partstat: 'DECLINED'
     })
+  })
+
+  it('reads RSVP whatever its case, and leaves it absent when there is none', () => {
+    // ical.js hands the parameter back verbatim, and RFC 5545 §3.2.17 is a
+    // boolean, so RSVP=true means the same as RSVP=TRUE: read case-sensitively,
+    // an attendee another client marked as expecting a reply shows up as not
+    // expecting one, and an edit writes that back (#174). An attendee with no
+    // RSVP at all stays absent rather than becoming an explicit false, which is
+    // what lets buildIcs tell "no" from "not stated".
+    const mixed = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:evt-3',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260406T090000Z',
+      'DTEND:20260406T100000Z',
+      'SUMMARY:Mixed',
+      'ATTENDEE;RSVP=true:mailto:luis@example.org',
+      'ATTENDEE:mailto:roberto@example.org',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    )
+    const [ev] = parseEvents(mixed, href)
+    expect(ev.attendees![0].rsvp).toBe(true)
+    expect(ev.attendees![1]).toEqual({ email: 'mailto:roberto@example.org' })
+  })
+
+  it('reads an empty parameter as absent rather than as an empty value', () => {
+    // CN= is a name nobody typed. Kept as '', the dialog shows a blank name
+    // where it should show the address, and writes CN= back (#174).
+    const blank = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:evt-4',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260406T090000Z',
+      'DTEND:20260406T100000Z',
+      'SUMMARY:Blank CN',
+      'ATTENDEE;CN=;ROLE=:mailto:luis@example.org',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    )
+    const [ev] = parseEvents(blank, href)
+    expect(ev.attendees).toEqual([{ email: 'mailto:luis@example.org' }])
+  })
+
+  it('ignores an ATTENDEE whose value is not an address at all', () => {
+    // ical.js converts a property to whatever type it declares, so a client
+    // writing VALUE=DATE on an ATTENDEE makes getFirstValue() return an
+    // ICAL.Time. Without the typeof check that object travels on as
+    // attendee.email, and normalizeEmail() calls .trim() on it (#174). Read as
+    // an empty address it is skipped on the way out instead.
+    const odd = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:evt-5',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260406T090000Z',
+      'DTEND:20260406T100000Z',
+      'SUMMARY:Odd attendee',
+      'ATTENDEE;VALUE=DATE:20260105',
+      'ATTENDEE:mailto:luis@example.org',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    )
+    const [ev] = parseEvents(odd, href)
+    expect(ev.attendees).toEqual([{ email: '' }, { email: 'mailto:luis@example.org' }])
+    expect(buildIcs(ev)).toContain('ATTENDEE:mailto:luis@example.org')
+    expect(buildIcs(ev).match(/ATTENDEE/g)).toHaveLength(1)
+  })
+
+  it('reads an ORGANIZER with no address as no organizer', () => {
+    // An empty property is not a person. Returned as { email: '' }, the dialog
+    // shows an organizer row for nobody and an edit writes ORGANIZER: back
+    // (#174).
+    const empty = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:evt-6',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260406T090000Z',
+      'DTEND:20260406T100000Z',
+      'SUMMARY:Empty organizer',
+      'ORGANIZER;CN=Ana:',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    )
+    const [ev] = parseEvents(empty, href)
+    expect(ev.organizer).toBeUndefined()
   })
 
   it('leaves organizer and attendees undefined when the event has none', () => {
@@ -129,6 +238,14 @@ describe('buildIcs writes ORGANIZER and ATTENDEE', () => {
   it('wraps a bare address the dialog handed over', () => {
     const out = buildIcs(baseEvent({ attendees: [{ email: 'luis@example.org' }] }))
     expect(out).toContain('ATTENDEE:mailto:luis@example.org')
+  })
+
+  it('wraps a bare organizer address, and writes no CN when there is no name', () => {
+    // The organizer goes through the same normalisation as an attendee: it is
+    // the same dialog field and the same RFC requirement. An unconditional CN=
+    // would also write a name nobody gave (#174).
+    const out = buildIcs(baseEvent({ organizer: { email: 'ana@example.org' } }))
+    expect(out).toContain('ORGANIZER:mailto:ana@example.org')
   })
 
   it('skips an attendee left empty', () => {
@@ -186,6 +303,46 @@ describe('mergeIcs preserves ATTENDEE parameters the dialog cannot show', () => 
     expect(att.getParameter('delegated-to')).toBe('mailto:x@example.org')
     expect(att.getParameter('sent-by')).toBe('mailto:s@example.org')
     expect(att.getParameter('x-custom')).toBe('zz')
+  })
+
+  it('keeps them when the stored address is written in another case', () => {
+    // The test above covers the write side of the normalisation; this one
+    // covers the stored side, which was unwatched (#174). A scheme is
+    // case-insensitive and a mail host is too, so MAILTO:Luis@Example.org is
+    // the same person the dialog edits as mailto:luis@example.org. Keyed
+    // raw, the lookup misses and the parameters are dropped without a word.
+    const storedInAnotherCase = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:evt-1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260406T090000Z',
+      'DTEND:20260406T100000Z',
+      'SUMMARY:Old title',
+      'ATTENDEE;CN=Luis;X-CUSTOM=zz:MAILTO:Luis@Example.org',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    )
+    const merged = mergeIcs(
+      storedInAnotherCase,
+      baseEvent({ attendees: [{ email: 'mailto:luis@example.org', cn: 'Luis' }] })
+    )
+
+    const vevent = new ICAL.Component(ICAL.parse(merged)).getFirstSubcomponent('vevent')!
+    const [att] = vevent.getAllProperties('attendee')
+    expect(att.getParameter('x-custom')).toBe('zz')
+  })
+
+  it('skips an attendee left empty on the way back out', () => {
+    // buildIcs covers this for a new event; mergeIcs is the other write path
+    // and had nothing watching it (#174). A blank row from the dialog would
+    // otherwise become ATTENDEE:mailto: in the stored file - and it is also the
+    // guard that keeps a non-address value, read as an empty string, from
+    // being written back as one.
+    const merged = mergeIcs(STORED, baseEvent({ attendees: [{ email: '  ', cn: 'Nobody' }] }))
+
+    expect(merged).not.toContain('ATTENDEE')
   })
 
   it('replaces the attendee list with the edited one', () => {
