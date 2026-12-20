@@ -1,7 +1,12 @@
 import { ref, watch } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import { parseEvents, safeColor, type CalendarEvent } from '@/services/caldav'
-import { SUBSCRIPTIONS_STORAGE_PREFIX, SUBSCRIPTIONS_WEBDAV_DIR } from '@/constants'
+import {
+  SUBSCRIPTIONS_STORAGE_PREFIX,
+  LEGACY_SUBSCRIPTIONS_STORAGE_PREFIX,
+  SUBSCRIPTIONS_WEBDAV_DIR,
+  LEGACY_SUBSCRIPTIONS_WEBDAV_DIR
+} from '@/constants'
 import { useI18n } from '@/composables/useI18n'
 
 export interface IcsSubscription {
@@ -13,7 +18,9 @@ export interface IcsSubscription {
 }
 
 const STORAGE_KEY_PREFIX = SUBSCRIPTIONS_STORAGE_PREFIX
+const LEGACY_STORAGE_KEY_PREFIX = LEGACY_SUBSCRIPTIONS_STORAGE_PREFIX
 const WEBDAV_DIR = SUBSCRIPTIONS_WEBDAV_DIR
+const LEGACY_WEBDAV_DIR = LEGACY_SUBSCRIPTIONS_WEBDAV_DIR
 const WEBDAV_FILE = 'subscriptions.json'
 
 const DEFAULT_COLOR = '#e67e22'
@@ -40,7 +47,20 @@ export function sanitizeSubscriptions(raw: unknown): IcsSubscription[] {
 function loadFromStorage(userId: string): IcsSubscription[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_PREFIX + userId)
-    return raw ? sanitizeSubscriptions(JSON.parse(raw)) : []
+    if (raw) return sanitizeSubscriptions(JSON.parse(raw))
+    // Written by a build from before the rename. Moved rather than merely read,
+    // so the fallback is taken once instead of on every load, and the unsynced
+    // marker comes with it: losing that marker is how a write the server never
+    // confirmed gets silently replaced by the older server copy (#84).
+    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY_PREFIX + userId)
+    if (!legacyRaw) return []
+    const subs = sanitizeSubscriptions(JSON.parse(legacyRaw))
+    localStorage.setItem(STORAGE_KEY_PREFIX + userId, JSON.stringify(subs))
+    if (localStorage.getItem(`${LEGACY_STORAGE_KEY_PREFIX}${userId}_unsynced`)) {
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}${userId}_unsynced`, '1')
+    }
+    forgetLegacyCache(userId)
+    return subs
   } catch {
     return []
   }
@@ -65,6 +85,18 @@ function forgetCache(userId: string) {
   if (!userId) return
   try {
     localStorage.removeItem(STORAGE_KEY_PREFIX + userId)
+  } catch {
+    /* ignore */
+  }
+  // A cache left by a pre-rename build holds the same feed URLs, secrets and
+  // all, so logging out has to clear it too.
+  forgetLegacyCache(userId)
+}
+
+function forgetLegacyCache(userId: string) {
+  try {
+    localStorage.removeItem(LEGACY_STORAGE_KEY_PREFIX + userId)
+    localStorage.removeItem(`${LEGACY_STORAGE_KEY_PREFIX}${userId}_unsynced`)
   } catch {
     /* ignore */
   }
@@ -127,6 +159,10 @@ function webdavUrl(userId: string): string {
   return `/remote.php/dav/files/${encodeURIComponent(userId)}/${WEBDAV_DIR}/${WEBDAV_FILE}`
 }
 
+function legacyWebdavUrl(userId: string): string {
+  return `/remote.php/dav/files/${encodeURIComponent(userId)}/${LEGACY_WEBDAV_DIR}/${WEBDAV_FILE}`
+}
+
 function webdavDirUrl(userId: string): string {
   return `/remote.php/dav/files/${encodeURIComponent(userId)}/${WEBDAV_DIR}/`
 }
@@ -141,6 +177,11 @@ async function loadFromServer(userId: string, accessToken: string): Promise<Serv
     const res = await fetch(webdavUrl(userId), {
       headers: { Authorization: `Bearer ${accessToken}` }
     })
+    // Only a 404 means "not there": on a 500, or a 401 from an expired token,
+    // the file may well exist and be newer than whatever is still sitting in
+    // the old directory, so falling back then would overwrite it with stale
+    // data. The narrow condition is the whole point of this branch (#84).
+    if (res.status === 404) return await adoptLegacyFile(userId, accessToken)
     if (!res.ok) return null
     // The ETag is what makes the conditional write below possible. A server that
     // does not send one simply gets unconditional writes, exactly as before.
@@ -149,6 +190,29 @@ async function loadFromServer(userId: string, accessToken: string): Promise<Serv
   } catch {
     return null
   }
+}
+
+/**
+ * Reads the subscriptions a pre-rename build left in `.agenda/` and copies them
+ * into `.calendar/`, where every later load finds them without this detour.
+ *
+ * The old file is left in place on purpose: an older build of the app may still
+ * be loaded in another tab, and it writes there. It costs a few hundred bytes
+ * and stops being read the moment the copy succeeds.
+ */
+async function adoptLegacyFile(userId: string, accessToken: string): Promise<ServerState | null> {
+  const res = await fetch(legacyWebdavUrl(userId), {
+    headers: { Authorization: `Bearer ${accessToken}` }
+  })
+  if (!res.ok) return null
+  const subs = sanitizeSubscriptions(await res.json())
+  // saveToServer creates the directory on a 409, which is exactly the case
+  // here: `.calendar/` does not exist yet on this account.
+  const write = await saveToServer(userId, accessToken, subs, null)
+  // A failed copy still returns the subscriptions, so the user sees their feeds
+  // rather than an empty sidebar; etag null keeps the next write unconditional,
+  // since an ETag from the old file says nothing about the new one.
+  return { subs, etag: write.ok ? write.etag : null }
 }
 
 export interface WriteResult {

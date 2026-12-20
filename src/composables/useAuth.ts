@@ -1,6 +1,6 @@
 import { computed, watch } from 'vue'
 import { useAuthStore, useUserStore, useConfigStore } from '@opencloud-eu/web-pkg'
-import { TOKEN_LABEL, TOKEN_STORAGE_PREFIX } from '@/constants'
+import { TOKEN_LABEL, LEGACY_TOKEN_LABEL, TOKEN_STORAGE_PREFIX } from '@/constants'
 
 // The app token is a reusable Basic credential, so it is kept in sessionStorage
 // (per tab, gone when the tab closes) rather than localStorage, and revoked on
@@ -157,7 +157,7 @@ export function useAuth() {
     if (inflight) return await inflight
 
     const promise = (async () => {
-      // Only delete expired agenda tokens — avoids revoking valid tokens
+      // Only delete expired tokens of this app — avoids revoking valid tokens
       // from other tabs or devices running the same app concurrently.
       try {
         const listRes = await fetch('/auth-app/tokens', {
@@ -169,7 +169,13 @@ export function useAuth() {
           const now = new Date()
           await Promise.all(
             tokens
-              .filter((t) => t.label === TOKEN_LABEL && new Date(t.expiration_date) <= now)
+              // Both labels: tokens this app created before the rename carry
+              // the old one, and nothing else would ever reap them (#84).
+              .filter(
+                (t) =>
+                  (t.label === TOKEN_LABEL || t.label === LEGACY_TOKEN_LABEL) &&
+                  new Date(t.expiration_date) <= now
+              )
               .map((t) =>
                 fetch(`/auth-app/tokens?token=${encodeURIComponent(t.token)}`, {
                   method: 'DELETE',

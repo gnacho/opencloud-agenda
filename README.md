@@ -1,4 +1,4 @@
-# opencloud-agenda
+# opencloud-calendar
 
 A CalDAV calendar web application for [OpenCloud](https://opencloud.eu) 8.x, built as a native web extension using the OpenCloud Extension SDK.
 
@@ -83,8 +83,8 @@ The app registers itself automatically via the included `manifest.json` — no c
 Requirements: Node.js 22+ and [pnpm](https://pnpm.io/) 11 (the exact version is pinned via `packageManager` in `package.json`; with Corepack enabled it is picked up automatically)
 
 ```bash
-git clone https://forgejo.linux-nerds.org/frank/opencloud-agenda.git
-cd opencloud-agenda
+git clone https://github.com/gnacho/opencloud-calendar.git
+cd opencloud-calendar
 pnpm install
 pnpm build
 ```
@@ -92,14 +92,14 @@ pnpm build
 Copy the contents of `dist/` to:
 
 ```
-<opencloud-data>/web/assets/apps/opencloud-agenda/
+<opencloud-data>/web/assets/apps/opencloud-calendar/
 ```
 
 Then restart OpenCloud.
 
 ## Changes
 
-See the [releases](https://github.com/gnacho/opencloud-agenda/releases). Each one
+See the [releases](https://github.com/gnacho/opencloud-calendar/releases). Each one
 is generated from the commit subjects of that tag, so it reflects what shipped
 rather than what someone remembered to write down.
 

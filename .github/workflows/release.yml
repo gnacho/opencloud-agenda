@@ -63,14 +63,14 @@ jobs:
       - name: Package
         run: |
           version="${GITHUB_REF_NAME#v}"
-          mkdir -p _pkg/opencloud-agenda
-          cp -r dist/* _pkg/opencloud-agenda/
-          cd _pkg && zip -r "../agenda-${version}.zip" opencloud-agenda/
+          mkdir -p _pkg/opencloud-calendar
+          cp -r dist/* _pkg/opencloud-calendar/
+          cd _pkg && zip -r "../calendar-${version}.zip" opencloud-calendar/
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" "agenda-${version}.zip" \
+          gh release create "$GITHUB_REF_NAME" "calendar-${version}.zip" \
             --title "$GITHUB_REF_NAME" --generate-notes

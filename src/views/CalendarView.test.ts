@@ -156,7 +156,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  document.querySelectorAll('.agenda-event-tooltip').forEach((el) => el.remove())
+  document.querySelectorAll('.calendar-event-tooltip').forEach((el) => el.remove())
 })
 
 // --- what reaches the grid --------------------------------------------------
@@ -349,7 +349,7 @@ function mountEvent(ev: CalendarEvent): HTMLElement {
   return el
 }
 
-const tooltip = () => document.querySelector('.agenda-event-tooltip') as HTMLElement | null
+const tooltip = () => document.querySelector('.calendar-event-tooltip') as HTMLElement | null
 
 describe('an event element, once FullCalendar has mounted it', () => {
   it('says which calendar it belongs to in words, not only in colour', async () => {
@@ -379,7 +379,7 @@ describe('an event element, once FullCalendar has mounted it', () => {
     // way to read a truncated title in month view.
     const el = mountEvent(anEvent())
     expect(el.getAttribute('tabindex')).toBe('0')
-    expect(el.getAttribute('aria-describedby')).toBe('agenda-event-tooltip')
+    expect(el.getAttribute('aria-describedby')).toBe('calendar-event-tooltip')
   })
 
   it('does not overwrite a tabindex FullCalendar already set', async () => {
@@ -468,7 +468,7 @@ describe('the hover tooltip', () => {
     mountEvent(anEvent({ uid: 'evt-2' })).dispatchEvent(new MouseEvent('mouseenter'))
     // Shared because every event points at it by the same aria-describedby id,
     // and an id has to be unique in the document.
-    expect(document.querySelectorAll('.agenda-event-tooltip')).toHaveLength(1)
+    expect(document.querySelectorAll('.calendar-event-tooltip')).toHaveLength(1)
   })
 
   it('keeps itself inside the viewport instead of hanging off the edge', async () => {

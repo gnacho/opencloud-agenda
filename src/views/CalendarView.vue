@@ -4,7 +4,7 @@
     <!-- Sidebar: calendar list -->
     <aside class="sidebar">
       <div class="sidebar-header">
-        <span class="sidebar-title">{{ t('Agenda') }}</span>
+        <span class="sidebar-title">{{ t('Calendar') }}</span>
         <button
           class="btn-reload"
           :class="{ spinning: loading }"
@@ -687,7 +687,7 @@ onBeforeUnmount(() => {
 const DESC_LIMIT = 400
 // One shared tooltip for the whole grid, so it needs a stable id for the
 // aria-describedby of whichever event is pointing at it.
-const TOOLTIP_ID = 'agenda-event-tooltip'
+const TOOLTIP_ID = 'calendar-event-tooltip'
 
 let tooltipEl: HTMLDivElement | null = null
 
@@ -696,7 +696,7 @@ function ensureTooltip(): HTMLDivElement {
     // Appended to <body> rather than the component root: FullCalendar's scroll
     // containers would clip a tooltip rendered inside the grid.
     tooltipEl = document.createElement('div')
-    tooltipEl.className = 'agenda-event-tooltip'
+    tooltipEl.className = 'calendar-event-tooltip'
     tooltipEl.id = TOOLTIP_ID
     tooltipEl.setAttribute('role', 'tooltip')
     tooltipEl.hidden = true
@@ -1605,7 +1605,7 @@ watch(calendars, () => {
 
 <!-- Not scoped: the tooltip is mounted on <body>, outside this component's subtree. -->
 <style>
-.agenda-event-tooltip {
+.calendar-event-tooltip {
   position: fixed;
   /* Above FullCalendar's "+N more" popover, which injects z-index: 9999 at
      runtime — the tooltip is useless if it renders behind the very list the
@@ -1624,28 +1624,28 @@ watch(calendars, () => {
   overflow-wrap: anywhere;
 }
 
-.agenda-event-tooltip[hidden] {
+.calendar-event-tooltip[hidden] {
   display: none;
 }
 
-.agenda-event-tooltip .tt-title {
+.calendar-event-tooltip .tt-title {
   font-weight: 600;
   margin-bottom: 2px;
 }
 
-.agenda-event-tooltip .tt-time {
+.calendar-event-tooltip .tt-time {
   opacity: 0.75;
 }
 
-.agenda-event-tooltip .tt-location {
+.calendar-event-tooltip .tt-location {
   margin-top: 4px;
 }
 
-.agenda-event-tooltip .tt-location::before {
+.calendar-event-tooltip .tt-location::before {
   content: '📍 ';
 }
 
-.agenda-event-tooltip .tt-desc {
+.calendar-event-tooltip .tt-desc {
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--oc-role-outline-variant, #e5e5e5);

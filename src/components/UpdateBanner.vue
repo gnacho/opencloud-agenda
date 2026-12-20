@@ -1,6 +1,6 @@
 <template>
   <div v-if="updateAvailable" class="ub-banner" role="status">
-    <span class="ub-text">{{ t('A new version of Agenda has been deployed.') }}</span>
+    <span class="ub-text">{{ t('A new version of Calendar has been deployed.') }}</span>
     <button type="button" class="ub-button" @click="reload">
       {{ t('Update') }}
     </button>

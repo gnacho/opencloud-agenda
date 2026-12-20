@@ -451,11 +451,11 @@ describe('useSubscriptions — logout cleanup', () => {
 
     const { userId } = makeSubs('user-cache', 'tok')
     await flush()
-    expect(localStorageData['agenda_subscriptions_user-cache']).toBeDefined()
+    expect(localStorageData['calendar_subscriptions_user-cache']).toBeDefined()
 
     userId.value = ''
     await flush()
-    expect(localStorageData['agenda_subscriptions_user-cache']).toBeUndefined()
+    expect(localStorageData['calendar_subscriptions_user-cache']).toBeUndefined()
   })
 
   it('removes the cache when the access token goes away while the user is still set', async () => {
@@ -477,12 +477,12 @@ describe('useSubscriptions — logout cleanup', () => {
 
     const { accessToken, subscriptions } = makeSubs('user-tok', 'tok')
     await flush()
-    expect(localStorageData['agenda_subscriptions_user-tok']).toBeDefined()
+    expect(localStorageData['calendar_subscriptions_user-tok']).toBeDefined()
 
     // OpenCloud Web clears the token first on logout; the user store may lag
     accessToken.value = ''
     await flush()
-    expect(localStorageData['agenda_subscriptions_user-tok']).toBeUndefined()
+    expect(localStorageData['calendar_subscriptions_user-tok']).toBeUndefined()
     // in-memory list untouched — a returning token simply reloads from the server
     expect(subscriptions.value).toEqual(serverSubs)
   })
@@ -506,7 +506,7 @@ describe('useSubscriptions — logout cleanup', () => {
     await flush()
     // Debounced write still pending when the token disappears
     addSubscription('https://example.org/private-secret.ics', 'X', '#f00')
-    expect(localStorageData['agenda_subscriptions_user-flush_unsynced']).toBe('1')
+    expect(localStorageData['calendar_subscriptions_user-flush_unsynced']).toBe('1')
 
     accessToken.value = ''
     await flush()
@@ -520,8 +520,8 @@ describe('useSubscriptions — logout cleanup', () => {
     expect(JSON.parse(put![1]!.body as string).map((s: { url: string }) => s.url)).toEqual([
       'https://example.org/private-secret.ics'
     ])
-    expect(localStorageData['agenda_subscriptions_user-flush']).toBeUndefined()
-    expect(localStorageData['agenda_subscriptions_user-flush_unsynced']).toBeUndefined()
+    expect(localStorageData['calendar_subscriptions_user-flush']).toBeUndefined()
+    expect(localStorageData['calendar_subscriptions_user-flush_unsynced']).toBeUndefined()
 
     // The debounced write must not fire on top of the flush
     vi.advanceTimersByTime(1000)
@@ -539,11 +539,11 @@ describe('useSubscriptions — logout cleanup', () => {
     const { userId, addSubscription } = makeSubs('user-dirty', '')
     await flush()
     addSubscription('https://example.org/x.ics', 'X', '#f00')
-    expect(localStorageData['agenda_subscriptions_user-dirty_unsynced']).toBe('1')
+    expect(localStorageData['calendar_subscriptions_user-dirty_unsynced']).toBe('1')
 
     userId.value = ''
     await flush()
-    expect(localStorageData['agenda_subscriptions_user-dirty']).toBeDefined()
+    expect(localStorageData['calendar_subscriptions_user-dirty']).toBeDefined()
   })
 
   it('discards load() result that resolves after logout', async () => {
@@ -1026,7 +1026,7 @@ describe('useSubscriptions — concurrent writes', () => {
     await flush()
 
     expect(onSyncError).toHaveBeenCalled()
-    expect(localStorageData['agenda_subscriptions_user-conflict_unsynced']).toBe('1')
+    expect(localStorageData['calendar_subscriptions_user-conflict_unsynced']).toBe('1')
   })
 })
 
@@ -1265,5 +1265,141 @@ describe('useSubscriptions — a feed that stops working', () => {
     // would otherwise empty itself.
     expect(subscriptionErrors.value['sub-66']).toBe('HTTP 404 - Calendar not found')
     expect(subscriptionEvents.value.map((e) => e.uid)).toEqual(['sub_sub-66_e1'])
+  })
+})
+
+// ── What the rename left behind (#84) ─────────────────────────────────────────
+
+describe('useSubscriptions — subscriptions stored under the old app id', () => {
+  const LEGACY = 'agenda_subscriptions_'
+  const CURRENT = 'calendar_subscriptions_'
+  const stored = [
+    { id: 'old', url: 'https://example.org/old.ics', name: 'Old', color: '#f00', enabled: true }
+  ]
+
+  it('takes over the list a pre-rename build left in localStorage, once', async () => {
+    localStorageData[`${LEGACY}user-ls`] = JSON.stringify(stored)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false }) as Response)
+    )
+
+    const { subscriptions } = makeSubs('user-ls', '')
+    await flush()
+
+    expect(subscriptions.value).toEqual(stored)
+    // Moved rather than read in place: left behind, the fallback would be taken
+    // on every load and the two copies would drift apart.
+    expect(localStorageData[`${CURRENT}user-ls`]).toBe(JSON.stringify(stored))
+    expect(localStorageData[`${LEGACY}user-ls`]).toBeUndefined()
+  })
+
+  it('carries over the marker saying the server never confirmed those changes', async () => {
+    localStorageData[`${LEGACY}user-dirty-ls`] = JSON.stringify(stored)
+    localStorageData[`${LEGACY}user-dirty-ls_unsynced`] = '1'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false }) as Response)
+    )
+
+    makeSubs('user-dirty-ls', '')
+    await flush()
+
+    // Dropping this marker is how a write the server never acknowledged gets
+    // replaced by the older server copy on the next load.
+    expect(localStorageData[`${CURRENT}user-dirty-ls_unsynced`]).toBe('1')
+    expect(localStorageData[`${LEGACY}user-dirty-ls_unsynced`]).toBeUndefined()
+  })
+
+  it('clears a pre-rename cache on logout too, secrets and all', async () => {
+    localStorageData[`${LEGACY}user-out`] = JSON.stringify(stored)
+    // The server answers, so the local cache is never read and nothing migrates
+    // the old copy away. That is the case this has to cover: asserting it after
+    // a load that already moved the key proves nothing.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        String(url).includes('.calendar/subscriptions.json')
+          ? ({
+              ok: true,
+              status: 200,
+              json: async () => [],
+              headers: { get: () => null }
+            } as unknown as Response)
+          : ({ ok: false, status: 404 } as Response)
+      )
+    )
+
+    const { userId } = makeSubs('user-out', 'tok')
+    await flush()
+    expect(localStorageData[`${LEGACY}user-out`]).toBeDefined()
+
+    userId.value = ''
+    await flush()
+
+    // Feed URLs are often capability URLs, so a cache surviving the logout is
+    // the same leak whichever id it was written under.
+    expect(localStorageData[`${LEGACY}user-out`]).toBeUndefined()
+    expect(localStorageData[`${CURRENT}user-out`]).toBeUndefined()
+  })
+
+  it('finds the file the old build wrote on the server, and copies it across', async () => {
+    const puts: { url: string; body: unknown }[] = []
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url)
+      if (init?.method === 'PUT') {
+        puts.push({ url: u, body: JSON.parse(String(init.body)) })
+        return {
+          ok: true,
+          status: 201,
+          headers: { get: () => '"etag-new"' }
+        } as unknown as Response
+      }
+      if (u.includes('.calendar/subscriptions.json')) {
+        return { ok: false, status: 404 } as Response
+      }
+      if (u.includes('.agenda/subscriptions.json')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => stored,
+          headers: { get: () => '"etag-old"' }
+        } as unknown as Response
+      }
+      return { ok: false, status: 404 } as Response
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { subscriptions } = makeSubs('user-dav', 'tok')
+    await flush()
+
+    expect(subscriptions.value).toEqual(stored)
+    // Copied, so every later load finds it at the new path without the detour.
+    expect(puts).toHaveLength(1)
+    expect(puts[0].url).toContain('.calendar/subscriptions.json')
+    expect(puts[0].body).toEqual(stored)
+  })
+
+  it('does not fall back when the new file merely failed to load', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url)
+      if (u.includes('.calendar/subscriptions.json')) {
+        return { ok: false, status: 500 } as Response
+      }
+      if (u.includes('.agenda/subscriptions.json')) {
+        return { ok: true, status: 200, json: async () => stored } as unknown as Response
+      }
+      return { ok: false, status: 404 } as Response
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    makeSubs('user-500', 'tok')
+    await flush()
+
+    // Only a 404 means "not there". On a 500, or a 401 from an expired token,
+    // the new file may exist and be newer than the one still sitting in the old
+    // directory, and reading that would send the user back in time.
+    const asked = fetchMock.mock.calls.map(([u]) => String(u))
+    expect(asked.some((u) => u.includes('.agenda/subscriptions.json'))).toBe(false)
   })
 })

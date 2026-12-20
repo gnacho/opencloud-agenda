@@ -17,7 +17,7 @@ import { reloadPage } from '@/utils/reload'
  * is a green test for a feature that never appears.
  */
 
-const MANIFEST = 'https://host.test/assets/apps/agenda/manifest.json'
+const MANIFEST = 'https://host.test/assets/apps/calendar/manifest.json'
 
 /** Answers with one signature, then with another, so the second check differs. */
 function deployingManifest() {
@@ -71,7 +71,7 @@ describe('UpdateBanner', () => {
     await nextTick()
 
     const text = wrapper.text()
-    expect(text).toContain('Se ha desplegado una versión nueva de Agenda.')
+    expect(text).toContain('Se ha desplegado una versión nueva de Calendario.')
     expect(text).toContain('Actualizar')
   })
 
@@ -87,7 +87,7 @@ describe('UpdateBanner', () => {
     await nextTick()
 
     const text = wrapper.text()
-    expect(text).toContain('Eine neue Version von Agenda wurde bereitgestellt.')
+    expect(text).toContain('Eine neue Version von Kalender wurde bereitgestellt.')
     expect(text).toContain('Aktualisieren')
   })
 
