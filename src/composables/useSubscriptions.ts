@@ -1,6 +1,13 @@
 import { ref, watch } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
-import { parseEvents, safeColor, type CalendarEvent } from '@/services/caldav'
+import {
+  parseEvents,
+  newExpansionBudget,
+  defaultExpansionWindow,
+  safeColor,
+  type CalendarEvent,
+  type ExpansionWindow
+} from '@/services/caldav'
 import {
   SUBSCRIPTIONS_STORAGE_PREFIX,
   LEGACY_SUBSCRIPTIONS_STORAGE_PREFIX,
@@ -279,6 +286,73 @@ export function useSubscriptions(
   // through the proxy from third-party servers and can take seconds; without
   // this the sidebar gave no sign that anything was happening.
   const fetchingSubscriptions = ref<ReadonlySet<string>>(new Set())
+  // Some occurrences of some feed that belong in the drawn range were dropped
+  // by an expansion guard, so a day shown empty is not necessarily empty (#120).
+  const subscriptionsTruncated = ref(false)
+
+  // The ICS text of each feed, kept so it can be expanded again for whatever
+  // window the view moves to. Without it there was nothing to re-expand: the
+  // text was parsed once into occurrences and thrown away, so a feed was
+  // expanded for two years around the moment it was downloaded and a daily
+  // event older than about 500 days filled the per-series cap before reaching
+  // the present - #115 all over again, for subscriptions (#120). It is not
+  // extra memory in any real sense: the occurrences it replaces are bigger than
+  // the text they came from.
+  const feedTexts = new Map<string, string>()
+  const feedTruncated = new Map<string, boolean>()
+  let feedWindow: ExpansionWindow = defaultExpansionWindow()
+
+  /** Drop everything remembered about a feed that is gone or switched off. */
+  function forgetFeed(id: string) {
+    feedTexts.delete(id)
+    feedTruncated.delete(id)
+    subscriptionsTruncated.value = [...feedTruncated.values()].some(Boolean)
+  }
+
+  /** Replace the occurrences of one feed, leaving every other feed alone. */
+  function replaceFeedEvents(id: string, events: CalendarEvent[]) {
+    subscriptionEvents.value = [
+      ...subscriptionEvents.value.filter((e) => !e.uid.startsWith(`sub_${id}_`)),
+      ...events
+    ]
+  }
+
+  /**
+   * Expand one feed's stored text for the window the view is showing. Pure, and
+   * over text already in memory: no network, nothing that can fail.
+   */
+  function expandFeed(sub: IcsSubscription, icsText: string): CalendarEvent[] {
+    const budget = newExpansionBudget()
+    // parseEvents uses a placeholder href since subscriptions have no CalDAV href
+    const parsed = parseEvents(icsText, sub.url, undefined, budget, feedWindow)
+    feedTruncated.set(sub.id, budget.truncated)
+    subscriptionsTruncated.value = [...feedTruncated.values()].some(Boolean)
+    // prefix all UIDs to avoid collisions with CalDAV events
+    return parsed.map((e) => ({
+      ...e,
+      uid: `sub_${sub.id}_${e.uid}`,
+      seriesUid: e.seriesUid ? `sub_${sub.id}_${e.seriesUid}` : undefined,
+      color: sub.color,
+      calendarHref: ''
+    }))
+  }
+
+  /**
+   * Re-expand every feed already downloaded for a new window, which is what the
+   * view calls when the user navigates to another month.
+   */
+  function expandFeedsFor(window: ExpansionWindow) {
+    feedWindow = window
+    for (const sub of subscriptions.value) {
+      // The stored text is the authority on which feeds are in play: forgetFeed
+      // is the one place that empties it, and it runs wherever a feed is
+      // removed or switched off. Re-checking `sub.enabled` here would be a
+      // branch no path can reach, and so a branch no test could cover.
+      const icsText = feedTexts.get(sub.id)
+      if (icsText === undefined) continue
+      replaceFeedEvents(sub.id, expandFeed(sub, icsText))
+    }
+  }
 
   function setFetching(id: string, on: boolean) {
     const next = new Set(fetchingSubscriptions.value)
@@ -467,6 +541,7 @@ export function useSubscriptions(
     const errs = { ...subscriptionErrors.value }
     delete errs[id]
     subscriptionErrors.value = errs
+    forgetFeed(id)
     persist()
   }
 
@@ -481,6 +556,7 @@ export function useSubscriptions(
       subscriptionEvents.value = subscriptionEvents.value.filter(
         (e) => !e.uid.startsWith(`sub_${id}_`)
       )
+      forgetFeed(id)
     }
   }
 
@@ -534,21 +610,8 @@ export function useSubscriptions(
             : t('Not a valid iCal file (BEGIN:VCALENDAR missing)')
         )
       }
-      // parseEvents uses a placeholder href since subscriptions have no CalDAV href
-      const parsed = parseEvents(icsText, sub.url)
-      // prefix all UIDs to avoid collisions with CalDAV events
-      const prefixed = parsed.map((e) => ({
-        ...e,
-        uid: `sub_${sub.id}_${e.uid}`,
-        seriesUid: e.seriesUid ? `sub_${sub.id}_${e.seriesUid}` : undefined,
-        color: sub.color,
-        calendarHref: ''
-      }))
-      // replace events for this subscription
-      subscriptionEvents.value = [
-        ...subscriptionEvents.value.filter((e) => !e.uid.startsWith(`sub_${sub.id}_`)),
-        ...prefixed
-      ]
+      feedTexts.set(sub.id, icsText)
+      replaceFeedEvents(sub.id, expandFeed(sub, icsText))
       const errs = { ...subscriptionErrors.value }
       delete errs[sub.id]
       subscriptionErrors.value = errs
@@ -649,6 +712,8 @@ export function useSubscriptions(
   return {
     subscriptions,
     subscriptionEvents,
+    subscriptionsTruncated,
+    expandFeedsFor,
     subscriptionErrors,
     fetchingSubscriptions,
     addSubscription,
