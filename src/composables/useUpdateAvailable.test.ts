@@ -88,12 +88,31 @@ describe('the URL it asks for when nobody passes one', () => {
     await readSignature({ fetchImpl })
 
     // The chunk is served from <app>/js/, so the manifest is in the parent
-    // directory. Resolved against this module's own URL, which under the test
-    // runner is the source file rather than a built chunk - hence asserting the
-    // shape of the resolution rather than a literal path.
-    const url = new URL(urls[0])
-    expect(url.pathname.endsWith('/manifest.json')).toBe(true)
-    expect(url.pathname.split('/').at(-2)).not.toBe('js')
+    // directory. This file sits in the same directory as the module under test,
+    // so the same relative resolution from here is exactly what it must ask
+    // for - which pins the path without hard-coding a layout that differs
+    // between the source tree and a build.
+    //
+    // The base is read into a variable first for the same reason production
+    // does it (#178): written as a literal, Vite would resolve
+    // `new URL('../manifest.json', import.meta.url)` at build time into a data
+    // URI holding a copy of src/manifest.json - the very bug this block is
+    // about - and the test would be comparing that copy against itself.
+    const moduleUrl: string = import.meta.url
+    expect(urls[0]).toBe(new URL('../manifest.json', moduleUrl).href)
+  })
+
+  it('does not look for it beside the chunk', async () => {
+    // The assertion above used to describe the shape of the resolution - ends
+    // in /manifest.json, parent directory is not `js` - and './manifest.json'
+    // satisfies both under the runner, because the module lives in
+    // src/composables/ (#178). So the test named after the #87 bug passed with
+    // the app asking for a file that does not exist.
+    const { fetchImpl, urls } = capturingFetch(v('2.14.3', 'js/a.mjs'))
+    await readSignature({ fetchImpl })
+
+    const moduleUrl: string = import.meta.url
+    expect(urls[0]).not.toBe(new URL('./manifest.json', moduleUrl).href)
   })
 })
 
@@ -142,6 +161,22 @@ describe('readSignature - what the server is serving', () => {
         fetchImpl: manifest({ entrypoint: ['js/a.mjs'] })
       })
     ).toBeNull()
+  })
+
+  it('still reports a signature when the manifest carries only one of the two', async () => {
+    // Either field alone changes with a deploy, so either alone is a usable
+    // signature. Requiring both would switch the check off for any manifest the
+    // SDK writes without an entrypoint, and switch it off silently: a null
+    // answer is what being offline looks like too (#178).
+    expect(
+      await readSignature({ manifestUrl: MANIFEST, fetchImpl: manifest({ version: '3.0.7' }) })
+    ).toBe('3.0.7|')
+    expect(
+      await readSignature({
+        manifestUrl: MANIFEST,
+        fetchImpl: manifest({ entrypoint: 'js/a.mjs' })
+      })
+    ).toBe('|js/a.mjs')
   })
 
   it('reports nothing when the body carries neither field', async () => {
@@ -286,6 +321,97 @@ describe('startUpdateChecks - comparing against the baseline', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     await vi.advanceTimersByTimeAsync(0)
     expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks every ten minutes, which is the cost of the feature', async () => {
+    // Nothing asserted the constant, so it could become ten seconds with every
+    // test passing and every tab asking the server sixty times more often
+    // (#178).
+    expect(CHECK_INTERVAL_MS).toBe(10 * 60 * 1000)
+
+    const fetchImpl = manifest(v('2.14.3', 'js/a.mjs'))
+    startUpdateChecks({ manifestUrl: MANIFEST, fetchImpl })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS - 1)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not check when the tab is being hidden', async () => {
+    // visibilitychange fires in both directions. Checking on the way out spends
+    // a request at the one moment the answer is worth nothing, and does it
+    // every time the user switches tab (#178).
+    const fetchImpl = manifest(v('2.14.3', 'js/a.mjs'))
+    startUpdateChecks({ manifestUrl: MANIFEST, fetchImpl })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    hidden.mockRestore()
+
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves no listener behind when the checks are reset', async () => {
+    // The other half of the seam: `clearInterval` is covered above, the
+    // listener was not (#178). Left registered, the previous run's closure -
+    // and its fetch double, belonging to a test that has already finished -
+    // fires behind the next run on every visibility change.
+    const first = manifest(v('1.0.0', 'js/a.mjs'))
+    startUpdateChecks({ manifestUrl: MANIFEST, fetchImpl: first })
+    await vi.advanceTimersByTimeAsync(0)
+
+    resetUpdateChecks()
+    const second = manifest(v('2.0.0', 'js/b.mjs'))
+    startUpdateChecks({ manifestUrl: MANIFEST, fetchImpl: second })
+    await vi.advanceTimersByTimeAsync(0)
+
+    first.mockClear()
+    second.mockClear()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(first).toHaveBeenCalledTimes(0)
+    expect(second).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps checking where there is no document at all', async () => {
+    // Server-side rendering, or any host without a document: there is no
+    // visibility to consult, and a check that refuses to run there would never
+    // run at all (#178).
+    const fetchImpl = manifest(v('2.14.3', 'js/a.mjs'))
+    vi.stubGlobal('document', undefined)
+    try {
+      startUpdateChecks({ manifestUrl: MANIFEST, fetchImpl })
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('hands the banner state over read-only', async () => {
+    // The banner is rendered by four views. A view that could assign to it
+    // would switch off everyone else's notice of a deploy, and the only honest
+    // way back to false is a reload (#178).
+    const fetchImpl = manifest(v('2.14.3', 'js/a.mjs'))
+    startUpdateChecks({ manifestUrl: MANIFEST, fetchImpl })
+    await vi.advanceTimersByTimeAsync(0)
+
+    const { updateAvailable } = useUpdateAvailable()
+    ;(updateAvailable as unknown as { value: boolean }).value = true
+
+    expect(updateAvailable.value).toBe(false)
   })
 
   it('does not poll a tab nobody is looking at', async () => {
