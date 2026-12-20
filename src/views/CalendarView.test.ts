@@ -23,14 +23,21 @@ type Options = Record<string, any>
 
 // vi.mock is hoisted above everything, so the holder the stub writes into has
 // to be hoisted with it.
-const seam = vi.hoisted(() => ({ captured: null as { options: Options } | null }))
+const seam = vi.hoisted(() => ({
+  captured: null as { options: Options } | null,
+  // The one imperative call the view makes on FullCalendar, recorded: the grid
+  // has to be moved to a search result before the dialog over it means
+  // anything.
+  gotoDate: [] as Date[]
+}))
 
 vi.mock('@fullcalendar/vue3', () => ({
   default: defineComponent({
     name: 'FullCalendarStub',
     props: { options: { type: Object, required: true } },
-    setup(props) {
+    setup(props, { expose }) {
       seam.captured = props as unknown as { options: Options }
+      expose({ getApi: () => ({ gotoDate: (d: Date) => seam.gotoDate.push(d) }) })
       return () => h('div', { class: 'fc-stub' })
     }
   })
@@ -88,6 +95,7 @@ const loading = ref<boolean>(false)
 const eventsTruncated = ref<boolean>(false)
 const subscriptionsTruncated = ref<boolean>(false)
 const expandFeedsFor = vi.fn()
+const fetchingSubscriptions = ref<Set<string>>(new Set())
 
 const calls = {
   updateEvent: vi.fn(),
@@ -129,7 +137,7 @@ vi.mock('@/composables/useSubscriptions', () => ({
     subscriptions: ref<unknown[]>([]),
     subscriptionEvents,
     subscriptionErrors: ref<Map<string, string>>(new Map()),
-    fetchingSubscriptions: ref<Set<string>>(new Set()),
+    fetchingSubscriptions,
     addSubscription: vi.fn(),
     removeSubscription: vi.fn(),
     toggleSubscription: vi.fn(),
@@ -141,6 +149,7 @@ vi.mock('@/composables/useSubscriptions', () => ({
 
 import { mountWithGettext } from '../test-utils/mount'
 import CalendarView from './CalendarView.vue'
+import EventDialog from '@/components/EventDialog.vue'
 
 function mountView() {
   return mountWithGettext(CalendarView, undefined)
@@ -148,6 +157,8 @@ function mountView() {
 
 beforeEach(() => {
   seam.captured = null
+  seam.gotoDate.length = 0
+  fetchingSubscriptions.value = new Set()
   shownErrors.length = 0
   Object.values(calls).forEach((fn) => fn.mockReset())
   calendars.value = [
@@ -1098,6 +1109,266 @@ describe('renaming a calendar', () => {
     await nextTick()
     await nextTick()
     expect(wrapper.text()).toContain('Name already taken')
+  })
+})
+
+// --- what the sidebar shows and says ----------------------------------------
+// The view's tests all go through the FullCalendar seam, which is right for the
+// grid and reaches nothing around it (#186).
+
+describe('the progress bar', () => {
+  const bar = (wrapper: any) => wrapper.find('[role="progressbar"]')
+
+  it('is up while the calendars are still arriving', async () => {
+    loading.value = true
+    const wrapper = mountView()
+    await nextTick()
+    expect(bar(wrapper).exists()).toBe(true)
+  })
+
+  it('is up while a feed is still downloading', async () => {
+    // A feed can take seconds longer than CalDAV does. Watching only the
+    // calendars, the grid looks finished while half of it is still on its way,
+    // which reads as a feed that silently returned nothing.
+    fetchingSubscriptions.value = new Set(['https://example.org/holidays.ics'])
+    const wrapper = mountView()
+    await nextTick()
+    expect(bar(wrapper).exists()).toBe(true)
+  })
+
+  it('is down once both are finished', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    expect(bar(wrapper).exists()).toBe(false)
+  })
+})
+
+describe('which calendars the sidebar offers', () => {
+  const names = (wrapper: any) => wrapper.findAll('.cal-name').map((el: any) => el.text())
+
+  it('leaves out a collection that serves no events', async () => {
+    // A VTODO-only task list has no events to show and cannot take one, so
+    // offering it as a destination is an event the server refuses or hides.
+    calendars.value = [
+      { href: PERSONAL, displayName: 'Personal', color: '#3498db', supportsEvents: true },
+      { href: WORK, displayName: 'Chores', color: '#e67e22', supportsEvents: false }
+    ]
+    const wrapper = mountView()
+    await nextTick()
+    expect(names(wrapper)).toEqual(['Personal'])
+  })
+
+  it('keeps a collection that does not say either way', async () => {
+    // Not every server reports the component set. Demanding an explicit yes
+    // empties the sidebar of a working account's calendars, which is the worse
+    // failure of the two.
+    calendars.value = [{ href: PERSONAL, displayName: 'Personal', color: '#3498db' }]
+    const wrapper = mountView()
+    await nextTick()
+    expect(names(wrapper)).toEqual(['Personal'])
+  })
+
+  it('says which calendar each button belongs to', async () => {
+    // A sidebar of buttons all announced as "Rename" tells a screen reader user
+    // nothing about which one they are on.
+    const wrapper = mountView()
+    await nextTick()
+    const labels = wrapper
+      .findAll('[aria-label]')
+      .map((el: any) => el.attributes('aria-label'))
+      .filter((l: string) => l.includes('Personal'))
+    expect(labels.length).toBeGreaterThan(0)
+    expect(labels.every((l: string) => !l.includes('%{name}'))).toBe(true)
+  })
+})
+
+describe('picking a search result', () => {
+  /** Runs a search that returns one event and clicks its result. */
+  async function pickResult(wrapper: any, ev: CalendarEvent) {
+    calls.searchEvents.mockResolvedValue({ events: [ev], failed: [], truncated: false })
+    await wrapper.find('input[type="search"], .search-input').setValue('retro')
+    await new Promise((r) => setTimeout(r, 350))
+    await nextTick()
+    await wrapper.find('.result').trigger('click')
+    await nextTick()
+  }
+
+  it('moves the grid to the date the result is on', async () => {
+    // A result can be months away from the window on screen. Without the jump
+    // the dialog opens over a grid showing some other week, and closing it
+    // leaves the user nowhere near what they searched for.
+    const wrapper = mountView()
+    await nextTick()
+    const ev = anEvent({ title: 'Retro', start: new Date(2026, 6, 9, 15, 0) })
+    await pickResult(wrapper, ev)
+
+    expect(seam.gotoDate).toEqual([ev.start])
+  })
+
+  it('opens the event that was picked', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    await pickResult(wrapper, anEvent({ title: 'Retro' }))
+
+    const titles = [...document.querySelectorAll('input[type="text"]')].map(
+      (el) => (el as HTMLInputElement).value
+    )
+    expect(titles).toContain('Retro')
+  })
+})
+
+describe('reporting a failure', () => {
+  it('logs the whole error, URL included, next to the message it shows', async () => {
+    // What the user is shown is deliberately short and translated; a bug report
+    // needs the CalDAV string behind it, and the console is not the user's
+    // problem.
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const boom = new Error('PUT https://cloud.example/dav/… 507 Insufficient Storage')
+      calls.updateEvent.mockRejectedValueOnce(boom)
+      const wrapper = mountView()
+      await nextTick()
+      const { arg } = dropArg(anEvent(), new Date(2026, 2, 3, 9, 0), new Date(2026, 2, 3, 9, 30))
+      await fc().eventDrop(arg)
+      await nextTick()
+      await nextTick()
+
+      expect(spy).toHaveBeenCalledWith(boom)
+      expect(wrapper.text()).not.toContain('507 Insufficient Storage')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
+describe('one dialog after another', () => {
+  const dialogProps = (wrapper: any) => wrapper.findComponent(EventDialog).props()
+
+  it('opens a blank form after an event has been edited', async () => {
+    // Both share one dialog. With the event left set, "new event" comes up as
+    // the form of whatever was open last, and saving it edits that event
+    // instead of creating anything.
+    const wrapper = mountView()
+    await nextTick()
+    fc().eventClick({
+      event: { extendedProps: { readonly: false, event: anEvent({ title: 'Retro' }) } }
+    } as any)
+    await nextTick()
+    fc().select({ start: new Date(2026, 2, 9, 10, 0), end: new Date(2026, 2, 9, 11, 0) } as any)
+    await nextTick()
+
+    expect(dialogProps(wrapper).event).toBeNull()
+  })
+
+  it('does not hand an event the times of an earlier selection', async () => {
+    // The other way round: the defaults of the slot the user dragged would win
+    // over the event's own times and a plain edit silently moves it.
+    const wrapper = mountView()
+    await nextTick()
+    fc().select({ start: new Date(2026, 2, 9, 10, 0), end: new Date(2026, 2, 9, 11, 0) } as any)
+    await nextTick()
+    fc().eventClick({
+      event: { extendedProps: { readonly: false, event: anEvent({ title: 'Retro' }) } }
+    } as any)
+    await nextTick()
+
+    expect([dialogProps(wrapper).defaultStart, dialogProps(wrapper).defaultEnd]).toEqual([
+      undefined,
+      undefined
+    ])
+  })
+})
+
+describe('creating an event from the dialog', () => {
+  const dialog = (wrapper: any) => wrapper.findComponent(EventDialog)
+
+  const partial = (over: Record<string, unknown> = {}) => ({
+    title: 'Standup',
+    start: new Date(2026, 2, 9, 9, 0),
+    end: new Date(2026, 2, 9, 9, 30),
+    allDay: false,
+    calendarHref: PERSONAL,
+    ...over
+  })
+
+  it('reloads the range after a series, because only one object was added', async () => {
+    // The optimistic insert adds the master event; every other occurrence of a
+    // weekly series exists only once the server has expanded it, so without the
+    // reload the user sees the first instance and nothing after it.
+    calls.createEvent.mockResolvedValue(anEvent())
+    const wrapper = mountView()
+    await nextTick()
+    fc().datesSet({ start: new Date(2026, 2, 1), end: new Date(2026, 3, 1) } as any)
+    await nextTick()
+    fc().select({ start: new Date(2026, 2, 9, 10, 0), end: new Date(2026, 2, 9, 11, 0) } as any)
+    await nextTick()
+    calls.loadEvents.mockClear()
+
+    dialog(wrapper).vm.$emit('save', partial({ rrule: 'FREQ=WEEKLY' }))
+    await nextTick()
+    await nextTick()
+
+    expect(calls.loadEvents).toHaveBeenCalledWith(new Date(2026, 2, 1), new Date(2026, 3, 1))
+  })
+
+  it('does not reload for a single event, which the optimistic insert covers', async () => {
+    calls.createEvent.mockResolvedValue(anEvent())
+    const wrapper = mountView()
+    await nextTick()
+    fc().datesSet({ start: new Date(2026, 2, 1), end: new Date(2026, 3, 1) } as any)
+    await nextTick()
+    fc().select({ start: new Date(2026, 2, 9, 10, 0), end: new Date(2026, 2, 9, 11, 0) } as any)
+    await nextTick()
+    calls.loadEvents.mockClear()
+
+    dialog(wrapper).vm.$emit('save', partial())
+    await nextTick()
+    await nextTick()
+
+    expect(calls.loadEvents).not.toHaveBeenCalled()
+  })
+
+  it('stays open until the event has actually been written', async () => {
+    // Closed first, a rejected creation reports itself into a dialog that is no
+    // longer there and the typing is gone with it.
+    let settle: (e: CalendarEvent) => void = () => {}
+    calls.createEvent.mockReturnValueOnce(
+      new Promise<CalendarEvent>((resolve) => {
+        settle = resolve
+      })
+    )
+    const wrapper = mountView()
+    await nextTick()
+    fc().select({ start: new Date(2026, 2, 9, 10, 0), end: new Date(2026, 2, 9, 11, 0) } as any)
+    await nextTick()
+
+    dialog(wrapper).vm.$emit('save', partial())
+    await nextTick()
+    expect(dialog(wrapper).exists()).toBe(true)
+
+    settle(anEvent())
+    await nextTick()
+    await nextTick()
+    expect(wrapper.findComponent(EventDialog).exists()).toBe(false)
+  })
+})
+
+describe('calendars that arrive after the first render', () => {
+  it('asks for their events as soon as they are there', async () => {
+    // The ordinary cold load: the grid renders before CalDAV has answered, so
+    // the only thing that can fill it is the arrival of the calendars.
+    calendars.value = []
+    const wrapper = mountView()
+    await nextTick()
+    fc().datesSet({ start: new Date(2026, 2, 1), end: new Date(2026, 3, 1) } as any)
+    await nextTick()
+    calls.loadEvents.mockClear()
+
+    calendars.value = [{ href: PERSONAL, displayName: 'Personal', color: '#3498db' }]
+    await nextTick()
+
+    expect(calls.loadEvents).toHaveBeenCalledWith(new Date(2026, 2, 1), new Date(2026, 3, 1))
+    expect(wrapper.exists()).toBe(true)
   })
 })
 
