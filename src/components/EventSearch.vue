@@ -23,6 +23,14 @@
         }}
       </p>
 
+      <!-- An expansion guard dropped occurrences that match, so the count above
+           is a floor rather than the answer. Same wording as the grid's notice,
+           and the same reason for role="status" over "alert": the results that
+           are here are usable (#127). -->
+      <p v-if="truncated" class="search-truncated" role="status">
+        {{ t('Some repeating events are not shown: there were too many to expand.') }}
+      </p>
+
       <ul v-if="results.length" class="result-list">
         <li v-for="ev in results" :key="`${ev.calendarHref}|${ev.uid}|${ev.start.getTime()}`">
           <button type="button" class="result" @click="$emit('select', ev)">
@@ -47,7 +55,7 @@ const props = defineProps<{
   search: (
     query: string,
     signal?: AbortSignal
-  ) => Promise<{ events: CalendarEvent[]; failed: string[] }>
+  ) => Promise<{ events: CalendarEvent[]; failed: string[]; truncated: boolean }>
 }>()
 
 defineEmits<{ (e: 'select', event: CalendarEvent): void }>()
@@ -58,6 +66,7 @@ const inputId = useId()
 const query = ref('')
 const results = ref<CalendarEvent[]>([])
 const failed = ref<string[]>([])
+const truncated = ref(false)
 const searching = ref(false)
 /** Distinguishes "nothing typed yet" from "searched and found nothing". */
 const searched = ref(false)
@@ -93,10 +102,12 @@ async function run(q: string) {
     if (controller.signal.aborted) return
     results.value = res.events
     failed.value = res.failed
+    truncated.value = res.truncated
     searched.value = true
   } catch {
     if (controller.signal.aborted) return
     results.value = []
+    truncated.value = false
     // A total failure is reported as "every calendar", because the per-calendar
     // detail only exists when the composable got far enough to produce it.
     failed.value = [t('all calendars')]
@@ -113,6 +124,7 @@ watch(query, (q) => {
     inflight?.abort()
     results.value = []
     failed.value = []
+    truncated.value = false
     searching.value = false
     searched.value = false
     return
@@ -163,10 +175,17 @@ onBeforeUnmount(() => {
 }
 
 .search-status,
-.search-failed {
+.search-failed,
+.search-truncated {
   margin: 0.4rem 0 0;
   font-size: 0.78rem;
   color: var(--oc-role-on-surface-variant, #666);
+}
+
+/* Warning rather than error, as in the grid: the results shown are real, there
+   are just more of them than the expansion would produce. */
+.search-truncated {
+  color: var(--oc-role-on-warning-container, #5c3d00);
 }
 
 .search-failed {

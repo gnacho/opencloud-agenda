@@ -19,7 +19,7 @@
 
       <ViewSwitcher active="calendar" />
 
-      <EventSearch :search="searchEvents" @select="goToEvent" />
+      <EventSearch :search="runSearch" @select="goToEvent" />
 
       <div class="calendars-header">
         <span class="calendars-label">{{ t('Calendars') }}</span>
@@ -565,6 +565,19 @@ function onDatesSet(info: DatesSetArg) {
   // the moment it was fetched, which hid a daily event older than the
   // per-series cap (#120) - the same defect #115 was for CalDAV.
   expandFeedsFor(paddedRange(info.start, info.end))
+}
+
+/**
+ * Search, told which dates are on screen.
+ *
+ * Someone searching while looking at March most likely wants March, and the
+ * per-series cap has to be spent somewhere: before #127 it was spent at the
+ * oldest edge of the two years the search expands, so a daily series was found
+ * only in the past. The range is the grid's own, unpadded - there is no
+ * neighbouring month to prefetch for a list of results.
+ */
+function runSearch(query: string, signal?: AbortSignal) {
+  return searchEvents(query, signal, { from: currentRange.start, to: currentRange.end })
 }
 
 async function reload() {

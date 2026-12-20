@@ -23,7 +23,7 @@
 // is private and is not the contract: what matters is that fetchEvents returns
 // events, with the href and the ETag the rest of the app writes back with.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { CalDavClient } from './caldav'
+import { CalDavClient, newExpansionBudget } from './caldav'
 
 const CALENDAR = 'https://cloud.example/dav/calendars/alice/personal/'
 
@@ -403,5 +403,74 @@ describe('the window fetchEvents expands into', () => {
     // instead of 30 days before it, so the days on screen have events on them.
     expect(events).toHaveLength(500)
     expect(events[0].start.getTime()).toBe(at(15).getTime())
+  })
+
+  // #127: a search has no range of its own, so it expands two years either side
+  // of now - and the cap was spent at the oldest end of that. Measured here,
+  // through the method the search box reaches: a daily standup that happens
+  // tomorrow was findable only in the past.
+  it('finds a dense series near the dates being looked at, not two years ago', async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        multistatus(
+          response(`${new URL(CALENDAR).pathname}standup.ics`, {
+            etag: '"e"',
+            data: series('standup', 800, 'FREQ=DAILY')
+          })
+        )
+      )
+    )
+
+    const events = await client().searchEvents(CALENDAR, 'standup', undefined, undefined, {
+      from: at(15),
+      to: at(-15)
+    })
+
+    // Before: 500 occurrences ending 231 days ago, none of them in the month
+    // being looked at. The cap has not moved, only where it is spent.
+    const onScreen = events.filter(
+      (e) => e.start.getTime() >= at(15).getTime() && e.start.getTime() <= at(-15).getTime()
+    )
+    expect(events).toHaveLength(500)
+    expect(onScreen).toHaveLength(31)
+  })
+
+  it('reports a search it had to cut short', async () => {
+    const budget = newExpansionBudget()
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        multistatus(
+          response(`${new URL(CALENDAR).pathname}standup.ics`, {
+            etag: '"e"',
+            data: series('standup', 800, 'FREQ=DAILY')
+          })
+        )
+      )
+    )
+
+    await client().searchEvents(CALENDAR, 'standup', undefined, budget)
+
+    // The budget was built and thrown away before #127, so the result list
+    // announced a count for an answer it had truncated.
+    expect(budget.truncated).toBe(true)
+  })
+
+  it('leaves the budget alone when the whole series fits', async () => {
+    const budget = newExpansionBudget()
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        multistatus(
+          response(`${new URL(CALENDAR).pathname}standup.ics`, {
+            etag: '"e"',
+            data: series('standup', 7, 'FREQ=WEEKLY;COUNT=3')
+          })
+        )
+      )
+    )
+
+    const events = await client().searchEvents(CALENDAR, 'standup', undefined, budget)
+
+    expect(events).toHaveLength(3)
+    expect(budget.truncated).toBe(false)
   })
 })

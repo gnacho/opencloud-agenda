@@ -637,8 +637,55 @@ describe('searchEvents', () => {
 
   it('does not reach the server for an empty query', async () => {
     const c = await withCalendars()
-    expect(await c.searchEvents('   ')).toEqual({ events: [], failed: [] })
+    expect(await c.searchEvents('   ')).toEqual({ events: [], failed: [], truncated: false })
     expect(searchEventsFn).not.toHaveBeenCalled()
+  })
+
+  // A search expands two years either side of now and has no range of its own,
+  // so the per-series cap was spent two years in the past (#127).
+  it('passes the dates being looked at down to every calendar', async () => {
+    const c = await withCalendars()
+    searchEventsFn.mockResolvedValue([])
+    const focus = { from: new Date(2026, 2, 1), to: new Date(2026, 3, 1) }
+
+    await c.searchEvents('dentist', undefined, focus)
+
+    expect(searchEventsFn.mock.calls.map((call) => call[4])).toEqual([focus, focus])
+  })
+
+  it('shares one budget across the calendars of a search', async () => {
+    // The caps exist to stop one calendar starving the others, which only
+    // works if they draw on the same budget - a budget each means every
+    // calendar gets the whole of it.
+    const c = await withCalendars()
+    searchEventsFn.mockResolvedValue([])
+
+    await c.searchEvents('dentist')
+
+    const budgets = searchEventsFn.mock.calls.map((call) => call[3])
+    expect(budgets[0]).toBeDefined()
+    expect(budgets[1]).toBe(budgets[0])
+  })
+
+  it('reports that the search was cut short, from whichever calendar cut it', async () => {
+    const c = await withCalendars()
+    // The second calendar is the one that runs out, so a check that only looked
+    // at the first would miss it.
+    searchEventsFn.mockImplementation(
+      async (href: string, _q: string, _s: unknown, budget: { truncated: boolean }) => {
+        if (href === PERSONAL.href) budget.truncated = true
+        return []
+      }
+    )
+
+    expect((await c.searchEvents('dentist')).truncated).toBe(true)
+  })
+
+  it('does not claim a complete search was cut short', async () => {
+    const c = await withCalendars()
+    searchEventsFn.mockResolvedValue([makeEvent(PERSONAL.href)])
+
+    expect((await c.searchEvents('dentist')).truncated).toBe(false)
   })
 })
 

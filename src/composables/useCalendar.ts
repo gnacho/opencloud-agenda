@@ -382,15 +382,22 @@ export function useCalendar() {
    */
   async function searchEvents(
     query: string,
-    signal?: AbortSignal
-  ): Promise<{ events: CalendarEvent[]; failed: string[] }> {
+    signal?: AbortSignal,
+    // The dates the user is looking at. A search has no range of its own, so
+    // without this the per-series cap was spent two years in the past and a
+    // daily series could not be found anywhere near today (#127).
+    focus?: { from: Date; to: Date }
+  ): Promise<{ events: CalendarEvent[]; failed: string[]; truncated: boolean }> {
     const trimmed = query.trim()
-    if (!trimmed) return { events: [], failed: [] }
+    if (!trimmed) return { events: [], failed: [], truncated: false }
     const client = await getClient()
     const targets = calendars.value.filter((cal) => !hiddenCalendars.value.has(cal.href))
 
+    // One budget for the whole search, as the grid does: the caps exist to keep
+    // one calendar from starving the others, which only works if they share.
+    const budget = newExpansionBudget()
     const results = await Promise.allSettled(
-      targets.map((cal) => client.searchEvents(cal.href, trimmed, signal))
+      targets.map((cal) => client.searchEvents(cal.href, trimmed, signal, budget, focus))
     )
     const events: CalendarEvent[] = []
     const failed: string[] = []
@@ -399,7 +406,7 @@ export function useCalendar() {
       else failed.push(targets[i].displayName)
     })
     events.sort((a, b) => a.start.getTime() - b.start.getTime())
-    return { events, failed }
+    return { events, failed, truncated: budget.truncated }
   }
 
   /**

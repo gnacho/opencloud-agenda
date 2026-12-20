@@ -400,6 +400,33 @@ describe('fetching for the visible range', () => {
     expect(window.focus.to.getTime()).toBe(end.getTime())
   })
 
+  it('tells the search which dates are on screen', async () => {
+    // A search has no range of its own: before #127 it expanded two years
+    // either side of now and spent the per-series cap at the oldest end, so a
+    // daily series was findable only in the far past. The grid is the only
+    // thing that knows what the user is looking at.
+    vi.useFakeTimers()
+    try {
+      const wrapper = mountView()
+      await nextTick()
+      const start = new Date(2026, 1, 23)
+      const end = new Date(2026, 3, 6)
+      fc().datesSet({ start, end } as any)
+      calls.searchEvents.mockResolvedValue({ events: [], failed: [], truncated: false })
+
+      await wrapper.find('input[type="search"], .search-input').setValue('standup')
+      vi.advanceTimersByTime(300)
+      await nextTick()
+
+      expect(calls.searchEvents).toHaveBeenCalledTimes(1)
+      // The grid's own range, not the padded one: a list of results has no
+      // neighbouring month to prefetch for.
+      expect(calls.searchEvents.mock.calls[0][2]).toEqual({ from: start, to: end })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('refreshing discards the cache and re-reads the same range', async () => {
     const wrapper = mountView()
     await nextTick()

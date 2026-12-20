@@ -37,6 +37,7 @@ import { buildIcs } from './eventIcs'
 import { escapeXml, safeColor } from './icsEscape'
 import { mergeIcs } from './mergeIcs'
 import {
+  defaultExpansionWindow,
   newExpansionBudget,
   parseEvents,
   type ExpansionBudget,
@@ -349,14 +350,23 @@ export class CalDavClient {
   async searchEvents(
     calendarHref: string,
     query: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    // Shared with the other calendars of the same search when the caller
+    // provides one, and read back afterwards to find out whether the answer is
+    // complete - a search that truncated a series used to report its count as
+    // if it stood behind it (#127).
+    budget: ExpansionBudget = newExpansionBudget(),
+    // Which dates matter, within the two years the search expands. A search has
+    // no range of its own, so without this the per-series cap was spent from
+    // two years ago forward and a daily series was findable only in the past.
+    focus?: { from: Date; to: Date }
   ): Promise<CalendarEvent[]> {
     const trimmed = query.trim()
     if (!trimmed) return []
 
     const scope = calendarHref.endsWith('/') ? calendarHref : `${calendarHref}/`
     const byHref = new Map<string, CalendarEvent[]>()
-    const budget = newExpansionBudget()
+    const window = { ...defaultExpansionWindow(), focus }
 
     const queries = SEARCHED_PROPERTIES.map(async (prop) => {
       const body = `<?xml version="1.0" encoding="utf-8"?>
@@ -399,7 +409,7 @@ export class CalDavClient {
         const icsData = getTagText(response, 'calendar-data')
         if (!icsData) continue
         const etag = unquoteEtag(getTagText(response, 'getetag'))
-        byHref.set(href, parseEvents(icsData, href, etag, budget))
+        byHref.set(href, parseEvents(icsData, href, etag, budget, window))
       }
     }
 
