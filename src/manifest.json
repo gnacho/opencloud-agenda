@@ -1,6 +1,4 @@
 {
   "id": "calendar",
-  "name": "Calendar",
-  "description": "CalDAV calendar for OpenCloud",
-  "version": "2.12.0"
+  "description": "CalDAV calendar for OpenCloud"
 }
