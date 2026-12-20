@@ -26,10 +26,14 @@ const CALENDARS: Calendar[] = [
 ] as Calendar[]
 
 const ONE = CALENDARS[0].href
+// Deliberately not the first calendar: see the same note in TaskDialog.test.ts.
+// A default that exists to beat `calendars[0]` is unassertable while the
+// fixture makes the two agree, which is how removing it passed 1023 tests
+// (#137).
 const TWO = CALENDARS[1].href
 
 function dialog(props: Record<string, unknown> = {}) {
-  return mountWithGettext(EventDialog, { calendars: CALENDARS, activeCalendarHref: ONE, ...props })
+  return mountWithGettext(EventDialog, { calendars: CALENDARS, activeCalendarHref: TWO, ...props })
 }
 
 // The eight the component declares. Native DOM events bubble into emitted()
@@ -77,7 +81,7 @@ describe('a new event', () => {
     // around it must not reach the server with them.
     expect(saved.title).toBe('Standup')
     expect(saved.location).toBe('Room 2')
-    expect(saved.calendarHref).toBe(ONE)
+    expect(saved.calendarHref).toBe(TWO)
     expect(saved.allDay).toBe(false)
     expect(saved.start).toEqual(new Date(2026, 2, 10, 9, 0))
     expect(saved.end).toEqual(new Date(2026, 2, 10, 10, 0))
@@ -97,6 +101,19 @@ describe('a new event', () => {
     // property from the ICS, the other writes an empty one.
     expect(saved.location).toBeUndefined()
     expect(saved.description).toBeUndefined()
+  })
+
+  it('goes into the calendar the user is looking at', async () => {
+    // Not the first in the list: an event typed while looking at one calendar
+    // and saved into another is both a surprise and, if that calendar is
+    // shared, a disclosure.
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+
+    expect((field(w, 'Calendar').element as HTMLSelectElement).value).toBe(TWO)
+    await save(w)
+
+    expect(payload(w, 'save').calendarHref).toBe(TWO)
   })
 
   it('falls back to the first calendar when the host has no active one', async () => {

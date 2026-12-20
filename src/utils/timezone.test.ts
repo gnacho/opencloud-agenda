@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import ICAL from 'ical.js'
 import {
   userTimeZone,
@@ -47,6 +47,56 @@ describe('userTimeZone', () => {
     const zone = userTimeZone()
     expect(typeof zone).toBe('string')
     expect(() => new Intl.DateTimeFormat('en-US', { timeZone: zone }).format(0)).not.toThrow()
+  })
+
+  /**
+   * An environment that answers the question badly. Only the no-argument call
+   * is faked - the one this module asks for the device zone - because the check
+   * underneath it builds a formatter with an explicit zone and has to keep
+   * working for the answer to mean anything.
+   */
+  function withReportedZone<T>(timeZone: unknown, run: () => T): T {
+    const real = Intl.DateTimeFormat as unknown as new (...args: unknown[]) => unknown
+    const fake = function (this: unknown, ...args: unknown[]) {
+      if (args.length === 0) return { resolvedOptions: () => ({ timeZone }) }
+      return new real(...args)
+    }
+    vi.stubGlobal('Intl', { ...Intl, DateTimeFormat: fake })
+    try {
+      return run()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+
+  it('falls back to UTC when the environment reports no zone at all', () => {
+    // Measured in #137: this is the one case the check below the guard does not
+    // also catch, because `{ timeZone: undefined }` is a valid formatter - it
+    // means the default zone - so nothing throws and the function hands back
+    // `undefined` while declaring `: string`. That undefined then travels into
+    // every TZID this app writes.
+    expect(withReportedZone(undefined, userTimeZone)).toBe('UTC')
+  })
+
+  it('falls back to UTC for a zone the formatter cannot use', () => {
+    // The empty string and a name no database has: both reach the guard the
+    // other way round, through the formatter refusing them.
+    expect(withReportedZone('', userTimeZone)).toBe('UTC')
+    expect(withReportedZone('Nowhere/Nothing', userTimeZone)).toBe('UTC')
+  })
+
+  it('falls back to UTC when asking for the zone throws', () => {
+    const real = Intl.DateTimeFormat as unknown as new (...args: unknown[]) => unknown
+    vi.stubGlobal('Intl', {
+      ...Intl,
+      DateTimeFormat: function (this: unknown, ...args: unknown[]) {
+        if (args.length === 0) throw new RangeError('no Intl here')
+        return new real(...args)
+      }
+    })
+
+    expect(userTimeZone()).toBe('UTC')
+    vi.unstubAllGlobals()
   })
 })
 
