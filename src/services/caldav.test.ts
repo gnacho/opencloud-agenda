@@ -465,6 +465,85 @@ describe('resolveHref', () => {
   ])('rejects %s', (href) => expect(resolveHref(href, scope, scope)).toBeNull())
 })
 
+describe('every request the client makes', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    // A fresh Response per call: one shared instance has its body read once and
+    // every later read fails with "Body has already been used".
+    fetchMock.mockImplementation(
+      async () =>
+        new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', {
+          status: 207,
+          headers: { ETag: '"v1"' }
+        })
+    )
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const client = (server = 'https://cloud.example', id = 'u1') =>
+    new CalDavClient(server, id, 'alice', 'apptoken')
+  const event = (calendarHref: string) => ({
+    uid: 'uid-1',
+    title: 'Standup',
+    start: new Date(2026, 2, 10, 9, 0),
+    end: new Date(2026, 2, 10, 10, 0),
+    allDay: false,
+    calendarHref
+  })
+  const headersOf = (n: number) => fetchMock.mock.calls[n][1].headers as Record<string, string>
+
+  it('signs every one of them with the app token', async () => {
+    // Nothing asserted that the client authenticates at all: removing the
+    // header passed the whole suite. Spelled out rather than compared against
+    // btoa() so the test states what goes on the wire - Basic auth of
+    // "user:token", base64, which is what OpenCloud app tokens are sent as.
+    await client().saveEvent(event('https://cloud.example/caldav/u1/personal/uid-1.ics'))
+    await client().listCalendars()
+
+    expect(atob(headersOf(0).Authorization.replace('Basic ', ''))).toBe('alice:apptoken')
+    expect(headersOf(0).Authorization).toBe('Basic YWxpY2U6YXBwdG9rZW4=')
+    expect(headersOf(1).Authorization).toBe('Basic YWxpY2U6YXBwdG9rZW4=')
+  })
+
+  it("states the type of a body it sends, and leaves the caller's own alone", async () => {
+    // Two halves of one condition: a PUT of an event carries no Content-Type of
+    // its own and has to be given one, while every PROPFIND and REPORT states
+    // XML and must keep it. Sent as text/calendar, a server is entitled to
+    // refuse the whole request body.
+    await client().saveEvent(event('https://cloud.example/caldav/u1/personal/uid-1.ics'))
+    await client().listCalendars()
+
+    expect(headersOf(0)['Content-Type']).toBe('text/calendar; charset=utf-8')
+    expect(headersOf(1)['Content-Type']).toBe('application/xml; charset=utf-8')
+  })
+
+  it('hands the abort signal to fetch, so a view that moves on stops the work', async () => {
+    const controller = new AbortController()
+    await client().listCalendars(controller.signal)
+    await client().fetchEvents(
+      'https://cloud.example/caldav/u1/personal/',
+      new Date(2026, 2, 1),
+      new Date(2026, 2, 31),
+      controller.signal
+    )
+
+    expect(fetchMock.mock.calls[0][1].signal).toBe(controller.signal)
+    expect(fetchMock.mock.calls[1][1].signal).toBe(controller.signal)
+  })
+
+  it('builds its base URL out of the server and the account id', async () => {
+    // The account id reaches the constructor from the OpenCloud host and ends
+    // up as one path segment. Encoded, so a space survives and a slash cannot
+    // open a second segment: every URL the client builds, and the origin check
+    // of the guard above, are derived from this one.
+    await client('https://cloud.example/', 'u 1/x').listCalendars()
+
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://cloud.example/caldav/u%201%2Fx/')
+  })
+})
+
 describe('CalDavClient — origin guard', () => {
   const fetchMock = vi.fn()
   beforeEach(() => {
