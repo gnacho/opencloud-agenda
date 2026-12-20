@@ -862,6 +862,100 @@ describe('creating an event', () => {
   })
 })
 
+describe('the calendars themselves', () => {
+  /** Two calendars loaded, the first active, one event in each. */
+  async function withTwo() {
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([MUTTER, PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    c.events.value = [
+      { ...makeEvent(MUTTER.href), uid: 'm1', calendarHref: `${MUTTER.href}m1.ics` },
+      { ...makeEvent(PERSONAL.href), uid: 'p1', calendarHref: `${PERSONAL.href}p1.ics` }
+    ]
+    return c
+  }
+
+  it('recolours the calendar the user picked and leaves the others alone', async () => {
+    // Inverted, the colour is painted on every calendar except the one the user
+    // was editing - and since the server was told the right one, a reload puts
+    // it back, which makes it look like the app simply lost the change.
+    const c = await withTwo()
+    setCalendarColorFn.mockResolvedValue(undefined)
+
+    await c.setCalendarColor(PERSONAL.href, '#8e44ad')
+
+    expect(c.calendars.value.map((cal) => [cal.href, cal.color])).toEqual([
+      [MUTTER.href, MUTTER.color],
+      [PERSONAL.href, '#8e44ad']
+    ])
+  })
+
+  it('takes the events of a deleted calendar off the grid', async () => {
+    // Event hrefs live inside the collection, so the comparison has to be a
+    // prefix: matched exactly, nothing is ever removed and the events of a
+    // calendar that no longer exists stay drawn until the next reload.
+    const c = await withTwo()
+    deleteCalendarFn.mockResolvedValue(undefined)
+
+    await c.deleteCalendar(MUTTER.href)
+
+    expect(c.calendars.value.map((cal) => cal.href)).toEqual([PERSONAL.href])
+    expect(c.events.value.map((e) => e.uid)).toEqual(['p1'])
+  })
+
+  it('moves the selection to a calendar that still exists', async () => {
+    // Left pointing at a deleted collection, every write the user makes next
+    // goes to a URL the server has no collection for.
+    const c = await withTwo()
+    deleteCalendarFn.mockResolvedValue(undefined)
+    c.activeCalendarHref.value = MUTTER.href
+
+    await c.deleteCalendar(MUTTER.href)
+
+    expect(c.activeCalendarHref.value).toBe(PERSONAL.href)
+  })
+
+  it('leaves nothing selected when the last calendar is gone', async () => {
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([MUTTER])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    deleteCalendarFn.mockResolvedValue(undefined)
+
+    await c.deleteCalendar(MUTTER.href)
+
+    expect(c.activeCalendarHref.value).toBeNull()
+  })
+
+  it('does not let a deleted calendar hand its hidden flag to the next one', async () => {
+    // The flag is keyed by href, and a server reuses hrefs: create a calendar
+    // after deleting a hidden one and it can arrive invisible, with the only
+    // cure being a checkbox the user does not know to look at.
+    const c = await withTwo()
+    deleteCalendarFn.mockResolvedValue(undefined)
+    c.toggleCalendar(MUTTER.href)
+    expect(c.hiddenCalendars.value.has(MUTTER.href)).toBe(true)
+
+    await c.deleteCalendar(MUTTER.href)
+
+    expect(c.hiddenCalendars.value.has(MUTTER.href)).toBe(false)
+  })
+
+  it('leaves the other calendars hidden when one of them is deleted', async () => {
+    // The guard is not "clear the set": the user's other choices stay.
+    const c = await withTwo()
+    deleteCalendarFn.mockResolvedValue(undefined)
+    c.toggleCalendar(PERSONAL.href)
+
+    await c.deleteCalendar(MUTTER.href)
+
+    expect(c.hiddenCalendars.value.has(PERSONAL.href)).toBe(true)
+  })
+})
+
 describe('moving an event to another calendar', () => {
   /** The composable with two tagged calendars and one event in the first. */
   async function withEventIn(href: string) {
