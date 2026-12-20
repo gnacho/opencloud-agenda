@@ -385,6 +385,77 @@ describe('which calendar the app writes to by default', () => {
   })
 })
 
+describe('hiding and showing a calendar', () => {
+  it('shows it again when the user reticks it', async () => {
+    // The toggle is the only way back: with it stuck on hide, a calendar the
+    // user unticks stays gone for the rest of the session and the tick box does
+    // nothing when clicked again.
+    const c = await loadedWithCalendar(MUTTER)
+
+    c.toggleCalendar(MUTTER.href)
+    expect(c.hiddenCalendars.value.has(MUTTER.href)).toBe(true)
+    c.toggleCalendar(MUTTER.href)
+
+    expect(c.hiddenCalendars.value.has(MUTTER.href)).toBe(false)
+  })
+})
+
+describe('what a reload must not change', () => {
+  /** Two calendars that both serve events and both take tasks, so that the
+   *  default and the user's pick are never the same href. */
+  async function withBoth() {
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([
+      { ...MUTTER, supportsTasks: true },
+      { ...PERSONAL, supportsTasks: true }
+    ])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    return c
+  }
+
+  it('keeps the calendar the user picked', async () => {
+    // The default is for the first load, when there is nothing to respect.
+    // Applied on every load, a refresh - which the view does on focus - moves
+    // the selection back to the first calendar, and the next event the user
+    // creates is written somewhere they did not choose.
+    const c = await withBoth()
+    c.activeCalendarHref.value = PERSONAL.href
+
+    await c.loadCalendars()
+
+    expect(c.activeCalendarHref.value).toBe(PERSONAL.href)
+  })
+
+  it('keeps the task list the user picked', async () => {
+    const c = await withBoth()
+    c.activeTaskCalendarHref.value = PERSONAL.href
+
+    await c.loadCalendars()
+
+    expect(c.activeTaskCalendarHref.value).toBe(PERSONAL.href)
+  })
+
+  it('leaves the grid and the error alone when there is nothing to load from', async () => {
+    // A moment with no calendars is an ordinary one: a user switch, or a list
+    // that failed. Measured - the guard keeps the events already drawn and the
+    // message already shown; without it both are replaced by an empty load that
+    // reports success.
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    c.events.value = [makeEvent(MUTTER.href)]
+    c.error.value = 'Could not reach the server'
+
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    expect(c.events.value).toHaveLength(1)
+    expect(c.error.value).toBe('Could not reach the server')
+  })
+})
+
 describe('loadEvents — calendar colour must not touch the event', () => {
   // Regression: the calendar colour used to be copied onto every loaded event.
   // CalendarEvent.color is written out as a COLOR property by buildIcs, so the
@@ -1496,6 +1567,16 @@ describe('importIcs', () => {
     // 412 is the If-None-Match guard, reported as what it means to the user
     // rather than as a status code.
     expect(res.failed).toEqual([{ uid: 'b', reason: 'already exists' }])
+  })
+
+  it('does not read a 412 out of the middle of another number', async () => {
+    // Matched loosely, any message with 412 inside a longer number is filed as
+    // a duplicate the user cannot find, and the reason they could have acted on
+    // never reaches them. Measured with a shape a server really sends.
+    const c = useCalendar()
+    putCalendarObject.mockRejectedValue(new Error('Request body too large (4120 bytes)'))
+    const res = await c.importIcs('/cal/personal/', file('a'))
+    expect(res.failed).toEqual([{ uid: 'a', reason: 'Request body too large (4120 bytes)' }])
   })
 
   it('reports a network failure with the message it came with', async () => {
