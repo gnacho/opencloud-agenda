@@ -103,6 +103,13 @@ export function useCalendar() {
   }
 
   async function getClient(): Promise<CalDavClient> {
+    // The user check is a second line of defence, deliberately kept: the watcher
+    // below nulls `client` as part of clearing the previous user's state, and it
+    // gets there first on every path measured in #140 - which is why inverting
+    // this comparison fails tests while deleting it passes them. It stays
+    // because what it guards against is handing one user's token to another,
+    // and because it stops being redundant the moment anything reaches this
+    // function without going through that watcher.
     if (client && lastLoadedUserId === userId.value) return client
 
     // Only clear token if the user actually changed (not on initial load)
