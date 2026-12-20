@@ -8,7 +8,7 @@ set -euo pipefail
 # restarts the containers, nothing else — see deploy/server/SETUP.md.
 REMOTE_USER="deploy"
 REMOTE_HOST="cloud.linux-nerds.org"
-APP_NAME="opencloud-agenda"
+APP_NAME="opencloud-calendar"
 # ─────────────────────────────────────────────────────────────────────────────
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

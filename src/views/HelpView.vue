@@ -5,13 +5,13 @@
       class="help-view"
       role="dialog"
       aria-modal="true"
-      :aria-label="t('Help - Agenda')"
+      :aria-label="t('Help - Calendar')"
     >
       <button class="close-btn" :aria-label="t('Close')" :title="t('Close')" @click="emit('close')">
         ×
       </button>
       <div class="help-content">
-        <h1>{{ t('Help - Agenda') }}</h1>
+        <h1>{{ t('Help - Calendar') }}</h1>
 
         <section>
           <h2>{{ t('Creating events') }}</h2>
@@ -168,7 +168,7 @@
         <footer class="help-footer">
           © 2026
           <a href="https://www.linux-nerds.org" target="_blank" rel="noopener">linux-nerds.org</a> ·
-          {{ t('Agenda') }} v{{ version }}
+          {{ t('Calendar') }} v{{ version }}
         </footer>
       </div>
     </div>

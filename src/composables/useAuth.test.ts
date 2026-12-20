@@ -38,7 +38,7 @@ vi.stubGlobal('sessionStorage', memoryStorage())
 
 const { useAuth, registerTokenRevocationOnLogout } = await import('./useAuth')
 
-const KEY = 'oc-agenda-token:p1'
+const KEY = 'oc-calendar-token:p1'
 const fetchMock = vi.fn()
 
 function deleteCalls() {
@@ -98,13 +98,13 @@ describe('app token storage', () => {
 describe('registerTokenRevocationOnLogout', () => {
   it('purges legacy localStorage tokens and revokes the session token on logout', async () => {
     localStorage.setItem(
-      'oc-agenda-token:old',
+      'oc-calendar-token:old',
       JSON.stringify({ token: 'legacy', expiresAt: Date.now() + 1000 })
     )
-    localStorage.setItem('agenda_subscriptions_p1', '[]')
+    localStorage.setItem('calendar_subscriptions_p1', '[]')
     registerTokenRevocationOnLogout()
-    expect(localStorage.getItem('oc-agenda-token:old')).toBeNull()
-    expect(localStorage.getItem('agenda_subscriptions_p1')).toBe('[]')
+    expect(localStorage.getItem('oc-calendar-token:old')).toBeNull()
+    expect(localStorage.getItem('calendar_subscriptions_p1')).toBe('[]')
 
     await useAuth().getAppToken()
     fetchMock.mockClear()
@@ -118,5 +118,39 @@ describe('registerTokenRevocationOnLogout', () => {
     expect(url).toBe('/auth-app/tokens?token=app-1')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer bearer-1')
     expect(init.keepalive).toBe(true)
+  })
+})
+
+describe('tokens left over from the rename', () => {
+  it('reaps expired tokens under the old label as well as the new one', async () => {
+    // The app created its tokens under the label `agenda` until 2.16.0. Nothing
+    // else on the server knows about them, so a cleanup that only looks for the
+    // current label leaves them to pile up until the account hits its token
+    // limit (#84).
+    const past = new Date(Date.now() - 60_000).toISOString()
+    const future = new Date(Date.now() + 3_600_000).toISOString()
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return new Response(JSON.stringify({ token: 'app-1' }))
+      if (!init?.method)
+        return new Response(
+          JSON.stringify([
+            { token: 'old-expired', label: 'agenda', expiration_date: past },
+            { token: 'new-expired', label: 'calendar', expiration_date: past },
+            { token: 'old-valid', label: 'agenda', expiration_date: future },
+            { token: 'someone-else', label: 'other-app', expiration_date: past }
+          ])
+        )
+      return new Response(null, { status: 204 })
+    })
+
+    await useAuth().getAppToken()
+
+    const deleted = deleteCalls().map(([url]) => url)
+    expect(deleted).toContain('/auth-app/tokens?token=old-expired')
+    expect(deleted).toContain('/auth-app/tokens?token=new-expired')
+    // A valid token under the old label belongs to a tab still using it, and
+    // another app's tokens are none of our business.
+    expect(deleted).not.toContain('/auth-app/tokens?token=old-valid')
+    expect(deleted).not.toContain('/auth-app/tokens?token=someone-else')
   })
 })

@@ -26,7 +26,7 @@ export default defineWebApplication({
 
     const appInfo = {
       id: APP_ID,
-      name: $gettext('Agenda'),
+      name: $gettext('Calendar'),
       icon: 'calendar'
     }
 
@@ -66,7 +66,7 @@ export default defineWebApplication({
         {
           id: `app.${appInfo.id}.menuItem`,
           type: 'appMenuItem',
-          label: () => $gettext('Agenda'),
+          label: () => $gettext('Calendar'),
           icon: appInfo.icon,
           path: urlJoin(appInfo.id)
         }
