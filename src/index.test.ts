@@ -13,6 +13,7 @@ import { defineComponent, h } from 'vue'
 import { mountWithGettext } from './test-utils/mount'
 import { APP_ID, LEGACY_APP_ID } from '@/constants'
 import { RELOAD_FLAG } from '@/utils/lazy-view'
+import { getInitialView } from '@/utils/fcView'
 
 // `defineWebApplication` hands the object straight back; the real one is in a
 // bundle that pulls the entire host runtime in with it.
@@ -109,6 +110,7 @@ describe('the routes the host registers', () => {
       `${APP_ID}-month`,
       `${APP_ID}-week`,
       `${APP_ID}-day`,
+      `${APP_ID}-list`,
       `${APP_ID}-tasks`
     ])
   })
@@ -123,26 +125,84 @@ describe('the routes the host registers', () => {
   it('requires a signed-in user for every view', () => {
     // Dropping this is a view the host will mount for anyone, and every one of
     // them reads a calendar over CalDAV with the user's own token.
-    expect(views().map((r) => r.meta?.authContext)).toEqual(['user', 'user', 'user', 'user'])
+    expect(views().map((r) => r.meta?.authContext)).toEqual([
+      'user',
+      'user',
+      'user',
+      'user',
+      'user'
+    ])
   })
 
   it('titles every view, so the browser tab is not left blank', () => {
     expect(views().every((r) => r.meta?.title === registered().appInfo.name)).toBe(true)
   })
 
-  it('loads every view through the deploy-aware loader rather than bare', () => {
-    // A bare `() => import(...)` rejects in a tab that outlived a deploy and
-    // the route then mounts nothing (#87). The loader is what turns that into a
-    // reload or an explanation, so no route may skip it.
+  it('gives every view a loader rather than a component', () => {
+    // Lazily loaded on purpose: the host mounts one view at a time and the
+    // calendar grid is the heaviest thing this app ships.
+    //
+    // That the loader is the deploy-aware one and not a bare `() => import()`
+    // cannot be asked of a route record - both shapes are
+    // `() => Promise<Component>` and both type-check - so it is asserted as
+    // source text in lazy-view.test.ts instead.
     expect(views().every((r) => typeof r.component === 'function')).toBe(true)
+  })
+
+  it('points every route at the view it is named after', async () => {
+    // Measured in #134: pointing /list at the task list passed the whole suite,
+    // because every assertion around here stopped at the shape of the loader
+    // and never at what it loads. Resolved rather than read as text, so a route
+    // that imports the wrong file is caught by the same test as a route that
+    // imports nothing.
+    const loaded = Object.fromEntries(
+      await Promise.all(
+        views().map(async (r) => {
+          const mod = await (r.component as () => Promise<{ default: { __name?: string } }>)()
+          return [r.path, mod.default.__name]
+        })
+      )
+    )
+
+    expect(loaded).toEqual({
+      '/month': 'CalendarView',
+      '/week': 'CalendarView',
+      '/day': 'CalendarView',
+      '/list': 'CalendarView',
+      '/tasks': 'TasksView'
+    })
   })
 
   it('gives the calendar views the paths the grid reads back', () => {
     // getInitialView() decides which view to open from the path it was entered
-    // by, so these two files have to agree on the spelling. /list is NOT
-    // registered: the list view is reachable from the grid's own toolbar, and
-    // fcView maps a path that no route resolves (see #132).
-    expect(views().map((r) => r.path)).toEqual(['/month', '/week', '/day', '/tasks'])
+    // by, so these two files have to agree on the spelling. Asserted here as
+    // the registered side; fcView.test.ts asserts the reading side against the
+    // same four spellings.
+    expect(views().map((r) => r.path)).toEqual(['/month', '/week', '/day', '/list', '/tasks'])
+  })
+
+  it('opens the view its own path is named after', () => {
+    // The contract #134 closed, asserted across both files at once: the paths
+    // come from the routes registered here and the views from the function that
+    // reads them back. A route renamed on this side falls out of the table, and
+    // so does a view the grid stops opening for it - /list was mapped to the
+    // list and resolved by no route at all.
+    const opened = Object.fromEntries(
+      views()
+        .filter((r) => r.name !== `${APP_ID}-tasks`)
+        .map((r) => {
+          window.history.replaceState({}, '', `/apps/${APP_ID}${r.path}`)
+          return [r.path, getInitialView()]
+        })
+    )
+    window.history.replaceState({}, '', '/')
+
+    expect(opened).toEqual({
+      '/month': 'dayGridMonth',
+      '/week': 'timeGridWeek',
+      '/day': 'timeGridDay',
+      '/list': 'listWeek'
+    })
   })
 })
 

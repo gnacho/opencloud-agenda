@@ -164,9 +164,15 @@ describe('the routes actually use it', () => {
     expect(bare).toHaveLength(0)
   })
 
-  it('wraps all four of them', () => {
+  it('wraps every one of them, however many there are', () => {
+    // Counted against the routes themselves rather than against a number
+    // written here: a fifth view was added in #134 and the only thing that
+    // noticed was this assertion failing on the count.
+    const all = [...source.matchAll(/component:/g)]
     const wrapped = [...source.matchAll(/component:\s*lazyView\(/g)]
-    expect(wrapped).toHaveLength(4)
+
+    expect(all.length).toBeGreaterThan(0)
+    expect(wrapped).toHaveLength(all.length)
   })
 })
 
