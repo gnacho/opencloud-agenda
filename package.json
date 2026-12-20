@@ -1,6 +1,6 @@
 {
   "name": "opencloud-agenda",
-  "version": "2.15.1",
+  "version": "2.15.2",
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
