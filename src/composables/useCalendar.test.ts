@@ -3,6 +3,7 @@ import { buildIcs, type Calendar, type CalendarEvent, type CalendarTask } from '
 
 const listCalendars = vi.fn()
 const fetchEvents = vi.fn()
+const saveEventFn = vi.fn()
 const deleteEventFn = vi.fn()
 const putCalendarObject = vi.fn()
 const fetchCalendarObjects = vi.fn()
@@ -10,13 +11,43 @@ const searchEventsFn = vi.fn()
 const fetchTasks = vi.fn()
 const updateTask = vi.fn()
 
+// Every CalDavClient ever built, with the arguments it was built from. The
+// methods below are shared across instances on purpose - a test asserting a
+// call does not care which instance took it - so this is the only way to see
+// that a second client was built at all, which is what #140 was about.
+const constructed: Array<{ serverUrl: string; pathId: string; userId: string; token: string }> = []
+
+// Which client took each request. The methods are shared across instances, so
+// without this a request made through a stale client is indistinguishable from
+// the same request made through the right one - which is how the gap in #140
+// stayed invisible.
+const servedBy: Array<{ method: string; userId: string }> = []
+
 vi.mock('@/services/caldav', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/caldav')>()
   return {
     ...actual,
     CalDavClient: class {
-      listCalendars = listCalendars
-      fetchEvents = fetchEvents
+      owner: string
+      constructor(serverUrl: string, pathId: string, userId: string, token: string) {
+        constructed.push({ serverUrl, pathId, userId, token })
+        this.owner = userId
+      }
+      listCalendars = (...args: unknown[]) => {
+        servedBy.push({ method: 'listCalendars', userId: this.owner })
+        return listCalendars(...args)
+      }
+      fetchEvents = (...args: unknown[]) => {
+        servedBy.push({ method: 'fetchEvents', userId: this.owner })
+        return fetchEvents(...args)
+      }
+      saveEvent = (...args: unknown[]) => {
+        servedBy.push({ method: 'saveEvent', userId: this.owner })
+        return saveEventFn(...args)
+      }
+      // Pure, and the real one is a one-line delegation to the helper this
+      // module already exports, so the real helper is what it uses.
+      newEventHref = (calendarHref: string, uid: string) => actual.newEventHref(calendarHref, uid)
       deleteEvent = deleteEventFn
       putCalendarObject = putCalendarObject
       fetchCalendarObjects = fetchCalendarObjects
@@ -120,7 +151,10 @@ function makeTask(href: string): CalendarTask {
 }
 
 beforeEach(() => {
+  constructed.length = 0
+  servedBy.length = 0
   listCalendars.mockReset()
+  saveEventFn.mockReset()
   fetchEvents.mockReset()
   deleteEventFn.mockReset()
   putCalendarObject.mockReset()
@@ -128,6 +162,188 @@ beforeEach(() => {
   searchEventsFn.mockReset()
   fetchTasks.mockReset()
   updateTask.mockReset()
+})
+
+describe('whose client the app is holding', () => {
+  // The app is an extension inside OpenCloud, so a user switch happens without
+  // a page load: the composable outlives it and the cached client is the one
+  // thing that must not. Measured in #140: inverting the comparison that
+  // decides whether to reuse it passed all 1029 tests, and the inverted version
+  // hands the previous user's client - its app token and its calendar home - to
+  // whoever is logged in now.
+
+  it('reuses the one it has rather than building another', async () => {
+    listCalendars.mockResolvedValue([MUTTER])
+    const { loadCalendars } = useCalendar()
+    // The composable loads once by itself on creation, so this waits for that
+    // to finish: what is being asserted is the cache, not the startup.
+    await flush()
+    const afterStartup = constructed.length
+
+    await loadCalendars()
+    await loadCalendars()
+    await flush()
+
+    expect(constructed.length).toBe(afterStartup)
+  })
+
+  it('builds one per user, not one per load', async () => {
+    // Measured in #140 and left as it is: a load asked for while the startup
+    // load is still in flight does build a second client, because the cache is
+    // written after the token arrives. It costs an object and no request - two
+    // callers share one token request, which useAuth already guarantees - and
+    // both clients belong to the same user, so there is nothing to leak. What
+    // matters is whose they are, which is what this asserts.
+    listCalendars.mockResolvedValue([MUTTER])
+    const { loadCalendars } = useCalendar()
+
+    await loadCalendars()
+    await flush()
+
+    expect([...new Set(constructed.map((c) => c.userId))]).toEqual(['u1'])
+  })
+
+  it('builds a new one for the user who logged in after', async () => {
+    listCalendars.mockResolvedValue([MUTTER])
+    const { loadCalendars } = useCalendar()
+    await loadCalendars()
+    await flush()
+
+    const refs = __instances[__instances.length - 1]
+    refs.userId.value = 'u2'
+    await flush()
+    await flush()
+
+    // In order, and nobody else: a client for u2 has to exist, and no client
+    // may be built for u1 after the switch.
+    expect([...new Set(constructed.map((c) => c.userId))]).toEqual(['u1', 'u2'])
+    expect(constructed[constructed.length - 1].userId).toBe('u2')
+  })
+
+  it('sends a write made right after a switch to the new user', async () => {
+    // The dangerous shape, asserted on who served the request rather than on
+    // how many clients exist: a write that starts before the app has finished
+    // reacting to a user switch must not be authenticated as the user who left.
+    //
+    // What guarantees it is the watcher, which nulls the client as part of
+    // clearing the previous user's state - not the comparison in getClient.
+    // That comparison survives every mutation (#140) because the watcher gets
+    // there first on every path measured: a load needs a calendar list the
+    // watcher has already emptied, and a write awaits before asking for a
+    // client. It is a second line of defence and the code now says so.
+    listCalendars.mockResolvedValue([MUTTER])
+    saveEventFn.mockResolvedValue('"etag-new"')
+    const { createEvent } = useCalendar()
+    await flush()
+
+    const refs = __instances[__instances.length - 1]
+    refs.userId.value = 'u2'
+    // Deliberately no flush: this is the gap. A save already under way does not
+    // wait for a watcher.
+    const { title, start, end, allDay } = makeEvent(MUTTER.href)
+    await createEvent({ title, start, end, allDay }, MUTTER.href)
+
+    // Asserted on who served the write rather than on how many clients exist,
+    // because reusing the stale one builds nothing at all.
+    expect(servedBy.filter((r) => r.method === 'saveEvent')).toEqual([
+      { method: 'saveEvent', userId: 'u2' }
+    ])
+  })
+
+  it('throws away the app token that belonged to the user who left', async () => {
+    // The token is stored per path id, and leaving it behind leaves a
+    // credential for an account nobody is using in this browser any more.
+    listCalendars.mockResolvedValue([MUTTER])
+    const { loadCalendars } = useCalendar()
+    await loadCalendars()
+    await flush()
+
+    const refs = __instances[__instances.length - 1]
+    refs.userId.value = 'u2'
+    await flush()
+    await flush()
+
+    expect(refs.clearAppToken.mock.calls).toEqual([['p1']])
+  })
+
+  it('does not throw away a token on the first load, when nobody left', async () => {
+    // There is no previous user to clear after, and clearing here would revoke
+    // the token the load in flight is authenticating with.
+    listCalendars.mockResolvedValue([MUTTER])
+    const { loadCalendars } = useCalendar()
+
+    await loadCalendars()
+    await flush()
+
+    const refs = __instances[__instances.length - 1]
+    expect(refs.clearAppToken.mock.calls).toEqual([])
+  })
+})
+
+describe('which calendar the app writes to by default', () => {
+  // The two rules are deliberately asymmetric and both were unasserted (#140):
+  // a server that declares no component types means "anything goes" for events
+  // and nothing for tasks, because a VTODO written into a collection that
+  // rejects them is a task the user loses.
+  const UNDECLARED: Calendar = {
+    href: '/cal/undeclared/',
+    displayName: 'Undeclared',
+    color: '#777777'
+  } as Calendar
+  const TASKS_ONLY: Calendar = {
+    href: '/cal/tasks/',
+    displayName: 'Tasks',
+    color: '#888888',
+    supportsEvents: false,
+    supportsTasks: true
+  }
+
+  it('picks a calendar that declares nothing, because that means anything', async () => {
+    // RFC 4791 §5.2.3: a collection with no supported-calendar-component-set
+    // accepts every component. Requiring the property instead would leave such
+    // a server with no active calendar and an app that cannot save at all.
+    listCalendars.mockResolvedValue([UNDECLARED, MUTTER])
+    const { loadCalendars, activeCalendarHref } = useCalendar()
+
+    await loadCalendars()
+    await flush()
+
+    expect(activeCalendarHref.value).toBe(UNDECLARED.href)
+  })
+
+  it('skips a calendar that says it holds no events', async () => {
+    listCalendars.mockResolvedValue([TASKS_ONLY, MUTTER])
+    const { loadCalendars, activeCalendarHref } = useCalendar()
+
+    await loadCalendars()
+    await flush()
+
+    expect(activeCalendarHref.value).toBe(MUTTER.href)
+  })
+
+  it('sends tasks only to a calendar that says it takes them', async () => {
+    // The mirror image of the rule above, and the reason it is not the same
+    // rule: silence is a yes for events and a no for tasks.
+    listCalendars.mockResolvedValue([UNDECLARED, MUTTER, TASKS_ONLY])
+    const { loadCalendars, activeTaskCalendarHref } = useCalendar()
+
+    await loadCalendars()
+    await flush()
+
+    expect(activeTaskCalendarHref.value).toBe(TASKS_ONLY.href)
+  })
+
+  it('leaves the task calendar unset when no calendar takes tasks', async () => {
+    // Better than guessing: the task dialog refuses to save without one, which
+    // is an error the user can act on, rather than a write that is rejected.
+    listCalendars.mockResolvedValue([UNDECLARED, MUTTER])
+    const { loadCalendars, activeTaskCalendarHref } = useCalendar()
+
+    await loadCalendars()
+    await flush()
+
+    expect(activeTaskCalendarHref.value).toBeNull()
+  })
 })
 
 describe('loadEvents — calendar colour must not touch the event', () => {
