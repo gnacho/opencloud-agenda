@@ -75,15 +75,39 @@ export interface ExpansionBudget {
   results: number // events/occurrences left to return
 }
 
+/** The dates a caller wants occurrences for. `to` is inclusive of its instant. */
+export interface ExpansionWindow {
+  from: Date
+  to: Date
+}
+
 export function newExpansionBudget(): ExpansionBudget {
   return { steps: 100_000, results: 20_000 }
+}
+
+/**
+ * The window to expand recurrences into when the caller does not name one:
+ * two years either side of today. Used by the paths that have no range to ask
+ * for - the search, which is looking for an event at an unknown date, and a
+ * subscription, which is parsed once rather than per navigation.
+ */
+export function defaultExpansionWindow(): ExpansionWindow {
+  const now = Date.now()
+  const span = EXPAND_YEARS * 365 * 24 * 3600 * 1000
+  return { from: new Date(now - span), to: new Date(now + span) }
 }
 
 export function parseEvents(
   icsText: string,
   calendarHref: string,
   etag?: string,
-  budget: ExpansionBudget = newExpansionBudget()
+  budget: ExpansionBudget = newExpansionBudget(),
+  // The dates the occurrences are wanted for. This matters because
+  // MAX_OCCURRENCES_PER_EVENT is spent from the oldest end forward: expanding a
+  // wider window than the caller asked for does not return extra events, it
+  // returns the WRONG ones. A daily series older than about 500 days filled the
+  // cap before reaching today and was not drawn at all (#115).
+  window: ExpansionWindow = defaultExpansionWindow()
 ): CalendarEvent[] {
   // The construction belongs inside the try, not after it: an empty string
   // parses successfully into `[]`, so the catch never runs and the component
@@ -110,15 +134,8 @@ export function parseEvents(
       const color = safeColor(vevent.getFirstPropertyValue('color'))
 
       if (ev.isRecurring()) {
-        const now = Date.now()
-        const rangeStart = ICAL.Time.fromJSDate(
-          new Date(now - EXPAND_YEARS * 365 * 24 * 3600 * 1000),
-          true
-        )
-        const rangeEnd = ICAL.Time.fromJSDate(
-          new Date(now + EXPAND_YEARS * 365 * 24 * 3600 * 1000),
-          true
-        )
+        const rangeStart = ICAL.Time.fromJSDate(window.from, true)
+        const rangeEnd = ICAL.Time.fromJSDate(window.to, true)
         // A series whose first occurrence inside the window is further away than
         // one event is allowed to walk produces nothing either way - the cap
         // stops it before it arrives. Counting those steps instead of taking

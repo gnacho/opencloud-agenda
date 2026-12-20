@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest'
-import { parseEvents, newExpansionBudget } from './parseEvents'
+import {
+  parseEvents,
+  newExpansionBudget,
+  defaultExpansionWindow,
+  type ExpansionWindow
+} from './parseEvents'
 
 const href = 'https://cal.example.com/events/feed.ics'
 
@@ -118,6 +123,90 @@ describe('the expansion budget', () => {
 // event is allowed to walk returns nothing either way: the per-event cap stops
 // it before it arrives. Counting those steps instead of taking them is what
 // stops it spending a budget shared with every other event of the calendar.
+// The occurrence cap is spent from the oldest end of the window forward, which
+// makes the window more than a filter: ask for the wrong dates and the cap goes
+// on occurrences nobody can see. Expansion used to run two years back from today
+// whatever the caller wanted, so a daily series older than about 500 days filled
+// its 500 before reaching the present and was drawn nowhere at all (#115).
+describe('the window the caller asks for', () => {
+  // Every date here hangs off one whole-second instant rather than off
+  // `Date.now()` read again in each helper. An ICS stamp carries no
+  // milliseconds, so a DTSTART derived from a fractional instant lands just
+  // before the window that a later call derives from the same offset, and the
+  // first occurrence falls outside by microseconds - measured, as a day
+  // missing from the count.
+  const base = Math.floor(Date.now() / 1000) * 1000
+  const at = (daysAgo: number) => new Date(base - daysAgo * 86_400_000)
+  const inDays = (t: number) => Math.round((base - t) / 86_400_000)
+
+  /** Old enough to fill the 500-occurrence cap, which is what exposes this. */
+  const standup = calendar(vevent('standup', stamp(at(800)), 'RRULE:FREQ=DAILY\r\n'))
+
+  /** How many occurrences came back and where the outermost two sit. */
+  function spanOf(ics: string, window?: ExpansionWindow) {
+    const events = parseEvents(ics, href, undefined, newExpansionBudget(), window)
+    const starts = events.map((e) => e.start.getTime()).sort((a, b) => a - b)
+    return {
+      count: events.length,
+      firstDaysAgo: inDays(starts[0]),
+      lastDaysAgo: inDays(starts[starts.length - 1])
+    }
+  }
+
+  it('spends the occurrence cap on the dates it was asked for', () => {
+    // A fortnight either side of today: 31 days and all 31 drawn. The same
+    // series answered the same question with 500 occurrences, the newest of
+    // them 231 days old, and the calendar drew none of them.
+    expect(spanOf(standup, { from: at(15), to: at(-15) })).toEqual({
+      count: 31,
+      firstDaysAgo: 15,
+      lastDaysAgo: -15
+    })
+  })
+
+  it('includes both ends of the window', () => {
+    const events = parseEvents(
+      calendar(vevent('edge', stamp(at(10)), 'RRULE:FREQ=DAILY;COUNT=3\r\n')),
+      href,
+      undefined,
+      newExpansionBudget(),
+      { from: at(10), to: at(8) }
+    )
+
+    // All three: the one starting exactly at `from` and the one at `to`, since
+    // dropping either end would hide the first or the last day of a month view.
+    expect(events.map((e) => inDays(e.start.getTime()))).toEqual([10, 9, 8])
+  })
+
+  it('answers for a window that is entirely in the past', () => {
+    // Navigating back a year is an ordinary thing to do, and the answer has to
+    // be the occurrences of that month rather than the ones nearest today.
+    expect(spanOf(standup, { from: at(400), to: at(380) })).toEqual({
+      count: 21,
+      firstDaysAgo: 400,
+      lastDaysAgo: 380
+    })
+  })
+
+  it('falls back to two years either side when no window is named', () => {
+    const window = defaultExpansionWindow()
+
+    expect(Math.round((base - window.from.getTime()) / 86_400_000)).toBe(730)
+    expect(Math.round((window.to.getTime() - base) / 86_400_000)).toBe(730)
+
+    // Which is what the search and a subscription get: neither has a range to
+    // ask for. There the cap still truncates a dense series from the oldest
+    // end, leaving a daily standup last drawn about eight months ago, and that
+    // is recorded on #112 rather than papered over with a window they do not
+    // have. The exact day depends on where in the day the clock is, since the
+    // default window starts from the real `now` and not from `base`.
+    const span = spanOf(standup)
+    expect(span.count).toBe(500)
+    expect(span.lastDaysAgo).toBeGreaterThanOrEqual(230)
+    expect(span.lastDaysAgo).toBeLessThanOrEqual(231)
+  })
+})
+
 describe('a series that cannot reach the window', () => {
   /** Steps charged to a generous budget, which is how a walk is observed. */
   function cost(ics: string) {

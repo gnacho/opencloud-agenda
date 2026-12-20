@@ -244,7 +244,11 @@ export class CalDavClient {
     const events: CalendarEvent[] = []
     const budget = newExpansionBudget()
     for (const object of objects) {
-      events.push(...parseEvents(object.icsData, object.href, object.etag, budget))
+      // The window the view asked for, not a window of this function's own: the
+      // per-event occurrence cap is spent from the oldest end forward, so
+      // expanding two years of history meant a daily series filled its 500
+      // before reaching the month being drawn and vanished from it (#115).
+      events.push(...parseEvents(object.icsData, object.href, object.etag, budget, { from, to }))
     }
     return events
   }

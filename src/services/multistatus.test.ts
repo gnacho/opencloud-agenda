@@ -288,3 +288,95 @@ describe('the ETag a server sends back', () => {
     expect(events[0].etag).toBe('from-report')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #115: a daily series older than about 500 days was not drawn anywhere.
+// Expansion ran two years back from today whatever window was asked for, and
+// since the 500-occurrence cap is spent from the oldest end forward, the
+// occurrences that came back were all from the far past. Asserted here, at the
+// seam the view uses, because the defect is not in either half on its own: the
+// range was in `fetchEvents` and the expansion was in `parseEvents`, and
+// nothing carried it across.
+// ---------------------------------------------------------------------------
+
+describe('the window fetchEvents expands into', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  // A whole-second instant: an ICS stamp carries no milliseconds, so a DTSTART
+  // built from a fractional one lands just outside a window built from the same
+  // offset, and the first day goes missing.
+  const base = Math.floor(Date.now() / 1000) * 1000
+  const at = (daysAgo: number) => new Date(base - daysAgo * 86_400_000)
+  const stamp = (d: Date) =>
+    d
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.\d{3}/, '')
+
+  function series(uid: string, startedDaysAgo: number, rrule: string): string {
+    const start = stamp(at(startedDaysAgo))
+    return [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      `UID:${uid}`,
+      `SUMMARY:${uid}`,
+      `DTSTART:${start}`,
+      `DTEND:${start}`,
+      `RRULE:${rrule}`,
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n')
+  }
+
+  it('draws a daily series that is older than the occurrence cap', async () => {
+    fetchMock.mockResolvedValue(
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}standup.ics`, {
+          etag: '"e"',
+          data: series('standup', 800, 'FREQ=DAILY')
+        })
+      )
+    )
+
+    const events = await client().fetchEvents(CALENDAR, at(15), at(-15))
+
+    // Every day of the window asked for, where this returned 500 occurrences
+    // ending 231 days ago and not one of them inside it.
+    expect(events).toHaveLength(31)
+    expect(events.every((e) => e.start >= at(15) && e.start <= at(-15))).toBe(true)
+  })
+
+  it('does not stop at a series that cannot reach that window', async () => {
+    // #109 through the same seam: two series that never arrive used to spend
+    // the budget shared by the whole fetch, and the ordinary meeting after them
+    // came back empty. The order is the order the server answered in.
+    fetchMock.mockResolvedValue(
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}n1.ics`, {
+          etag: '"e"',
+          data: series('noise1', 9000, 'FREQ=HOURLY')
+        }),
+        response(`${new URL(CALENDAR).pathname}n2.ics`, {
+          etag: '"e"',
+          data: series('noise2', 9000, 'FREQ=HOURLY')
+        }),
+        response(`${new URL(CALENDAR).pathname}w.ics`, {
+          etag: '"e"',
+          data: series('weekly', 7, 'FREQ=WEEKLY')
+        })
+      )
+    )
+
+    const events = await client().fetchEvents(CALENDAR, at(15), at(-15))
+
+    expect([...new Set(events.map((e) => e.title))]).toEqual(['weekly'])
+    // Four Mondays, or whichever weekday it is, in a 31-day window.
+    expect(events).toHaveLength(4)
+  })
+})
