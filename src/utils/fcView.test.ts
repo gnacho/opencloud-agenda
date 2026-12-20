@@ -20,7 +20,10 @@ afterEach(() => {
 })
 
 describe('which view the grid opens on', () => {
-  it('opens each view the app menu links to', () => {
+  it('opens each view a URL can ask for', () => {
+    // Not a menu: the host gets one entry for the app (#132), so these are
+    // bookmarks and typed URLs. /list is mapped without a route registering it,
+    // which is why it is asserted here and not in index.test.ts.
     const opened: Record<string, string> = {}
     for (const path of ['/week', '/day', '/list']) {
       enterAt(`/apps/calendar${path}`)

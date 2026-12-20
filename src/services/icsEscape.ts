@@ -40,6 +40,10 @@ export function safeColor(value: unknown): string | undefined {
 // Re-serialise an RRULE through ical.js so only well-formed rule parts are
 // written back; a rule that does not parse (or still carries a line break) is dropped.
 export function safeRrule(value: string | undefined): string | undefined {
+  // Nothing to write. Removing this changes no answer - fromString throws on
+  // undefined and the catch below returns the same thing - so it is an
+  // equivalent mutant by design, measured in #132, and kept because an
+  // exception thrown on every event without a recurrence is not free.
   if (!value) return undefined
   try {
     const recur = ICAL.Recur.fromString(value)
