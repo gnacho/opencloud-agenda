@@ -405,6 +405,9 @@ function onScope(id: string) {
   }
   saveWithScope(id)
 }
+// The `!isNew` term cannot change the answer - `isNew` is `!props.event`, so no
+// event means the optional chain is undefined anyway - and is kept because it
+// states the intent. Measured as an equivalent mutant in #149.
 const isSeriesEvent = computed(() => !isNew.value && !!props.event?.seriesUid)
 
 // The attendee list is edited only for single events. Recurring series are
