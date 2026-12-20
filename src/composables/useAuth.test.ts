@@ -84,6 +84,76 @@ describe('app token storage', () => {
     expect(fetchMock).toHaveBeenCalled()
   })
 
+  it('stamps the entry with the lifetime it asked the server for', async () => {
+    // EXPIRY and the local lifetime are two constants that have to agree, and
+    // nothing tied them together (#172). Stamp the entry with 24 days and the
+    // app keeps serving a cached token the server stopped honouring 23 days
+    // earlier, answering 401 to every CalDAV request until something calls
+    // clearAppToken.
+    const now = Date.UTC(2026, 5, 1, 12)
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      await useAuth().getAppToken()
+      const stored = JSON.parse(sessionStorage.getItem(KEY)!)
+      expect(stored.expiresAt - now).toBe(24 * 60 * 60 * 1000)
+    } finally {
+      vi.mocked(Date.now).mockRestore()
+    }
+  })
+
+  it('ignores a stored entry whose token is not a string', async () => {
+    // The test above breaks both halves of the check at once, so either half
+    // could be deleted and nothing would say so (#172). The token ends up in a
+    // request URL, so a number there is a request built out of garbage.
+    sessionStorage.setItem(KEY, JSON.stringify({ token: 123, expiresAt: Date.now() + 60_000 }))
+    expect(await useAuth().getAppToken()).toBe('app-1')
+  })
+
+  it('ignores a stored entry whose expiresAt is not a number', async () => {
+    // Compared against Date.now(): a string there makes every comparison false,
+    // so the entry would be treated as valid for ever (#172).
+    sessionStorage.setItem(KEY, JSON.stringify({ token: 'ok', expiresAt: 'soon' }))
+    expect(await useAuth().getAppToken()).toBe('app-1')
+  })
+
+  it('replaces an entry past its expiry without a pointless DELETE', async () => {
+    // The server has already dropped it, so revoking it would be a request for
+    // nothing; the local copy still has to go, or the next read finds it again
+    // (#172).
+    sessionStorage.setItem(KEY, JSON.stringify({ token: 'stale', expiresAt: Date.now() - 1_000 }))
+    expect(await useAuth().getAppToken()).toBe('app-1')
+    expect(deleteCalls()).toHaveLength(0)
+    expect(sessionStorage.getItem(KEY)).toContain('app-1')
+  })
+
+  it('does not use an entry that expires exactly now', async () => {
+    // The boundary the comparison is written on (#172).
+    const now = Date.UTC(2026, 5, 1, 12)
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify({ token: 'on-the-edge', expiresAt: now }))
+      expect(await useAuth().getAppToken()).toBe('app-1')
+    } finally {
+      vi.mocked(Date.now).mockRestore()
+    }
+  })
+
+  it('shares one request between two callers asking at the same time', async () => {
+    // Why the in-flight map exists: two views mounting together must not each
+    // create a token on the server, and both have to see the same one (#172).
+    const { getAppToken } = useAuth()
+    expect(await Promise.all([getAppToken(), getAppToken()])).toEqual(['app-1', 'app-1'])
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  })
+
+  it('uses the account name for Basic auth and the id for the collection path', async () => {
+    // Two different identifiers that happen to be interchangeable when a user
+    // has only one of them (#172). Radicale keys the collection by the UUID; the
+    // Basic username is the human-readable name.
+    const { userId, userPathId } = useAuth()
+    expect([userId.value, userPathId.value]).toEqual(['alice', 'p1'])
+  })
+
   it('clearAppToken drops the cached token and revokes it on the server', async () => {
     const { getAppToken, clearAppToken } = useAuth()
     await getAppToken()
@@ -92,6 +162,110 @@ describe('app token storage', () => {
     const [[url, init]] = deleteCalls()
     expect(url).toBe('/auth-app/tokens?token=app-1')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer bearer-1')
+  })
+})
+
+describe('when the token endpoint misbehaves', () => {
+  // Four of the tests above assert the request. Nothing asserted what any of
+  // these answers do (#172), and the difference matters: a rejected creation
+  // has to raise, or `undefined` travels on into a Basic header.
+
+  it('raises with the status when the server refuses to create a token', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return new Response('nope', { status: 500, statusText: 'Boom' })
+      if (!init?.method) return new Response('[]')
+      return new Response(null, { status: 204 })
+    })
+    await expect(useAuth().getAppToken()).rejects.toThrow('Failed to create app token: 500 Boom')
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+  })
+
+  it('drops a stale entry even when the replacement never arrives', async () => {
+    // Dropping the expired entry as it is read looks redundant, because a
+    // successful creation overwrites it anyway - and it is, until the creation
+    // fails. Then the only thing that keeps a dead credential out of storage is
+    // that read (#172).
+    sessionStorage.setItem(KEY, JSON.stringify({ token: 'stale', expiresAt: Date.now() - 1_000 }))
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return new Response('nope', { status: 503, statusText: 'Down' })
+      if (!init?.method) return new Response('[]')
+      return new Response(null, { status: 204 })
+    })
+
+    await expect(useAuth().getAppToken()).rejects.toThrow('503')
+
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+  })
+
+  it('raises when the answer carries no token', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return new Response(JSON.stringify({ expires: 'later' }))
+      if (!init?.method) return new Response('[]')
+      return new Response(null, { status: 204 })
+    })
+    await expect(useAuth().getAppToken()).rejects.toThrow('No app token in response')
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+  })
+
+  it('still hands out a token when the cleanup listing fails', async () => {
+    // Reaping expired tokens is housekeeping. A server that cannot list them
+    // must not stop the user from opening the calendar, which is why that whole
+    // block sits in a try with nothing in the catch (#172).
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return new Response(JSON.stringify({ token: 'app-1' }))
+      if (!init?.method) return new Response('<html>error</html>', { status: 500 })
+      return new Response(null, { status: 204 })
+    })
+    expect(await useAuth().getAppToken()).toBe('app-1')
+    expect(deleteCalls()).toHaveLength(0)
+  })
+
+  it('releases the in-flight slot after a failure, so the next call retries', async () => {
+    // The `finally` that clears the map: without it one rejected creation would
+    // be handed to every later caller for the life of the tab (#172).
+    let fail = true
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST')
+        return fail
+          ? new Response('nope', { status: 503, statusText: 'Down' })
+          : new Response(JSON.stringify({ token: 'app-2' }))
+      if (!init?.method) return new Response('[]')
+      return new Response(null, { status: 204 })
+    })
+    const { getAppToken } = useAuth()
+    await expect(getAppToken()).rejects.toThrow('503')
+    fail = false
+    expect(await getAppToken()).toBe('app-2')
+  })
+})
+
+describe('revoking the app token', () => {
+  it('escapes the token into the DELETE url', async () => {
+    // It goes into a query string, so a token carrying + or & would otherwise
+    // revoke something else, or nothing (#172).
+    sessionStorage.setItem(
+      KEY,
+      JSON.stringify({ token: 'a+b&c=d', expiresAt: Date.now() + 60_000 })
+    )
+    useAuth().clearAppToken()
+    expect(deleteCalls().map(([url]) => url)).toEqual(['/auth-app/tokens?token=a%2Bb%26c%3Dd'])
+  })
+
+  it('does not revoke a token that has already expired', async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ token: 'stale', expiresAt: Date.now() - 1_000 }))
+    useAuth().clearAppToken()
+    expect(deleteCalls()).toHaveLength(0)
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+  })
+
+  it('drops the local entry even when there is no bearer to revoke with', async () => {
+    // A DELETE with no Authorization is a 401, so it is not attempted - but the
+    // cached credential has to go regardless (#172).
+    sessionStorage.setItem(KEY, JSON.stringify({ token: 'orphan', expiresAt: Date.now() + 60_000 }))
+    authStore.accessToken = ''
+    useAuth().clearAppToken()
+    expect(deleteCalls()).toHaveLength(0)
+    expect(sessionStorage.getItem(KEY)).toBeNull()
   })
 })
 
@@ -118,6 +292,42 @@ describe('registerTokenRevocationOnLogout', () => {
     expect(url).toBe('/auth-app/tokens?token=app-1')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer bearer-1')
     expect(init.keepalive).toBe(true)
+  })
+
+  it('revokes with the bearer it last saw, not the one it started with', async () => {
+    // The test above sets the access token once and then clears it, so the
+    // remembered bearer was already right before the watch ever ran and the
+    // assignment that keeps it right could be deleted with nothing failing
+    // (#172). A real session does not look like that: an OIDC access token
+    // lives minutes and is refreshed over and over across a session of hours,
+    // so by the time the user logs out the bearer the app started with is long
+    // dead - and the DELETE authenticated with it would leave the app token, a
+    // Basic credential good for 24 hours, alive on the server.
+    await useAuth().getAppToken()
+    authStore.accessToken = 'bearer-2' // the identity provider refreshes it
+    await nextTick()
+    fetchMock.mockClear()
+
+    authStore.accessToken = ''
+    await nextTick()
+
+    const [[url, init]] = deleteCalls()
+    expect(url).toBe('/auth-app/tokens?token=app-1')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer bearer-2')
+  })
+
+  it('revokes once even if the app setup runs more than once', async () => {
+    // One watch per tab. Registering a second would send a second DELETE for a
+    // token the first one already revoked (#172).
+    registerTokenRevocationOnLogout()
+    registerTokenRevocationOnLogout()
+    await useAuth().getAppToken()
+    fetchMock.mockClear()
+
+    authStore.accessToken = ''
+    await nextTick()
+
+    expect(deleteCalls()).toHaveLength(1)
   })
 })
 
