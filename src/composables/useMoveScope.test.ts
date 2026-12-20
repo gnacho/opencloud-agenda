@@ -222,6 +222,24 @@ describe('answering a question that is not there', () => {
   })
 })
 
+describe('an answer that was never offered', () => {
+  it('writes nothing, rather than falling through to the widest operation', async () => {
+    // Unreachable today - the dialog emits the ids this composable gave it -
+    // and a test because the `else` used to be `moveSeries`, so any new option
+    // rewrote the whole series by default (#106).
+    const s = scope()
+    const revert = revertSpy()
+    s.promptMoveScope(anEvent(), anEvent(), revert)
+    await s.applyMoveScope('everything-everywhere')
+
+    expect(s.calls).toEqual([])
+    // And the question stays open with no error, since nothing was attempted.
+    expect(s.movePrompt.value).not.toBeNull()
+    expect(revert).not.toHaveBeenCalled()
+    expect(s.moveBusy.value).toBe(false)
+  })
+})
+
 describe('the choices it offers', () => {
   it('lists them narrowest first, each saying what it leaves alone', () => {
     const s = scope()

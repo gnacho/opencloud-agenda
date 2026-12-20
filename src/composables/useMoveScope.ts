@@ -61,12 +61,19 @@ export function useMoveScope(deps: {
   async function applyMoveScope(scope: string) {
     const pending = movePrompt.value
     if (!pending) return
+    // An id that is not one of the three used to fall through to moveSeries,
+    // the widest write there is (#106). The dialog is generic and emits the
+    // caller's own ids, so the check belongs here.
+    if (scope !== 'this' && scope !== 'following' && scope !== 'all') return
     moveBusy.value = true
     moveError.value = null
     try {
+      // The third test is redundant with the guard above and survives a mutation
+      // sweep for that reason: it is here so the three answers read as three
+      // branches, rather than two and a remainder.
       if (scope === 'this') await updateInstance(pending.moved)
       else if (scope === 'following') await updateSeriesFrom(pending.moved)
-      else await moveSeries(pending.moved, pending.original.start)
+      else if (scope === 'all') await moveSeries(pending.moved, pending.original.start)
       // The server is the truth: reload whatever the operation wrote, so the
       // calendar shows exactly what is stored, not an optimistic guess.
       await loadEvents(currentRange.start, currentRange.end)
