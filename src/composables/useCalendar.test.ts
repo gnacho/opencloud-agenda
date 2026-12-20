@@ -431,6 +431,125 @@ describe('loadEvents — calendar colour must not touch the event', () => {
 // Regression for issue #5: no session or generation guard, so stale responses
 // could win. A clock-based epoch also tied when two loads started in the same
 // millisecond, and a discarded load cleared the shared loading flag.
+// The same guards `loadEvents` has, on the two loads that had none (#189).
+describe('stale-response guards on the other two loads', () => {
+  /** An instance past the load its immediate watcher fires on construction. */
+  async function settled() {
+    listCalendars.mockResolvedValue([MUTTER])
+    fetchEvents.mockResolvedValue([])
+    const c = useCalendar()
+    await flush()
+    listCalendars.mockReset()
+    return c
+  }
+
+  it('discards a slow older list when a newer one has already written', async () => {
+    // Two loads race on every ordinary refresh: the view reloads on focus and
+    // the user can hit refresh over it. The later answer is the current one;
+    // without the id, whichever the server happens to answer last wins and the
+    // sidebar can end up showing a list from before a calendar was created.
+    const c = await settled()
+    const slow = deferred<Calendar[]>()
+    listCalendars.mockImplementationOnce(() => slow.promise)
+    listCalendars.mockResolvedValue([PERSONAL])
+
+    const older = c.loadCalendars()
+    await c.loadCalendars()
+    expect(c.calendars.value.map((cal) => cal.href)).toEqual([PERSONAL.href])
+
+    slow.resolve([MUTTER])
+    await older
+    await flush()
+
+    expect(c.calendars.value.map((cal) => cal.href)).toEqual([PERSONAL.href])
+  })
+
+  it('does not let a discarded older list clear the loading flag', async () => {
+    // The newer load is still running. A flag cleared by the one that was
+    // thrown away takes the progress bar down over a sidebar that is still
+    // empty, which reads as an account with no calendars.
+    const c = await settled()
+    const slow1 = deferred<Calendar[]>()
+    const slow2 = deferred<Calendar[]>()
+    listCalendars.mockImplementationOnce(() => slow1.promise)
+    listCalendars.mockImplementationOnce(() => slow2.promise)
+
+    const older = c.loadCalendars()
+    void c.loadCalendars()
+    await flush()
+    slow1.resolve([MUTTER])
+    await older
+    await flush()
+
+    expect(c.loading.value).toBe(true)
+
+    slow2.resolve([PERSONAL])
+    await flush()
+    expect(c.loading.value).toBe(false)
+  })
+
+  it('never shows the calendars of a user who has logged out', async () => {
+    // Logging out is what the load id cannot see: it starts no new load, so the
+    // id never moves and the session counter is the only thing between the
+    // previous user's calendars and the screen. Measured: the list arrives
+    // after the logout and `listCalendars` is never called again.
+    const c = await settled()
+    const slow = deferred<Calendar[]>()
+    listCalendars.mockImplementationOnce(() => slow.promise)
+
+    const inFlight = c.loadCalendars()
+    __instances[__instances.length - 1].userId.value = ''
+    await flush()
+    slow.resolve([MUTTER])
+    await inFlight
+    await flush()
+
+    expect(c.calendars.value).toEqual([])
+    expect(listCalendars).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays silent when a load that was superseded fails', async () => {
+    // Its result is obsolete, not something the user did wrong: an error banner
+    // from it sits over the data the current load just put on screen.
+    listCalendars.mockResolvedValue([MUTTER])
+    const slow = deferred<CalendarEvent[]>()
+    fetchEvents.mockImplementationOnce(() => slow.promise)
+    fetchEvents.mockResolvedValueOnce([])
+    const c = useCalendar()
+    await c.loadCalendars()
+    await flush()
+
+    const older = c.loadEvents(MARCH.from, MARCH.to)
+    await c.loadEvents(APRIL.from, APRIL.to)
+    slow.reject(new Error('REPORT failed'))
+    await older.catch(() => {})
+    await flush()
+
+    expect(c.error.value).toBeNull()
+  })
+
+  it('does not let a discarded older task load clear its flag', async () => {
+    const slow1 = deferred<CalendarTask[]>()
+    const slow2 = deferred<CalendarTask[]>()
+    fetchTasks.mockImplementationOnce(() => slow1.promise)
+    fetchTasks.mockImplementationOnce(() => slow2.promise)
+    const c = await loadedWithCalendar(TAGGED)
+
+    const older = c.loadTasks()
+    void c.loadTasks()
+    await flush()
+    slow1.resolve([])
+    await older
+    await flush()
+
+    expect(c.tasksLoading.value).toBe(true)
+
+    slow2.resolve([])
+    await flush()
+    expect(c.tasksLoading.value).toBe(false)
+  })
+})
+
 describe('stale-response guards (issue #5)', () => {
   it('discards a slow older loadEvents when a newer one already wrote', async () => {
     listCalendars.mockResolvedValue([MUTTER])
