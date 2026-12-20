@@ -97,6 +97,12 @@ Copy the contents of `dist/` to:
 
 Then restart OpenCloud.
 
+## Changes
+
+See the [releases](https://github.com/gnacho/opencloud-agenda/releases). Each one
+is generated from the commit subjects of that tag, so it reflects what shipped
+rather than what someone remembered to write down.
+
 ## Development
 
 ```bash
