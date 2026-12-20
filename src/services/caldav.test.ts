@@ -542,6 +542,118 @@ describe('CalDavClient — origin guard', () => {
     expect(calendar.supportsTasks).toBe(true)
   })
 
+  it('leaves out the home collection the server answers with first', async () => {
+    // A PROPFIND with Depth: 1 describes the collection it was asked about
+    // before its members, and that collection is the user's calendar home.
+    // Without this it becomes an entry in the sidebar: a calendar that holds
+    // nothing, cannot be written to, and sits above the real ones. Measured in
+    // #139 - removing the check passed all 1029 tests.
+    fetchMock.mockResolvedValue(
+      new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+          // The home, as OpenCloud answers it: a collection that is also marked
+          // as a calendar, which is why the resource type alone does not tell
+          // the two apart.
+          `<d:response><d:href>/caldav/u1/</d:href><d:propstat><d:prop>` +
+          `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
+          `<d:displayname>alice</d:displayname></d:prop></d:propstat></d:response>` +
+          `<d:response><d:href>/caldav/u1/personal/</d:href><d:propstat><d:prop>` +
+          `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
+          `<d:displayname>Personal</d:displayname></d:prop></d:propstat></d:response>` +
+          `</d:multistatus>`,
+        { status: 207 }
+      )
+    )
+
+    const calendars = await client().listCalendars()
+
+    expect(calendars.map((c) => c.href)).toEqual(['https://cloud.example/caldav/u1/personal/'])
+  })
+
+  it('leaves out a collection that is not a calendar', async () => {
+    // The same home holds address books, and on some servers a trash
+    // collection and the inbox and outbox of scheduling. All of them come back
+    // from the same Depth: 1 request, and all of them answer nothing useful to
+    // a calendar REPORT.
+    fetchMock.mockResolvedValue(
+      new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:card="urn:ietf:params:xml:ns:carddav">` +
+          `<d:response><d:href>/caldav/u1/contacts/</d:href><d:propstat><d:prop>` +
+          `<d:resourcetype><d:collection/><card:addressbook/></d:resourcetype>` +
+          `<d:displayname>Contacts</d:displayname></d:prop></d:propstat></d:response>` +
+          `<d:response><d:href>/caldav/u1/inbox/</d:href><d:propstat><d:prop>` +
+          `<d:resourcetype><d:collection/><c:schedule-inbox/></d:resourcetype>` +
+          // Carries the word "calendar" in a property of its own, which is what
+          // makes this the collection that tells a real check from a loose one.
+          `<c:schedule-calendar-transp><c:opaque/></c:schedule-calendar-transp>` +
+          `<d:displayname>Inbox</d:displayname></d:prop></d:propstat></d:response>` +
+          `<d:response><d:href>/caldav/u1/personal/</d:href><d:propstat><d:prop>` +
+          `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
+          `<d:displayname>Personal</d:displayname></d:prop></d:propstat></d:response>` +
+          `</d:multistatus>`,
+        { status: 207 }
+      )
+    )
+
+    const calendars = await client().listCalendars()
+
+    // The inbox is the interesting one, and it carries
+    // `<c:schedule-calendar-transp>` as real servers do: a check that looked for
+    // the word "calendar" anywhere in the response rather than for the resource
+    // type would take it for a calendar. Measured in #139 - that weaker check
+    // passed the whole suite until this fixture carried the property.
+    expect(calendars.map((c) => c.displayName)).toEqual(['Personal'])
+  })
+
+  it('names a calendar after its path when the server sends no display name', async () => {
+    // Radicale answers this way for a collection created outside its web UI,
+    // and an unnamed entry in the sidebar is indistinguishable from the others.
+    fetchMock.mockResolvedValue(
+      new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+          `<d:response><d:href>/caldav/u1/4f2a-b19c/</d:href><d:propstat><d:prop>` +
+          `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
+          `</d:prop></d:propstat></d:response></d:multistatus>`,
+        { status: 207 }
+      )
+    )
+
+    const [calendar] = await client().listCalendars()
+
+    expect(calendar.displayName).toBe('4f2a-b19c')
+  })
+
+  it('reads the colour from whichever namespace the server used', async () => {
+    // The PROPFIND asks for ownCloud's property and Apple's in the same
+    // request - same local name, different namespaces - and takes whichever
+    // comes back. This is what the prefix-agnostic reader in davXml is for
+    // (#132), asserted here through the only caller that uses it.
+    const cal = (href: string, colourProp: string) =>
+      `<d:response><d:href>${href}</d:href><d:propstat><d:prop>` +
+      `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +
+      `<d:displayname>Cal</d:displayname>${colourProp}</d:prop></d:propstat></d:response>`
+    fetchMock.mockResolvedValue(
+      new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:oc="http://owncloud.org/ns" xmlns:x="http://apple.com/ns/ical/">` +
+          cal('/caldav/u1/a/', '<oc:calendar-color>#3498db</oc:calendar-color>') +
+          cal('/caldav/u1/b/', '<x:calendar-color>#e67e22</x:calendar-color>') +
+          `</d:multistatus>`,
+        { status: 207 }
+      )
+    )
+
+    const calendars = await client().listCalendars()
+
+    expect(calendars.map((c) => c.color)).toEqual(['#3498db', '#e67e22'])
+
+    // Asking for `color` instead of `calendar-color` reads the same two values,
+    // because the legacy regex matches any tag ENDING in the name it was given.
+    // Measured in #132 and again in #139 as a surviving mutant, left alone for
+    // the reason written in davXml.ts: no property the app asks for collides in
+    // the responses it asks for, and tightening it means touching discovery for
+    // a collision nobody has seen.
+  })
+
   it('distinguishes a task list (VTODO, no VEVENT) from an events calendar', async () => {
     const cal = (href: string, comps: string) =>
       `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>` +

@@ -107,6 +107,10 @@ export class CalDavClient {
     }
 
     const res = await fetch(url, { method, headers, body, signal })
+    // 207 is inside 200-299, so `res.ok` is already true for it and this term
+    // cannot be reached through its right-hand side (measured in #139:
+    // `new Response('x', { status: 207 }).ok === true`). Kept as documentation
+    // of what a multistatus is, not as a branch anything can exercise.
     if (!res.ok && res.status !== 207) {
       throw new Error(`CalDAV ${method} ${url} → ${res.status} ${res.statusText}`)
     }
@@ -405,6 +409,12 @@ export class CalDavClient {
         if (!href || href === scope) continue
         // The same object comes back from more than one of the three queries
         // when the text appears in more than one property.
+        //
+        // Not what makes the result unique - `byHref` is a Map read through its
+        // values, so a second write would simply overwrite the first. What this
+        // saves is parsing the same object twice, and with it a second bite out
+        // of the shared expansion budget (#128). An equivalent mutant with a
+        // cost behind it, measured in #139.
         if (byHref.has(href)) continue
         const icsData = getTagText(response, 'calendar-data')
         if (!icsData) continue
