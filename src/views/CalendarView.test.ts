@@ -385,11 +385,19 @@ describe('fetching for the visible range', () => {
     fc().datesSet({ start, end } as any)
 
     expect(expandFeedsFor).toHaveBeenCalledTimes(1)
-    const window = expandFeedsFor.mock.calls[0][0] as { from: Date; to: Date }
+    const window = expandFeedsFor.mock.calls[0][0] as {
+      from: Date
+      to: Date
+      focus: { from: Date; to: Date }
+    }
     // The padded range, the same one the CalDAV calendars are asked for, so
     // arrow navigation finds the neighbouring month already expanded.
     expect(window.from.getTime()).toBeLessThan(start.getTime())
     expect(window.to.getTime()).toBeGreaterThan(end.getTime())
+    // And which part of it is on screen, or a dense feed spends its occurrence
+    // cap on the padding and these days come out empty (#122).
+    expect(window.focus.from.getTime()).toBe(start.getTime())
+    expect(window.focus.to.getTime()).toBe(end.getTime())
   })
 
   it('refreshing discards the cache and re-reads the same range', async () => {

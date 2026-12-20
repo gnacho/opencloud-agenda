@@ -379,4 +379,29 @@ describe('the window fetchEvents expands into', () => {
     // Four Mondays, or whichever weekday it is, in a 31-day window.
     expect(events).toHaveLength(4)
   })
+
+  it('spends a dense series on the focus rather than on the padding', async () => {
+    // #122 through the same seam. The caller fetches a month either side of the
+    // days on screen and says which part is which; an hourly series starting at
+    // the oldest edge used to fill all 500 of its occurrences there, three
+    // weeks before the days being looked at.
+    fetchMock.mockResolvedValue(
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}busy.ics`, {
+          etag: '"e"',
+          data: series('busy', 45, 'FREQ=HOURLY')
+        })
+      )
+    )
+
+    const events = await client().fetchEvents(CALENDAR, at(45), at(-45), undefined, undefined, {
+      from: at(15),
+      to: at(-15)
+    })
+
+    // The cap is unchanged - 500 occurrences - but they start at the focus
+    // instead of 30 days before it, so the days on screen have events on them.
+    expect(events).toHaveLength(500)
+    expect(events[0].start.getTime()).toBe(at(15).getTime())
+  })
 })

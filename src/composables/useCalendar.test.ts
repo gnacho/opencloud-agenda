@@ -340,6 +340,24 @@ describe('fetchEvents is asked for a window, not for everything', () => {
 // Issue #118: the expansion guards drop occurrences without a word, and the
 // budget they write to was created inside fetchEvents and thrown away. Nothing
 // above it could tell a quiet day from a cut-short one.
+// Issue #122: the range fetched is a month wider on each side than the range on
+// screen, and a series' occurrence cap used to be spent from the oldest end of
+// it. The expansion has to be told which part is padding.
+describe('naming the part of the fetched range that is on screen', () => {
+  it('asks for the padded range but points at the visible one', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    const [, from, to, , , focus] = fetchEvents.mock.calls[0]
+    expect((focus as { from: Date; to: Date }).from.getTime()).toBe(MARCH.from.getTime())
+    expect((focus as { from: Date; to: Date }).to.getTime()).toBe(MARCH.to.getTime())
+    // And it really is narrower than what was fetched, or there would be
+    // nothing to prefer it over.
+    expect((from as Date).getTime()).toBeLessThan(MARCH.from.getTime())
+    expect((to as Date).getTime()).toBeGreaterThan(MARCH.to.getTime())
+  })
+})
+
 describe('reporting that the calendar came back incomplete', () => {
   /** A client that drops something, the way a guard in parseEvents does. */
   const truncating = () =>
@@ -648,7 +666,9 @@ describe('component-set filtering', () => {
       expect.anything(),
       // The expansion budget, which is read back afterwards to find out whether
       // anything was dropped (#118). One per calendar, not one for all of them.
-      expect.objectContaining({ truncated: false })
+      expect.objectContaining({ truncated: false }),
+      // And the part of the padded range that is on screen (#122).
+      expect.objectContaining({ from: expect.any(Date), to: expect.any(Date) })
     )
   })
 

@@ -281,6 +281,97 @@ describe('a series that cannot reach the window', () => {
 // `budget.truncated` is the trace they now leave (#118). What makes it worth
 // anything is that it stays false on a calendar that is complete: a notice that
 // appears on healthy calendars teaches the user to ignore it.
+// A calendar is fetched a month wider on each side than the days on screen, so
+// that arrow navigation finds the next month already in hand. The occurrence cap
+// used to be spent from the oldest end of that: a series of more than about four
+// events a day filled all 500 inside the padding and put none at all on the days
+// being looked at (#122). Naming the focus is what lets the padding be given up.
+describe('which part of the window the cap is spent on', () => {
+  // The grid a December month view reports, and the range actually fetched for
+  // it: a month either side.
+  const grid = { from: new Date(Date.UTC(2026, 11, 28)), to: new Date(Date.UTC(2027, 1, 8)) }
+  const padded = { from: new Date(Date.UTC(2026, 10, 1)), to: new Date(Date.UTC(2027, 2, 1)) }
+  const focused: ExpansionWindow = { ...padded, focus: grid }
+
+  /** A series of `rrule` beginning at the oldest edge of what is fetched. */
+  const dense = (rrule: string) =>
+    calendar(vevent('busy', stamp(padded.from), `RRULE:${rrule}\r\n`))
+
+  function run(ics: string, window: ExpansionWindow) {
+    const budget = newExpansionBudget()
+    const events = parseEvents(ics, href, undefined, budget, window)
+    const onScreen = events.filter((e) => e.start >= grid.from && e.start <= grid.to)
+    return {
+      total: events.length,
+      onScreen: onScreen.length,
+      oldest: events[0]?.start,
+      budget
+    }
+  }
+
+  it('fills the days on screen rather than the padding before them', () => {
+    const { total, onScreen, oldest } = run(dense('FREQ=HOURLY'), focused)
+
+    // The cap is still 500 - this is not about expanding more - but every one
+    // of them now lands on a day the user can see, starting at the first of
+    // them. Measured before the fix: 500 occurrences, all of them in November,
+    // and not one on the month being drawn.
+    expect(total).toBe(500)
+    expect(onScreen).toBe(500)
+    expect(oldest?.getTime()).toBe(grid.from.getTime())
+  })
+
+  it('does the same for a series far denser than that', () => {
+    // Every ten minutes: the 500 cover three days of the visible grid instead
+    // of three days of padding four weeks before it.
+    const { onScreen, oldest } = run(dense('FREQ=MINUTELY;INTERVAL=10'), focused)
+
+    expect(onScreen).toBe(500)
+    expect(oldest?.getTime()).toBe(grid.from.getTime())
+  })
+
+  it('says so, even though the visible days came out whole', () => {
+    // The padded month is cached as covered, so navigating back to it will show
+    // a month that is short. Preferring the visible days does not make that
+    // loss go away, it chooses where to take it.
+    const { budget } = run(dense('FREQ=HOURLY'), focused)
+
+    expect(budget.truncated).toBe(true)
+  })
+
+  it('hands the result budget back with each occurrence it gives up', () => {
+    // 500 occurrences kept, so 500 spent - not one for every occurrence walked
+    // past. Spending twice would let one dense series starve the calendars
+    // parsed after it, which is the defect of #109.
+    const { budget } = run(dense('FREQ=HOURLY'), focused)
+
+    expect(budget.results).toBe(newExpansionBudget().results - 500)
+  })
+
+  it('keeps the padding of a series that fits inside the cap', () => {
+    // The padding is still wanted - it is the whole point of fetching it - and
+    // nothing is given up while there is room. A daily series over these four
+    // months is 121 occurrences, well inside the 500.
+    const { total, oldest, budget } = run(dense('FREQ=DAILY'), focused)
+
+    expect(total).toBe(121)
+    expect(oldest?.getTime()).toBe(padded.from.getTime())
+    expect(budget.truncated).toBe(false)
+  })
+
+  it('treats the whole window as wanted when no focus is named', () => {
+    // The search and a feed with no view behind it ask for a window without a
+    // focus, and nothing in it counts as padding to be given up. This is also
+    // the measurement of the defect itself: the same series, the same window,
+    // and nothing on screen.
+    const { total, onScreen, oldest } = run(dense('FREQ=HOURLY'), padded)
+
+    expect(total).toBe(500)
+    expect(onScreen).toBe(0)
+    expect(oldest?.getTime()).toBe(padded.from.getTime())
+  })
+})
+
 describe('saying that something was dropped', () => {
   const base = Math.floor(Date.now() / 1000) * 1000
   const at = (daysAgo: number) => new Date(base - daysAgo * 86_400_000)

@@ -601,6 +601,17 @@ describe('paddedRange', () => {
     expect(from.toISOString()).toBe('2025-12-01T00:00:00.000Z')
     expect(to.toISOString()).toBe('2026-03-01T00:00:00.000Z')
   })
+
+  it('carries the range it was asked for as the focus', () => {
+    // The padding exists for the cache, not for the user, and the expansion has
+    // to be able to tell the two parts apart: a dense series spent its whole
+    // occurrence cap in the padding and left the visible days empty (#122).
+    const asked = { from: new Date(Date.UTC(2026, 2, 1)), to: new Date(Date.UTC(2026, 3, 1)) }
+    const { focus } = paddedRange(asked.from, asked.to)
+
+    expect(focus.from.getTime()).toBe(asked.from.getTime())
+    expect(focus.to.getTime()).toBe(asked.to.getTime())
+  })
 })
 
 describe('fetchEvents REPORT body', () => {

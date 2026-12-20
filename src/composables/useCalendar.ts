@@ -185,7 +185,7 @@ export function useCalendar() {
     error.value = null
     try {
       const c = await getClient()
-      const { from: wantFrom, to: wantTo } = paddedRange(from, to)
+      const { from: wantFrom, to: wantTo, focus } = paddedRange(from, to)
       const all: CalendarEvent[] = []
       let truncated = false
       for (const cal of calendars.value) {
@@ -216,7 +216,10 @@ export function useCalendar() {
         // would let a noisy one starve the others. Reading it afterwards is
         // what turns a silent guard into something the view can show.
         const budget = newExpansionBudget()
-        const evs = await c.fetchEvents(cal.href, wantFrom, wantTo, signal, budget)
+        // The padded range is what gets fetched and cached; `focus` is the part
+        // of it on screen, which is where the per-series cap has to be spent or
+        // a dense series leaves those days empty (#122).
+        const evs = await c.fetchEvents(cal.href, wantFrom, wantTo, signal, budget, focus)
         truncated = truncated || budget.truncated
         if (cal.ctag !== undefined) {
           eventCache.set(cal.href, {
