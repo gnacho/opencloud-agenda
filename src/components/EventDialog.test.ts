@@ -205,6 +205,66 @@ describe('all-day events', () => {
   })
 })
 
+describe('the times an event opens on', () => {
+  it('opens on the stored end, not on an hour after the start', async () => {
+    // `defaultEnd` falls back to "an hour from now" when the view does not pass
+    // one, which is what an edit does. Measured in #149: not preloading the end
+    // passed all 1052 tests, and the form is what the save is built from, so
+    // renaming last week's event would have moved its end to today.
+    const w = dialog({
+      event: event({ start: new Date(2026, 2, 10, 9, 0), end: new Date(2026, 2, 10, 9, 30) })
+    })
+
+    expect((field(w, 'Start').element as HTMLInputElement).value).toBe('2026-03-10T09:00')
+    expect((field(w, 'End').element as HTMLInputElement).value).toBe('2026-03-10T09:30')
+
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+    const saved = payload(w, 'update')
+    expect((saved.end as Date).getTime()).toBe(new Date(2026, 2, 10, 9, 30).getTime())
+  })
+})
+
+describe('recurrence the dialog can express', () => {
+  it.each([
+    ['every other week, five times', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;COUNT=5'],
+    ['the third Thursday of the month', 'FREQ=MONTHLY;BYDAY=3TH']
+  ])('round-trips %s unchanged', async (_what, rule) => {
+    // The controls can say these in full, so the dialog has to hand them back
+    // byte for byte. Measured in #149: opening the form on the defaults instead
+    // of on the stored rule - interval, monthly type, nth weekday, end type,
+    // count, until - passed the whole suite, and the form is what the rule is
+    // rebuilt from on save. A fortnightly series that ends after five would
+    // have been written back as a weekly one that never ends, on an edit to
+    // the title.
+    const w = dialog({ event: event({ rrule: rule, seriesUid: undefined }) })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+
+    expect(payload(w, 'update').rrule).toBe(rule)
+  })
+
+  it('round-trips a series with an end date unchanged', async () => {
+    // Kept apart from the pair above because UNTIL is value-typed: an all-day
+    // series stores a bare date, which is the form the dialog parses and the
+    // form it writes back, so the round trip is exact.
+    const rule = 'FREQ=DAILY;UNTIL=20260629'
+    const w = dialog({
+      event: event({
+        rrule: rule,
+        seriesUid: undefined,
+        allDay: true,
+        start: new Date(2026, 5, 1),
+        end: new Date(2026, 5, 2)
+      })
+    })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+
+    expect(payload(w, 'update').rrule).toBe(rule)
+  })
+})
+
 describe('recurrence the dialog cannot express', () => {
   // The repeat controls model a subset of RRULE. A rule using anything else
   // has to survive an edit untouched, or opening an event to fix a typo in its
@@ -288,6 +348,31 @@ describe('reminders', () => {
     await save(w)
     expect(payload(w, 'save').reminderMinutes).toBe(0)
   })
+
+  it.each([
+    ['an offset the select offers', 10, '10'],
+    ['the zero that means "at event time"', 0, '0']
+  ])(
+    'opens on %s and hands it back when something else is edited',
+    async (_what, minutes, shown) => {
+      // Measured in #149: deleting the line of `initialReminder()` that preloads
+      // the stored offset passed all 1050 tests, and `none` is not inert on the
+      // way out - `reminderMinutesValue()` returns undefined and mergeIcs removes
+      // every alarm it owns for that. So without this, renaming an event would
+      // silently delete the reminder the user set.
+      //
+      // The three tests above drive the reminder the other way, choosing a value
+      // in a fresh dialog. This is the read path, which nothing exercised: what
+      // the select opens on, and what leaves when the user never touches it.
+      const w = dialog({ event: event({ reminderMinutes: minutes }) })
+
+      expect((field(w, 'Reminder').element as HTMLSelectElement).value).toBe(shown)
+
+      await fill(w, 'Title', 'Renamed')
+      await save(w)
+      expect(payload(w, 'update').reminderMinutes).toBe(minutes)
+    }
+  )
 
   it('keeps an alarm it cannot represent instead of deleting it', async () => {
     // An alarm the dialog has no control for - a second one, an absolute
