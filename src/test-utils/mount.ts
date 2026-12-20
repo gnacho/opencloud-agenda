@@ -30,7 +30,10 @@ enableAutoUnmount(afterEach)
 export function mountWithGettext<P extends Record<string, unknown>>(
   component: Component,
   props?: P,
-  options: { language?: string } = {}
+  // `stubs` is for the components the host router provides rather than this
+  // app: a RouterLink has no router to resolve against in a unit test, and
+  // stubbing it is what lets the link's target be asserted at all.
+  options: { language?: string; stubs?: Record<string, Component> } = {}
 ): VueWrapper {
   const gettext = createGettext({
     availableLanguages: { en: 'English', de: 'Deutsch', es: 'Español' },
@@ -48,7 +51,8 @@ export function mountWithGettext<P extends Record<string, unknown>>(
     props,
     attachTo: host,
     global: {
-      plugins: [gettext]
+      plugins: [gettext],
+      stubs: options.stubs ?? {}
     }
   }) as VueWrapper
 }
