@@ -89,9 +89,19 @@ export function applyAttendees(vevent: ICAL.Component, attendees: Attendee[]): v
   const carried = new Map<string, Record<string, string | string[]>>()
   for (const prop of vevent.getAllProperties('attendee')) {
     const email = calendarAddressValue(prop)
+    // Defence in depth, measured as unobservable (#174): the only key an empty
+    // address could produce is "mailto:", and the write side below refuses to
+    // emit a blank address, so nothing can ever ask for it. Broken on its own,
+    // or together with that guard, the suite fails in exactly the same single
+    // place. It stands so a stored property with no address cannot hand its
+    // parameters to anything.
     if (!email) continue
     const extra: Record<string, string | string[]> = {}
     for (const [name, value] of Object.entries(prop.jCal[1] as Record<string, string | string[]>)) {
+      // jCal always hands parameter names back lower-cased, so this cannot be
+      // observed today (#174, measured); it is here because the set it is
+      // compared against is written in lower case and nothing in ical.js
+      // promises that normalisation.
       if (!MODELLED_ATTENDEE_PARAMS.has(name.toLowerCase())) extra[name] = value
     }
     // Keyed by the normalised address, to match what the write side accepts.
