@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
+import { withReportedZone } from '@/test-utils/zone'
 import {
   patchSeriesIcs,
   excludeOccurrenceIcs,
@@ -612,5 +613,88 @@ describe('CalDavClient conditional writes', () => {
     expect(urls).toHaveLength(2)
     expect(urls[0]).toBe('https://cloud.example/caldav/u/trabajo/')
     expect(cal.href).toMatch(/^https:\/\/cloud\.example\/caldav\/u\/trabajo-[a-z0-9]+\/$/)
+  })
+})
+
+describe('a browser that reports UTC as the user zone', () => {
+  // Both writers choose between a TZID parameter and a UTC `Z` suffix with the
+  // same condition, and UTC is the case that has to take the second branch: a
+  // `TZID=UTC` names a time zone definition the file does not carry, and a
+  // VTIMEZONE for UTC is not something to write either. Measured in #143 -
+  // dropping `zone !== 'UTC'` from either writer passed all 1043 tests.
+  const utc = <T>(run: () => T): T => withReportedZone('UTC', run)
+
+  const ALL_DAY = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:x',
+    'BEGIN:VEVENT',
+    'UID:ad',
+    'DTSTAMP:20260101T000000Z',
+    'DTSTART;VALUE=DATE:20260105',
+    'DTEND;VALUE=DATE:20260106',
+    'RRULE:FREQ=WEEKLY;COUNT=4',
+    'SUMMARY:Semana',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    ''
+  ].join('\r\n')
+
+  it('gives an hour to an all-day series without inventing a TZID', () => {
+    // Switching all-day to timed is the edit that rewrites both dates from the
+    // user's zone, which is the only way into that branch of patchSeriesIcs.
+    const out = utc(() =>
+      patchSeriesIcs(ALL_DAY, 'ad', {
+        title: 'Semana',
+        start: new Date('2026-01-05T08:00:00Z'),
+        end: new Date('2026-01-05T09:00:00Z'),
+        allDay: false,
+        rrule: 'FREQ=WEEKLY;COUNT=4'
+      })
+    )
+
+    expect(lines(out, /^DTSTART/)).toEqual(['DTSTART:20260105T080000Z'])
+    expect(lines(out, /^DTEND/)).toEqual(['DTEND:20260105T090000Z'])
+    expect(out).not.toContain('BEGIN:VTIMEZONE')
+  })
+
+  it('still writes a TZID for a zone that is one', () => {
+    // The counterpart, and the reason this is a condition and not a deletion:
+    // the same edit in a real zone has to carry the TZID and the VTIMEZONE that
+    // defines it. Measured in #143 - without this, turning the condition off
+    // entirely passed the suite, since UTC was the only case asserted.
+    const out = patchSeriesIcs(ALL_DAY, 'ad', {
+      title: 'Semana',
+      start: new Date('2026-01-05T08:00:00Z'), // 09:00 Berlin, the test zone
+      end: new Date('2026-01-05T09:00:00Z'),
+      allDay: false,
+      rrule: 'FREQ=WEEKLY;COUNT=4'
+    })
+
+    // Filtered on the parameter: the VTIMEZONE this writes carries DTSTARTs of
+    // its own, which is itself part of the answer being right.
+    expect(lines(out, /^DTSTART;TZID/)).toEqual(['DTSTART;TZID=Europe/Berlin:20260105T090000'])
+    expect(out).toContain('TZID:Europe/Berlin')
+  })
+
+  it('writes an overridden occurrence in the same form', () => {
+    // overrideInstanceIcs goes through the other writer, the absolute one, and
+    // the condition there is a copy of the same rule.
+    const out = utc(() =>
+      overrideInstanceIcs(SERIES, 's1', new Date('2026-01-26T09:00:00Z'), {
+        title: 'Solo esta',
+        start: new Date('2026-01-26T12:00:00Z'),
+        end: new Date('2026-01-26T13:00:00Z'),
+        allDay: false,
+        rrule: 'FREQ=WEEKLY;COUNT=6'
+      })
+    )
+
+    // The master keeps its own Madrid times; only the override is written now,
+    // which is why these are asserted as the last of each kind rather than all.
+    const starts = lines(out, /^DTSTART/)
+    expect(starts[starts.length - 1]).toBe('DTSTART:20260126T120000Z')
+    const ends = lines(out, /^DTEND/)
+    expect(ends[ends.length - 1]).toBe('DTEND:20260126T130000Z')
   })
 })
