@@ -124,6 +124,17 @@ describe('which calendars it offers', () => {
     expect(w.find('.empty-state').text()).toBe('No task calendars')
   })
 
+  it('gives a calendar the server left uncoloured the app default', async () => {
+    // The server only sends a colour if someone set one, and a dot with no
+    // background is no dot at all: the row loses the only thing that tells the
+    // calendars apart at a glance (#176).
+    const w = mountWithGettext(TasksView, undefined)
+    expect(w.findAll('.cal-dot').map((dot) => dot.attributes('style'))).toEqual([
+      'background-color: #3498db;',
+      'background-color: #0082c9;'
+    ])
+  })
+
   it('tells the two kinds of empty apart', async () => {
     const w = mountWithGettext(TasksView, undefined)
     await nextTick()
@@ -176,6 +187,24 @@ describe('the order of the list', () => {
     expect(textsOf(w, '.task-title')).toEqual(['Apple', 'Banana'])
   })
 
+  it('breaks the tie in the language of the list, not in code-point order', async () => {
+    // The fixture above uses plain ASCII names, where localeCompare and a raw
+    // < agree, so the comparison could be swapped for a raw one with nothing
+    // failing (#176). These are names a Spanish or German user has: raw, every
+    // lower-case title sorts after every upper-case one and anything accented
+    // lands at the end of the list.
+    const sameDay = new Date(2026, 2, 1)
+    tasks.value = [
+      aTask({ uid: 'a', title: 'banana', due: sameDay }),
+      aTask({ uid: 'b', title: 'Apple', due: sameDay }),
+      aTask({ uid: 'c', title: 'Ärger', due: sameDay }),
+      aTask({ uid: 'd', title: 'zebra', due: sameDay })
+    ]
+    const w = mountWithGettext(TasksView, undefined)
+    await nextTick()
+    expect(textsOf(w, '.task-title')).toEqual(['Apple', 'Ärger', 'banana', 'zebra'])
+  })
+
   it('hides the tasks of a calendar the user unchecked', async () => {
     tasks.value = [
       aTask({ uid: 'a', title: 'In todos' }),
@@ -207,6 +236,41 @@ describe('what a row shows', () => {
     const w = mountWithGettext(TasksView, undefined)
     await nextTick()
     expect(textsOf(w, '.task-priority')).toEqual(['High', 'Medium', 'Low'])
+  })
+
+  it('puts every RFC priority in the right bucket, edges included', async () => {
+    // The test above uses 1, 5 and 9 - the middle of each bucket, where nothing
+    // is decided. The edges are 4 and 6, and each of the two comparisons can be
+    // moved by one with every test still passing (#176).
+    tasks.value = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((priority, i) =>
+      aTask({ uid: `p${priority}`, title: `t${priority}`, priority, due: new Date(2026, 2, i + 1) })
+    )
+    const w = mountWithGettext(TasksView, undefined)
+    await nextTick()
+    expect(textsOf(w, '.task-priority')).toEqual([
+      'High',
+      'High',
+      'High',
+      'High',
+      'Medium',
+      'Low',
+      'Low',
+      'Low',
+      'Low'
+    ])
+  })
+
+  it('prints the due date with its month and year spelled out', async () => {
+    // A date with no year is a date the user cannot act on once it is more than
+    // a few months away, and a numeric month is ambiguous between the two sides
+    // of the Atlantic (#176).
+    tasks.value = [
+      aTask({ uid: 'a', due: new Date(2026, 2, 9) }),
+      aTask({ uid: 'b', due: new Date(2027, 11, 31) })
+    ]
+    const w = mountWithGettext(TasksView, undefined)
+    await nextTick()
+    expect(textsOf(w, '.task-due')).toEqual(['Mar 9, 2026', 'Dec 31, 2027'])
   })
 
   it('says nothing at all when there is no priority', async () => {
@@ -353,6 +417,35 @@ describe('when a write fails', () => {
     expect(w.find('.failure').text()).toContain('Network down')
   })
 
+  it('shows the message itself, not the stringified error', async () => {
+    // The two assertions above use toContain, and String(new Error('x')) is
+    // "Error: x", which contains "x" - so the branch choosing between
+    // e.message and String(e) was invisible (#176). Anchored at the start, it
+    // is not: what the user reads has to begin with what the server said.
+    calls.toggleTaskCompletion.mockRejectedValue(new Error('412 Precondition Failed'))
+    tasks.value = [aTask()]
+    const w = mountWithGettext(TasksView, undefined)
+    await nextTick()
+    await w.find('.task-list input[type=checkbox]').trigger('change')
+    await nextTick()
+
+    expect(w.find('.failure').text()).toMatch(/^412 Precondition Failed/)
+  })
+
+  it('reports a rejection that is not an Error at all', async () => {
+    // Which is what a thrown string from a library, or a fetch failure in some
+    // browsers, looks like. Collapsed to a fixed word, the user is told
+    // something went wrong and nothing about what (#176).
+    calls.toggleTaskCompletion.mockRejectedValue('Load failed')
+    tasks.value = [aTask()]
+    const w = mountWithGettext(TasksView, undefined)
+    await nextTick()
+    await w.find('.task-list input[type=checkbox]').trigger('change')
+    await nextTick()
+
+    expect(w.find('.failure').text()).toMatch(/^Load failed/)
+  })
+
   it('lets the user dismiss the message', async () => {
     calls.toggleTaskCompletion.mockRejectedValue(new Error('Network down'))
     tasks.value = [aTask()]
@@ -461,6 +554,24 @@ describe('loading', () => {
 
     expect(calls.loadTasks).toHaveBeenCalledTimes(1)
     expect(w.findAll('.calendar-list li').length).toBe(3)
+  })
+
+  it('spins the reload button while either half of the work is running', async () => {
+    // Two independent loads behind one button. Watching only one of them leaves
+    // the other free to stop reporting itself (#176): the collections load on
+    // mount and when the view is opened, the tasks load on every calendar
+    // switch, and both are a reason the list is not what it will be.
+    const w = mountWithGettext(TasksView, undefined)
+    expect(w.find('.btn-reload').classes()).not.toContain('spinning')
+
+    loading.value = true
+    await nextTick()
+    expect(w.find('.btn-reload').classes()).toContain('spinning')
+
+    loading.value = false
+    tasksLoading.value = true
+    await nextTick()
+    expect(w.find('.btn-reload').classes()).toContain('spinning')
   })
 
   it('shows a spinner only while there is nothing to look at yet', async () => {
