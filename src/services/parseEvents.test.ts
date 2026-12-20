@@ -25,6 +25,11 @@ function feed(count: number, rrule: string, dtstart = '19000101T000000Z'): strin
   )
 }
 
+// A rule dense enough to be hopeless and, because of the BY* part, one the
+// arithmetic shortcut cannot count: the tests that have to make a walk happen
+// use this, since a plain FREQ=MINUTELY is now skipped without walking at all.
+const UNWALKABLE = 'FREQ=MINUTELY;BYMONTH=1'
+
 // Expanding a recurrence is the only unbounded work this app does: a malformed
 // or hostile RRULE walks the iterator until the tab dies. Every limit below is
 // therefore load-bearing, and each test pins the actual figure rather than
@@ -35,7 +40,7 @@ describe('the expansion budget', () => {
   it('stops expanding once the shared step budget is spent', () => {
     const budget = newExpansionBudget()
     const started = performance.now()
-    parseEvents(feed(50, 'FREQ=MINUTELY'), href, undefined, budget)
+    parseEvents(feed(50, UNWALKABLE), href, undefined, budget)
 
     expect(budget.steps).toBe(0)
     expect(performance.now() - started).toBeLessThan(5000)
@@ -43,7 +48,7 @@ describe('the expansion budget', () => {
 
   it('shares the budget between calls', () => {
     const budget = { steps: 10, results: 100 }
-    parseEvents(feed(1, 'FREQ=MINUTELY'), href, undefined, budget)
+    parseEvents(feed(1, UNWALKABLE), href, undefined, budget)
 
     expect(budget.steps).toBe(0)
     // One CalDAV fetch parses one object per call, so a budget that reset per
@@ -98,28 +103,87 @@ describe('the expansion budget', () => {
     expect(budget.results).toBe(19_500)
   })
 
-  it('spends at most 50,000 steps on any one series, so the next one still runs', () => {
-    // Two series that never reach the window - FREQ=HOURLY from 2000 - and an
-    // ordinary weekly meeting after them.
+  it('spends at most 50,000 steps on any one series', () => {
     const budget = { steps: 10_000_000, results: 20_000 }
+    const events = parseEvents(feed(1, UNWALKABLE), href, undefined, budget)
+
+    // 50,000 and nothing to show for it, which is the point of the per-event
+    // cap: without it this series alone walks for the rest of the budget.
+    expect(10_000_000 - budget.steps).toBe(50_000)
+    expect(events).toEqual([])
+  })
+})
+
+// A series whose first occurrence inside the window is further away than one
+// event is allowed to walk returns nothing either way: the per-event cap stops
+// it before it arrives. Counting those steps instead of taking them is what
+// stops it spending a budget shared with every other event of the calendar.
+describe('a series that cannot reach the window', () => {
+  /** Steps charged to a generous budget, which is how a walk is observed. */
+  function cost(ics: string) {
+    const budget = { steps: 10_000_000, results: 20_000 }
+    const events = parseEvents(ics, href, undefined, budget)
+    return { spent: 10_000_000 - budget.steps, events }
+  }
+
+  it('does not take the budget of the events after it', () => {
+    // #109, with the default budget and not a generous one: two FREQ=HOURLY
+    // series from 2000 spent all 100,000 shared steps between them, and the
+    // ordinary weekly meeting after them disappeared from the calendar.
+    const budget = newExpansionBudget()
+    const started = performance.now()
     const events = parseEvents(
       calendar(
         vevent('noise1', '20000101T000000Z', 'RRULE:FREQ=HOURLY\r\n'),
         vevent('noise2', '20000101T000000Z', 'RRULE:FREQ=HOURLY\r\n'),
-        vevent('weekly', stamp(daysAgo(7)), 'RRULE:FREQ=WEEKLY\r\n')
+        vevent('standup', stamp(daysAgo(7)), 'RRULE:FREQ=WEEKLY\r\n'),
+        vevent('plain', stamp(daysAgo(3)))
       ),
       href,
       undefined,
       budget
     )
 
-    // 50,000 each and nothing to show for it, which is the point of the
-    // per-event cap: without it the first series alone walks forever.
-    expect(10_000_000 - budget.steps).toBeGreaterThanOrEqual(100_000)
-    expect(10_000_000 - budget.steps).toBeLessThan(101_000)
-    // And the meeting survives - with the default 100,000 shared budget it does
-    // not, which is #109 and is deliberately not asserted here.
-    expect([...new Set(events.map((e) => e.title))]).toEqual(['weekly'])
+    expect([...new Set(events.map((e) => e.title))].sort()).toEqual(['plain', 'standup'])
+    // The two hopeless series cost nothing at all now, where they used to cost
+    // everything: 531 ms and the whole budget, measured.
+    expect(budget.steps).toBeGreaterThan(99_000)
+    expect(performance.now() - started).toBeLessThan(200)
+  })
+
+  it('counts the steps instead of walking them', () => {
+    expect(cost(calendar(vevent('h', '20000101T000000Z', 'RRULE:FREQ=HOURLY\r\n')))).toEqual({
+      spent: 0,
+      events: []
+    })
+  })
+
+  it('reads INTERVAL, so a sparse series is not mistaken for a dense one', () => {
+    // Hourly every 24 hours is one a day: around 9,500 steps to reach the
+    // window, well inside the cap, and the series does arrive. Ignoring
+    // INTERVAL makes that 227,000 and deletes the event from the calendar.
+    const out = cost(calendar(vevent('d', '20000101T000000Z', 'RRULE:FREQ=HOURLY;INTERVAL=24\r\n')))
+
+    expect(out.events).toHaveLength(500)
+    expect(out.spent).toBeGreaterThan(9000)
+  })
+
+  it('walks a series carrying dates the rule knows nothing about', () => {
+    // An RDATE or a second RRULE puts occurrences in the series that the
+    // arithmetic cannot see, so the shortcut has to stand down - skipping on
+    // the strength of one rule would throw away dates listed by hand.
+    const rdate = stamp(daysAgo(2))
+
+    for (const extra of [
+      `RRULE:FREQ=HOURLY\r\nRDATE:${rdate}\r\n`,
+      'RRULE:FREQ=HOURLY\r\nRRULE:FREQ=WEEKLY\r\n'
+    ]) {
+      // Walked, not skipped: the steps were actually taken.
+      expect(cost(calendar(vevent('mixed', '20000101T000000Z', extra))).spent).toBe(50_000)
+    }
+    // The RDATE is still lost, because the walk spends its cap on the rule
+    // before reaching 2026 - measured on main as well, so this fix neither
+    // causes nor cures it.
   })
 })
 

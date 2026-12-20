@@ -28,6 +28,48 @@ const EXPAND_YEARS = 2
 const MAX_STEPS_PER_EVENT = 50_000
 const MAX_OCCURRENCES_PER_EVENT = 500
 
+// The longest a single step of each frequency can be, rounded up where the
+// period is not fixed: a day across a DST change is 25 hours and a month can be
+// 31 days. Rounding up keeps the count below a lower bound on the steps a walk
+// would really take, so the shortcut can only ever skip a series that truly
+// cannot arrive.
+const LONGEST_STEP_SECONDS: Record<string, number> = {
+  SECONDLY: 1,
+  MINUTELY: 60,
+  HOURLY: 3600,
+  DAILY: 25 * 3600,
+  WEEKLY: 7 * 25 * 3600,
+  MONTHLY: 31 * 24 * 3600,
+  YEARLY: 366 * 24 * 3600
+}
+
+/**
+ * How many steps the iterator must take before it first reaches `from`, when
+ * that can be counted instead of walked, and `null` when it cannot.
+ *
+ * Only a plain FREQ/INTERVAL rule can be counted: with no BY* parts it repeats
+ * on a fixed period, so the answer is arithmetic. A BY* part adds or removes
+ * occurrences within each period, and an RDATE or a second RRULE puts dates in
+ * the series that have nothing to do with the rule, so those are walked.
+ */
+function stepsBefore(vevent: ICAL.Component, from: ICAL.Time): number | null {
+  const rrules = vevent.getAllProperties('rrule')
+  if (rrules.length !== 1 || vevent.getAllProperties('rdate').length > 0) return null
+
+  const rule: any = rrules[0].getFirstValue()
+  if (!rule?.freq || (rule.parts && Object.keys(rule.parts).length > 0)) return null
+
+  const seconds = LONGEST_STEP_SECONDS[rule.freq]
+  if (!seconds) return null
+
+  const dtstart = vevent.getFirstPropertyValue('dtstart')
+  if (!(dtstart instanceof ICAL.Time)) return null
+
+  const gap = from.toUnixTime() - dtstart.toUnixTime()
+  if (gap <= 0) return 0
+  return Math.floor(gap / (seconds * Math.max(1, rule.interval || 1)))
+}
+
 export interface ExpansionBudget {
   steps: number // recurrence iterator steps left
   results: number // events/occurrences left to return
@@ -77,6 +119,16 @@ export function parseEvents(
           new Date(now + EXPAND_YEARS * 365 * 24 * 3600 * 1000),
           true
         )
+        // A series whose first occurrence inside the window is further away than
+        // one event is allowed to walk produces nothing either way - the cap
+        // stops it before it arrives. Counting those steps instead of taking
+        // them is what keeps it from spending a budget that is shared with
+        // every other event of the calendar: two FREQ=HOURLY events from 2000
+        // used to spend all 100,000 shared steps and the ordinary weekly
+        // meeting after them vanished from the view (#109).
+        const skipped = stepsBefore(vevent, rangeStart)
+        if (skipped !== null && skipped > MAX_STEPS_PER_EVENT) continue
+
         const rruleStr = vevent.getFirstProperty('rrule')?.getFirstValue()?.toString() ?? undefined
         const reminder = readReminder(vevent)
         const iterator = ev.iterator()
