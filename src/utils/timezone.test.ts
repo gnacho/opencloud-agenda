@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import ICAL from 'ical.js'
+import { withReportedZone } from '@/test-utils/zone'
 import {
   userTimeZone,
   zoneOffsetMs,
@@ -55,20 +56,6 @@ describe('userTimeZone', () => {
    * underneath it builds a formatter with an explicit zone and has to keep
    * working for the answer to mean anything.
    */
-  function withReportedZone<T>(timeZone: unknown, run: () => T): T {
-    const real = Intl.DateTimeFormat as unknown as new (...args: unknown[]) => unknown
-    const fake = function (this: unknown, ...args: unknown[]) {
-      if (args.length === 0) return { resolvedOptions: () => ({ timeZone }) }
-      return new real(...args)
-    }
-    vi.stubGlobal('Intl', { ...Intl, DateTimeFormat: fake })
-    try {
-      return run()
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  }
-
   it('falls back to UTC when the environment reports no zone at all', () => {
     // Measured in #137: this is the one case the check below the guard does not
     // also catch, because `{ timeZone: undefined }` is a valid formatter - it
