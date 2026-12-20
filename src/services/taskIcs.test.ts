@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import ICAL from 'ical.js'
 import { parseTasks, buildTaskIcs, mergeTaskIcs, type CalendarTask } from './caldav'
 
@@ -311,7 +311,15 @@ describe('mergeTaskIcs', () => {
   })
 
   it('falls back to a fresh object when the stored body cannot be parsed', () => {
-    expect(mergeTaskIcs('not an icalendar body', baseTask())).toBe(buildTaskIcs(baseTask()))
+    // Same race as its VEVENT twin in mergeIcs.test.ts: both sides stamp
+    // DTSTAMP from the clock at second resolution, so the comparison held only
+    // while the two calls landed inside one second (#164).
+    vi.useFakeTimers()
+    try {
+      expect(mergeTaskIcs('not an icalendar body', baseTask())).toBe(buildTaskIcs(baseTask()))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
