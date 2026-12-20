@@ -99,6 +99,10 @@ function revokeAndRemove(key: string, bearer: string) {
   if (stored && Date.now() < stored.expiresAt) revokeToken(stored.token, bearer)
 }
 
+// One watch per tab. Breaking this guard changes nothing that can be observed,
+// because the revocation is idempotent: the first watcher removes the entry and
+// every later one reads nothing and sends no DELETE (#172). It stands so that a
+// second app setup does not leave a second closure holding a bearer token.
 let logoutWatchRegistered = false
 
 // Called once from the app setup, so it also covers a logout that happens
@@ -124,6 +128,10 @@ export function registerTokenRevocationOnLogout() {
       } catch {
         // storage unavailable
       }
+      // Hygiene rather than behaviour: the watch only fires on a change, so it
+      // cannot see a second falsy token, and a later login overwrites this
+      // anyway. It is here so a logged-out tab is not left holding a bearer
+      // token in a closure (#172, measured as unobservable).
       lastBearer = ''
     }
   )
