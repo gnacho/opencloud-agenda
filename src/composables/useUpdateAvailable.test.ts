@@ -25,7 +25,7 @@ import {
  * people learn to ignore.
  */
 
-const MANIFEST = 'https://host.test/assets/apps/agenda/manifest.json'
+const MANIFEST = 'https://host.test/assets/apps/calendar/manifest.json'
 
 function manifest(body: unknown, ok = true) {
   return vi.fn(() =>
