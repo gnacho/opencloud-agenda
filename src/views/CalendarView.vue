@@ -379,12 +379,23 @@ const sharingSubscription = ref<IcsSubscription | null>(null)
 // --- calendar rename state ---
 const renamingHref = ref<string | null>(null)
 const renameValue = ref('')
-const renameInputRef = ref<HTMLInputElement | null>(null)
+// A template ref declared inside a v-for is filled with an ARRAY, even though
+// the v-if on this input means only one can exist at a time. Annotating it as a
+// single element was a claim TypeScript never checks against the template, and
+// the `?.` below looked like a guard while the array sailed straight through it:
+// `.select` is undefined on an array, so every rename threw a TypeError and the
+// name was never selected (#82).
+const renameInputRef = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
+
+function renameInput(): HTMLInputElement | null {
+  const held = renameInputRef.value
+  return Array.isArray(held) ? (held[0] ?? null) : held
+}
 
 function startRename(cal: { href: string; displayName: string }) {
   renamingHref.value = cal.href
   renameValue.value = cal.displayName
-  nextTick(() => renameInputRef.value?.select())
+  nextTick(() => renameInput()?.select())
 }
 
 async function commitRename(href: string) {
