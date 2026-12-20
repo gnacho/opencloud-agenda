@@ -1,0 +1,994 @@
+// @vitest-environment happy-dom
+//
+// Issue #77: CalendarView.vue is 1,644 lines and had no test at all, which is
+// why #50 was narrowed to caldav.ts rather than carried out here. Splitting a
+// file with no net is rewriting it blind, so the net comes first and the split
+// comes second - and the proof the split was faithful is that not one line of
+// this file has to change for it.
+//
+// Everything is driven through the contract the view really has with
+// FullCalendar: the `options` object it passes down. The stub captures it, and
+// the tests call `select`, `eventClick`, `eventDidMount`, `eventDrop` and the
+// rest the way FullCalendar would. That is deliberately not a unit test of
+// private functions - those are what the split is going to move, and a test
+// bound to them would have to be rewritten by the very commit it is meant to
+// police.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { defineComponent, h, ref, computed, nextTick } from 'vue'
+import type { CalendarEvent } from '@/services/caldav'
+
+// --- the seam: whatever the view hands to FullCalendar ----------------------
+
+type Options = Record<string, any>
+
+// vi.mock is hoisted above everything, so the holder the stub writes into has
+// to be hoisted with it.
+const seam = vi.hoisted(() => ({ captured: null as { options: Options } | null }))
+
+vi.mock('@fullcalendar/vue3', () => ({
+  default: defineComponent({
+    name: 'FullCalendarStub',
+    props: { options: { type: Object, required: true } },
+    setup(props) {
+      seam.captured = props as unknown as { options: Options }
+      return () => h('div', { class: 'fc-stub' })
+    }
+  })
+}))
+
+/** The options as they stand now: a computed, so it is re-read every time. */
+const fc = (): Options => {
+  if (!seam.captured) throw new Error('FullCalendar was never mounted')
+  return seam.captured.options
+}
+
+// --- the host application ---------------------------------------------------
+
+const shownErrors: unknown[] = []
+vi.mock('@opencloud-eu/web-pkg', () => ({
+  useMessages: () => ({ showErrorMessage: (m: unknown) => shownErrors.push(m) }),
+  useAuthStore: () => ({ accessToken: 'token' }),
+  useUserStore: () => ({ user: { id: 'p1', onPremisesSamAccountName: 'alice' } }),
+  useConfigStore: () => ({ serverUrl: 'https://cloud.example' })
+}))
+
+vi.mock('@/composables/useAuth', () => ({
+  useAuth: () => ({
+    userId: computed(() => 'p1'),
+    accessToken: computed(() => 'token'),
+    authUsername: computed(() => 'alice'),
+    serverUrl: computed(() => 'https://cloud.example')
+  })
+}))
+
+// --- the calendars and events the view is given -----------------------------
+
+const PERSONAL = 'https://cloud.example/dav/calendars/alice/personal/'
+const WORK = 'https://cloud.example/dav/calendars/alice/work/'
+
+function anEvent(over: Partial<CalendarEvent> = {}): CalendarEvent {
+  return {
+    uid: 'evt-1',
+    title: 'Standup',
+    start: new Date(2026, 2, 2, 9, 0),
+    end: new Date(2026, 2, 2, 9, 30),
+    allDay: false,
+    calendarHref: `${PERSONAL}evt-1.ics`,
+    ...over
+  }
+}
+
+// Shared state the mocked composables hand back, reset per test.
+const calendars = ref<any[]>([])
+const events = ref<CalendarEvent[]>([])
+const hiddenCalendars = ref<Set<string>>(new Set())
+const activeCalendarHref = ref<string | null>(PERSONAL)
+const subscriptionEvents = ref<any[]>([])
+const loading = ref<boolean>(false)
+
+const calls = {
+  updateEvent: vi.fn(),
+  createEvent: vi.fn(),
+  deleteEvent: vi.fn(),
+  loadEvents: vi.fn(),
+  loadCalendars: vi.fn(),
+  invalidateEvents: vi.fn(),
+  importIcs: vi.fn(),
+  exportIcs: vi.fn(),
+  moveSeries: vi.fn(),
+  updateSeriesFrom: vi.fn(),
+  updateInstance: vi.fn(),
+  deleteOccurrence: vi.fn(),
+  deleteSeriesFrom: vi.fn(),
+  createCalendar: vi.fn(),
+  renameCalendar: vi.fn(),
+  setCalendarColor: vi.fn(),
+  deleteCalendar: vi.fn(),
+  searchEvents: vi.fn(),
+  toggleCalendar: vi.fn()
+}
+
+vi.mock('@/composables/useCalendar', () => ({
+  useCalendar: () => ({
+    loading,
+    error: ref<string | null>(null),
+    calendars,
+    events,
+    activeCalendarHref,
+    hiddenCalendars,
+    ...calls
+  })
+}))
+
+vi.mock('@/composables/useSubscriptions', () => ({
+  useSubscriptions: () => ({
+    subscriptions: ref<unknown[]>([]),
+    subscriptionEvents,
+    subscriptionErrors: ref<Map<string, string>>(new Map()),
+    fetchingSubscriptions: ref<Set<string>>(new Set()),
+    addSubscription: vi.fn(),
+    removeSubscription: vi.fn(),
+    toggleSubscription: vi.fn(),
+    fetchAll: vi.fn()
+  })
+}))
+
+import { mountWithGettext } from '../test-utils/mount'
+import CalendarView from './CalendarView.vue'
+
+function mountView() {
+  return mountWithGettext(CalendarView, undefined)
+}
+
+beforeEach(() => {
+  seam.captured = null
+  shownErrors.length = 0
+  Object.values(calls).forEach((fn) => fn.mockReset())
+  calendars.value = [
+    { href: PERSONAL, displayName: 'Personal', color: '#3498db', supportsEvents: true },
+    { href: WORK, displayName: 'Work', color: '#e67e22', supportsEvents: true }
+  ]
+  events.value = []
+  subscriptionEvents.value = []
+  hiddenCalendars.value = new Set()
+  activeCalendarHref.value = PERSONAL
+  loading.value = false
+})
+
+afterEach(() => {
+  document.querySelectorAll('.agenda-event-tooltip').forEach((el) => el.remove())
+})
+
+// --- what reaches the grid --------------------------------------------------
+
+describe('the events handed to FullCalendar', () => {
+  it('colours an event by its calendar, not by a colour left in the .ics', async () => {
+    // A per-event COLOR is not a feature this app offers, and a stale one
+    // written by an earlier version must not override the calendar the event
+    // now lives in.
+    events.value = [anEvent({ color: '#ff0000' })]
+    mountView()
+    await nextTick()
+    expect(fc().events[0].backgroundColor).toBe('#3498db')
+    expect(fc().events[0].extendedProps.readonly).toBe(false)
+  })
+
+  it('takes the colour of the calendar the event is in, not of the active one', async () => {
+    events.value = [anEvent({ calendarHref: `${WORK}evt-1.ics` })]
+    mountView()
+    await nextTick()
+    expect(fc().events[0].backgroundColor).toBe('#e67e22')
+  })
+
+  it('leaves out the events of a hidden calendar', async () => {
+    events.value = [anEvent(), anEvent({ uid: 'evt-2', calendarHref: `${WORK}evt-2.ics` })]
+    hiddenCalendars.value = new Set([WORK])
+    mountView()
+    await nextTick()
+    expect(fc().events.map((e: any) => e.id)).toEqual(['evt-1'])
+  })
+
+  it('keeps an event whose calendar is not in the list', async () => {
+    // A collection the listing did not return is not a reason to hide what was
+    // already fetched from it.
+    events.value = [
+      anEvent({ calendarHref: 'https://cloud.example/dav/calendars/alice/gone/x.ics' })
+    ]
+    mountView()
+    await nextTick()
+    expect(fc().events).toHaveLength(1)
+  })
+
+  it('marks feed events read-only and not editable', async () => {
+    subscriptionEvents.value = [
+      {
+        uid: 'feed-1',
+        title: 'Public holiday',
+        start: new Date(),
+        end: new Date(),
+        allDay: true,
+        color: '#8e44ad'
+      }
+    ]
+    mountView()
+    await nextTick()
+    const [feed] = fc().events
+    expect([feed.editable, feed.extendedProps.readonly, feed.backgroundColor]).toEqual([
+      false,
+      true,
+      '#8e44ad'
+    ])
+  })
+
+  it('gives a near-white calendar a visible border instead of its own colour', async () => {
+    calendars.value = [
+      { href: PERSONAL, displayName: 'Pale', color: '#ffffff', supportsEvents: true }
+    ]
+    events.value = [anEvent()]
+    mountView()
+    await nextTick()
+    const [ev] = fc().events
+    expect(ev.backgroundColor).toBe('#ffffff')
+    expect(ev.borderColor).not.toBe('#ffffff')
+    expect(ev.textColor).toBe('#000000')
+  })
+
+  it('marks a recurring event with a class an isolated one does not get', async () => {
+    const single = { event: { extendedProps: { event: anEvent() } } }
+    const series = { event: { extendedProps: { event: anEvent({ seriesUid: 's-1' }) } } }
+    const byRule = { event: { extendedProps: { event: anEvent({ rrule: 'FREQ=WEEKLY' }) } } }
+    mountView()
+    await nextTick()
+    expect(fc().eventClassNames(single as any)).toEqual([])
+    expect(fc().eventClassNames(series as any)).toEqual(['fc-event-recurring'])
+    expect(fc().eventClassNames(byRule as any)).toEqual(['fc-event-recurring'])
+  })
+})
+
+// --- clicking and selecting -------------------------------------------------
+
+describe('opening the dialog from the grid', () => {
+  it('shifts an all-day selection back a day, because FullCalendar ends exclusive', async () => {
+    mountView()
+    await nextTick()
+    fc().select({
+      start: new Date(2026, 2, 2),
+      end: new Date(2026, 2, 5),
+      allDay: true
+    } as any)
+    await nextTick()
+    // The dialog shows the last day the user dragged over, the 4th, rather than
+    // the exclusive end FullCalendar reports.
+    const dialog = document.querySelector('input[type="date"]') as HTMLInputElement | null
+    expect(dialog).not.toBeNull()
+    const dates = [...document.querySelectorAll('input[type="date"]')].map(
+      (el) => (el as HTMLInputElement).value
+    )
+    expect(dates).toEqual(['2026-03-02', '2026-03-04'])
+  })
+
+  it('keeps a timed selection exactly as dragged', async () => {
+    mountView()
+    await nextTick()
+    fc().select({
+      start: new Date(2026, 2, 2, 10, 0),
+      end: new Date(2026, 2, 2, 11, 0),
+      allDay: false
+    } as any)
+    await nextTick()
+    const times = [...document.querySelectorAll('input[type="datetime-local"]')].map(
+      (el) => (el as HTMLInputElement).value
+    )
+    expect(times).toEqual(['2026-03-02T10:00', '2026-03-02T11:00'])
+  })
+
+  it('does not open anything for a read-only feed event', async () => {
+    mountView()
+    await nextTick()
+    fc().eventClick({ event: { extendedProps: { readonly: true, event: anEvent() } } } as any)
+    await nextTick()
+    expect(document.querySelectorAll('input[type="date"]')).toHaveLength(0)
+  })
+
+  it('opens an editable event with its own title', async () => {
+    mountView()
+    await nextTick()
+    fc().eventClick({
+      event: { extendedProps: { readonly: false, event: anEvent({ title: 'Retro' }) } }
+    } as any)
+    await nextTick()
+    const titles = [...document.querySelectorAll('input[type="text"]')].map(
+      (el) => (el as HTMLInputElement).value
+    )
+    expect(titles).toContain('Retro')
+  })
+})
+
+// --- the window the grid asks for -------------------------------------------
+
+describe('fetching for the visible range', () => {
+  it('loads the range FullCalendar reports', async () => {
+    mountView()
+    await nextTick()
+    const start = new Date(2026, 1, 23)
+    const end = new Date(2026, 3, 6)
+    fc().datesSet({ start, end } as any)
+    expect(calls.loadEvents).toHaveBeenCalledWith(start, end)
+  })
+
+  it('refreshing discards the cache and re-reads the same range', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    const start = new Date(2026, 1, 23)
+    const end = new Date(2026, 3, 6)
+    fc().datesSet({ start, end } as any)
+    calls.loadEvents.mockClear()
+
+    const refresh = wrapper
+      .findAll('button')
+      .find((b) => (b.attributes('title') ?? '').toLowerCase().includes('refresh'))
+    expect(refresh, 'the toolbar has a refresh button').toBeTruthy()
+    await refresh!.trigger('click')
+    await nextTick()
+
+    // Invalidating is the point: the button is the way out when the server's
+    // ctag did not move, so trusting the cache would make it do nothing.
+    expect(calls.invalidateEvents).toHaveBeenCalled()
+    expect(calls.loadCalendars).toHaveBeenCalled()
+    expect(calls.loadEvents).toHaveBeenCalledWith(start, end)
+  })
+})
+
+// --- what an event element becomes once mounted -----------------------------
+
+/** Mounts one event the way FullCalendar does, and hands back its element. */
+function mountEvent(ev: CalendarEvent): HTMLElement {
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  fc().eventDidMount({ el, event: { extendedProps: { event: ev } } } as any)
+  return el
+}
+
+const tooltip = () => document.querySelector('.agenda-event-tooltip') as HTMLElement | null
+
+describe('an event element, once FullCalendar has mounted it', () => {
+  it('says which calendar it belongs to in words, not only in colour', async () => {
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent({ location: 'Room 2', calendarHref: `${WORK}evt-1.ics` }))
+    const label = el.getAttribute('aria-label') ?? ''
+    expect(label).toContain('Standup')
+    expect(label).toContain('Room 2')
+    // The part colour alone used to carry: unreadable to a screen reader, and
+    // not much use to anyone who cannot tell two palette entries apart.
+    expect(label).toContain('Work')
+  })
+
+  it('leaves out the parts an event does not have', async () => {
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent({ title: 'Solo' }))
+    expect(el.getAttribute('aria-label')).not.toMatch(/,\s*,/)
+  })
+
+  it('makes a read-only feed event focusable, since nothing else would', async () => {
+    mountView()
+    await nextTick()
+    // FullCalendar only gives a tabindex to an event it considers clickable, so
+    // a feed event would be unreachable by keyboard and its tooltip is the only
+    // way to read a truncated title in month view.
+    const el = mountEvent(anEvent())
+    expect(el.getAttribute('tabindex')).toBe('0')
+    expect(el.getAttribute('aria-describedby')).toBe('agenda-event-tooltip')
+  })
+
+  it('does not overwrite a tabindex FullCalendar already set', async () => {
+    mountView()
+    await nextTick()
+    const el = document.createElement('div')
+    el.setAttribute('tabindex', '-1')
+    document.body.appendChild(el)
+    fc().eventDidMount({ el, event: { extendedProps: { event: anEvent() } } } as any)
+    expect(el.getAttribute('tabindex')).toBe('-1')
+  })
+
+  it('does nothing at all for an element carrying no event', async () => {
+    mountView()
+    await nextTick()
+    const el = document.createElement('div')
+    fc().eventDidMount({ el, event: { extendedProps: {} } } as any)
+    expect(el.getAttribute('aria-label')).toBeNull()
+  })
+})
+
+// --- the tooltip ------------------------------------------------------------
+
+describe('the hover tooltip', () => {
+  it('appears on hover with the full entry and goes away on leave', async () => {
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent({ location: 'Room 2', description: 'Bring the laptop' }))
+    el.dispatchEvent(new MouseEvent('mouseenter', { clientX: 10, clientY: 10 }))
+
+    const tip = tooltip()
+    expect(tip).not.toBeNull()
+    expect(tip!.hidden).toBe(false)
+    expect(tip!.textContent).toContain('Standup')
+    expect(tip!.textContent).toContain('Room 2')
+    expect(tip!.textContent).toContain('Bring the laptop')
+
+    el.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(tip!.hidden).toBe(true)
+  })
+
+  it('answers the keyboard too, which the mouse listeners left out', async () => {
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent())
+    el.dispatchEvent(new FocusEvent('focus'))
+    expect(tooltip()!.hidden).toBe(false)
+    el.dispatchEvent(new FocusEvent('blur'))
+    expect(tooltip()!.hidden).toBe(true)
+  })
+
+  it('never renders feed content as markup', async () => {
+    // Subscription feeds are third-party text. The tooltip is built with
+    // textContent for that reason, and this is the assertion that says so.
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent({ description: '<img src=x onerror=alert(1)>' }))
+    el.dispatchEvent(new MouseEvent('mouseenter'))
+    const tip = tooltip()!
+    expect(tip.querySelector('img')).toBeNull()
+    expect(tip.textContent).toContain('<img src=x onerror=alert(1)>')
+  })
+
+  it('cuts a very long description instead of filling the screen', async () => {
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent({ description: 'x'.repeat(900) }))
+    el.dispatchEvent(new MouseEvent('mouseenter'))
+    const desc = tooltip()!.querySelector('.tt-desc')!.textContent ?? ''
+    expect(desc).toHaveLength(401)
+    expect(desc.endsWith('…')).toBe(true)
+  })
+
+  it('leaves a description at the limit untouched', async () => {
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent({ description: 'x'.repeat(400) }))
+    el.dispatchEvent(new MouseEvent('mouseenter'))
+    expect(tooltip()!.querySelector('.tt-desc')!.textContent).toHaveLength(400)
+  })
+
+  it('is one shared element, not one per event', async () => {
+    mountView()
+    await nextTick()
+    mountEvent(anEvent()).dispatchEvent(new MouseEvent('mouseenter'))
+    mountEvent(anEvent({ uid: 'evt-2' })).dispatchEvent(new MouseEvent('mouseenter'))
+    // Shared because every event points at it by the same aria-describedby id,
+    // and an id has to be unique in the document.
+    expect(document.querySelectorAll('.agenda-event-tooltip')).toHaveLength(1)
+  })
+
+  it('keeps itself inside the viewport instead of hanging off the edge', async () => {
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent())
+    // A tooltip with a measurable box, so the flip has something to flip.
+    el.dispatchEvent(new MouseEvent('mouseenter', { clientX: 10, clientY: 10 }))
+    const tip = tooltip()!
+    vi.spyOn(tip, 'getBoundingClientRect').mockReturnValue({ width: 300, height: 200 } as DOMRect)
+
+    el.dispatchEvent(new MouseEvent('mousemove', { clientX: window.innerWidth - 5, clientY: 10 }))
+    expect(parseInt(tip.style.left, 10)).toBeLessThan(window.innerWidth - 300)
+    expect(parseInt(tip.style.left, 10)).toBeGreaterThanOrEqual(12)
+
+    el.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 1 }))
+    // Never flush against the edge, on either side.
+    expect(parseInt(tip.style.left, 10)).toBeGreaterThanOrEqual(12)
+    expect(parseInt(tip.style.top, 10)).toBeGreaterThanOrEqual(12)
+  })
+
+  it('stays on screen even when it is wider than the window', async () => {
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent())
+    el.dispatchEvent(new MouseEvent('mouseenter', { clientX: 10, clientY: 10 }))
+    const tip = tooltip()!
+    // Flipping a box bigger than the viewport puts its left edge off-screen,
+    // which is the case the lower bound exists for: a tooltip nobody can read
+    // is the same as no tooltip.
+    vi.spyOn(tip, 'getBoundingClientRect').mockReturnValue({
+      width: window.innerWidth + 400,
+      height: window.innerHeight + 400
+    } as DOMRect)
+
+    el.dispatchEvent(
+      new MouseEvent('mousemove', {
+        clientX: window.innerWidth - 5,
+        clientY: window.innerHeight - 5
+      })
+    )
+    expect(parseInt(tip.style.left, 10)).toBe(12)
+    expect(parseInt(tip.style.top, 10)).toBe(12)
+  })
+
+  it('gets out of the way when the grid scrolls', async () => {
+    mountView()
+    await nextTick()
+    mountEvent(anEvent()).dispatchEvent(new MouseEvent('mouseenter'))
+    expect(tooltip()!.hidden).toBe(false)
+    // Captured on window, so a scroll in any of FullCalendar's inner containers
+    // counts - otherwise the tooltip floats over unrelated content.
+    document.body.dispatchEvent(new Event('scroll', { bubbles: false }))
+    expect(tooltip()!.hidden).toBe(true)
+  })
+
+  it('is taken down with the view, listener and all', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    mountEvent(anEvent()).dispatchEvent(new MouseEvent('mouseenter'))
+    expect(tooltip()).not.toBeNull()
+    wrapper.unmount()
+    expect(tooltip()).toBeNull()
+  })
+})
+
+// --- dragging and resizing --------------------------------------------------
+
+/** The argument FullCalendar passes after a drag or a resize. */
+function dropArg(ev: CalendarEvent, start: Date, end: Date | null, allDay = false) {
+  const revert = vi.fn()
+  return {
+    arg: { event: { start, end, allDay, extendedProps: { event: ev } }, revert } as any,
+    revert
+  }
+}
+
+describe('dragging an event', () => {
+  it('writes the new times straight away when it is not part of a series', async () => {
+    mountView()
+    await nextTick()
+    const ev = anEvent()
+    const { arg } = dropArg(ev, new Date(2026, 2, 3, 11, 0), new Date(2026, 2, 3, 11, 30))
+    await fc().eventDrop(arg)
+    expect(calls.updateEvent).toHaveBeenCalledTimes(1)
+    const written = calls.updateEvent.mock.calls[0][0] as CalendarEvent
+    expect([written.uid, written.start, written.end]).toEqual([
+      'evt-1',
+      new Date(2026, 2, 3, 11, 0),
+      new Date(2026, 2, 3, 11, 30)
+    ])
+  })
+
+  it('gives a dragged all-day event an hour when FullCalendar reports no end', async () => {
+    mountView()
+    await nextTick()
+    const { arg } = dropArg(anEvent(), new Date(2026, 2, 3, 11, 0), null)
+    await fc().eventDrop(arg)
+    const written = calls.updateEvent.mock.calls[0][0] as CalendarEvent
+    expect(written.end.getTime() - written.start.getTime()).toBe(3600 * 1000)
+  })
+
+  it('puts the event back and says why when the server refuses', async () => {
+    calls.updateEvent.mockRejectedValueOnce(new Error('Precondition Failed'))
+    const wrapper = mountView()
+    await nextTick()
+    const { arg, revert } = dropArg(
+      anEvent(),
+      new Date(2026, 2, 3, 11, 0),
+      new Date(2026, 2, 3, 12, 0)
+    )
+    await fc().eventDrop(arg)
+    await nextTick()
+    // Reverting is the whole point: the grid must not keep showing a time the
+    // server did not accept.
+    expect(revert).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Precondition Failed')
+  })
+
+  it('asks which events to move when the one dragged belongs to a series', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    const { arg, revert } = dropArg(
+      anEvent({ seriesUid: 'series-1' }),
+      new Date(2026, 2, 3, 11, 0),
+      new Date(2026, 2, 3, 11, 30)
+    )
+    await fc().eventDrop(arg)
+    await nextTick()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    // Nothing is written until the question is answered, and nothing is
+    // reverted either - the event stays where it was dropped meanwhile.
+    expect(calls.updateInstance).not.toHaveBeenCalled()
+    expect(calls.updateSeriesFrom).not.toHaveBeenCalled()
+    expect(calls.moveSeries).not.toHaveBeenCalled()
+    expect(revert).not.toHaveBeenCalled()
+  })
+
+  it('resizing a series asks the same question', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    const { arg } = dropArg(
+      anEvent({ seriesUid: 'series-1' }),
+      new Date(2026, 2, 2, 9, 0),
+      new Date(2026, 2, 2, 10, 30)
+    )
+    await fc().eventResize(arg)
+    await nextTick()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+  })
+
+  it('resizing a single event writes the new end', async () => {
+    mountView()
+    await nextTick()
+    const { arg } = dropArg(anEvent(), new Date(2026, 2, 2, 9, 0), new Date(2026, 2, 2, 10, 30))
+    await fc().eventResize(arg)
+    const written = calls.updateEvent.mock.calls[0][0] as CalendarEvent
+    expect(written.end).toEqual(new Date(2026, 2, 2, 10, 30))
+  })
+})
+
+// --- answering the scope question -------------------------------------------
+
+/** Picks one of the three scopes in the dialog and presses the confirm button. */
+async function answerScope(wrapper: any, index: number) {
+  const radios = wrapper.findAll('[role="dialog"] input[type="radio"]')
+  await radios[index].setValue()
+  const buttons = wrapper.findAll('[role="dialog"] button')
+  await buttons[buttons.length - 1].trigger('click')
+  await nextTick()
+  await nextTick()
+}
+
+describe('the scope of a move', () => {
+  async function dragASeries() {
+    const wrapper = mountView()
+    await nextTick()
+    const { arg, revert } = dropArg(
+      anEvent({ seriesUid: 'series-1', start: new Date(2026, 2, 2, 9, 0) }),
+      new Date(2026, 2, 3, 11, 0),
+      new Date(2026, 2, 3, 11, 30)
+    )
+    await fc().eventDrop(arg)
+    await nextTick()
+    return { wrapper, revert }
+  }
+
+  it('offers exactly this event, this and following, and all of them', async () => {
+    const { wrapper } = await dragASeries()
+    const labels = wrapper
+      .findAll('[role="dialog"] .scope-option strong')
+      .map((el: any) => el.text())
+    expect(labels).toEqual(['This event', 'This and following events', 'All events'])
+  })
+
+  it('"this event" touches the occurrence only', async () => {
+    const { wrapper } = await dragASeries()
+    await answerScope(wrapper, 0)
+    expect(calls.updateInstance).toHaveBeenCalledTimes(1)
+    expect(calls.updateSeriesFrom).not.toHaveBeenCalled()
+    expect(calls.moveSeries).not.toHaveBeenCalled()
+  })
+
+  it('"this and following" splits the series', async () => {
+    const { wrapper } = await dragASeries()
+    await answerScope(wrapper, 1)
+    expect(calls.updateSeriesFrom).toHaveBeenCalledTimes(1)
+    expect(calls.updateInstance).not.toHaveBeenCalled()
+  })
+
+  it('"all events" moves the series by the offset, so it needs the original start', async () => {
+    const { wrapper } = await dragASeries()
+    await answerScope(wrapper, 2)
+    expect(calls.moveSeries).toHaveBeenCalledTimes(1)
+    const [moved, originalStart] = calls.moveSeries.mock.calls[0]
+    expect((moved as CalendarEvent).start).toEqual(new Date(2026, 2, 3, 11, 0))
+    expect(originalStart).toEqual(new Date(2026, 2, 2, 9, 0))
+  })
+
+  it('re-reads from the server afterwards instead of guessing', async () => {
+    const { wrapper } = await dragASeries()
+    calls.loadEvents.mockClear()
+    await answerScope(wrapper, 0)
+    // An expansion of a series is not something to patch optimistically: what
+    // is stored is what has to be shown.
+    expect(calls.loadEvents).toHaveBeenCalled()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  })
+
+  it('reverts and keeps the question open when the write fails', async () => {
+    calls.updateInstance.mockRejectedValueOnce(new Error('Conflict'))
+    const { wrapper, revert } = await dragASeries()
+    await answerScope(wrapper, 0)
+    expect(revert).toHaveBeenCalled()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Conflict')
+  })
+
+  it('cancelling puts the event back where it was', async () => {
+    const { wrapper, revert } = await dragASeries()
+    const buttons = wrapper.findAll('[role="dialog"] button')
+    await buttons[0].trigger('click')
+    await nextTick()
+    expect(revert).toHaveBeenCalled()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(calls.updateInstance).not.toHaveBeenCalled()
+  })
+})
+
+// --- importing and exporting ------------------------------------------------
+
+/** Hands the file input a file, the way a user picking one does. */
+async function pickFile(wrapper: any, text: string) {
+  const input = wrapper.find('input[type="file"]')
+  const file = new File([text], 'cal.ics', { type: 'text/calendar' })
+  Object.defineProperty(input.element, 'files', { value: [file], writable: true })
+  await input.trigger('change')
+  await nextTick()
+  await nextTick()
+  return input
+}
+
+const ICS = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n'
+
+describe('importing an .ics file', () => {
+  it('reports what went in, and reloads so the grid shows it', async () => {
+    calls.importIcs.mockResolvedValue({ imported: 3, failed: [], skipped: [] })
+    const wrapper = mountView()
+    await nextTick()
+    await pickFile(wrapper, ICS)
+    expect(calls.importIcs).toHaveBeenCalledWith(PERSONAL, ICS)
+    expect(wrapper.find('.transfer-msg').text()).toContain('3')
+    expect(calls.loadCalendars).toHaveBeenCalled()
+  })
+
+  it('says how many could not be written and how many were not importable', async () => {
+    calls.importIcs.mockResolvedValue({ imported: 1, failed: ['a'], skipped: ['b', 'c'] })
+    const wrapper = mountView()
+    await nextTick()
+    await pickFile(wrapper, ICS)
+    const msg = wrapper.find('.transfer-msg').text()
+    // Three separate facts, because "1 of 4 imported" tells the user nothing
+    // about whether to retry.
+    expect(msg).toContain('1')
+    expect(msg).toMatch(/could not be written/i)
+    expect(msg).toMatch(/not importable/i)
+  })
+
+  it('does not reload when nothing was imported', async () => {
+    calls.importIcs.mockResolvedValue({ imported: 0, failed: [], skipped: ['x'] })
+    const wrapper = mountView()
+    await nextTick()
+    calls.loadCalendars.mockClear()
+    await pickFile(wrapper, ICS)
+    expect(calls.loadCalendars).not.toHaveBeenCalled()
+  })
+
+  it('clears the input so picking the same file twice fires again', async () => {
+    calls.importIcs.mockResolvedValue({ imported: 1, failed: [], skipped: [] })
+    const wrapper = mountView()
+    await nextTick()
+    const input = wrapper.find('input[type="file"]')
+    const file = new File([ICS], 'cal.ics', { type: 'text/calendar' })
+    Object.defineProperty(input.element, 'files', { value: [file], writable: true })
+    // A real browser reports the chosen path here, and leaving it in place is
+    // what stops `change` from firing when the same file is picked again. An
+    // untouched happy-dom input already reads '', so the starting value has to
+    // be non-empty or the assertion would pass without the code doing anything.
+    Object.defineProperty(input.element, 'value', {
+      value: 'C:\\fakepath\\cal.ics',
+      writable: true
+    })
+    await input.trigger('change')
+    await nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('')
+  })
+
+  it('shows the failure rather than leaving the message on "Importing…"', async () => {
+    calls.importIcs.mockRejectedValue(new Error('Calendar is read-only'))
+    const wrapper = mountView()
+    await nextTick()
+    await pickFile(wrapper, ICS)
+    expect(wrapper.find('.transfer-msg').text()).toContain('Calendar is read-only')
+  })
+
+  it('does nothing when there is no calendar to import into', async () => {
+    activeCalendarHref.value = null
+    const wrapper = mountView()
+    await nextTick()
+    await pickFile(wrapper, ICS)
+    expect(calls.importIcs).not.toHaveBeenCalled()
+  })
+})
+
+describe('exporting a calendar', () => {
+  let created: string[] = []
+  let revoked: string[] = []
+  let clicked: { href: string; download: string }[] = []
+
+  beforeEach(() => {
+    created = []
+    revoked = []
+    clicked = []
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: (b: Blob) => {
+        created.push((b as Blob).type)
+        return 'blob:fake'
+      },
+      revokeObjectURL: (u: string) => revoked.push(u)
+    })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      clicked.push({ href: this.href, download: this.download })
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const exportButton = (wrapper: any) =>
+    wrapper.findAll('button').find((b: any) => (b.attributes('title') ?? '').match(/export/i))
+
+  it("downloads the server's own data as a calendar file named after it", async () => {
+    calls.exportIcs.mockResolvedValue(ICS)
+    const wrapper = mountView()
+    await nextTick()
+    await exportButton(wrapper)!.trigger('click')
+    await nextTick()
+    await nextTick()
+    expect(calls.exportIcs).toHaveBeenCalledWith(PERSONAL)
+    expect(created).toEqual(['text/calendar;charset=utf-8'])
+    expect(clicked[0].download).toMatch(/personal/i)
+    expect(clicked[0].download.endsWith('.ics')).toBe(true)
+  })
+
+  it('counts what it exported and says so', async () => {
+    calls.exportIcs.mockResolvedValue(
+      'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
+    )
+    const wrapper = mountView()
+    await nextTick()
+    await exportButton(wrapper)!.trigger('click')
+    await nextTick()
+    await nextTick()
+    expect(wrapper.find('.transfer-msg').text()).toContain('2')
+  })
+
+  it('reports a failure instead of silently downloading nothing', async () => {
+    calls.exportIcs.mockRejectedValue(new Error('Forbidden'))
+    const wrapper = mountView()
+    await nextTick()
+    await exportButton(wrapper)!.trigger('click')
+    await nextTick()
+    await nextTick()
+    expect(wrapper.find('.transfer-msg').text()).toContain('Forbidden')
+    expect(clicked).toHaveLength(0)
+  })
+})
+
+// --- renaming a calendar in the sidebar -------------------------------------
+
+describe('renaming a calendar', () => {
+  const nameOf = (wrapper: any, i = 0) => wrapper.findAll('.cal-name')[i]
+
+  it('commits the trimmed name on Enter', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    await nameOf(wrapper).trigger('dblclick')
+    await nextTick()
+    const input = wrapper.find('.cal-rename-input')
+    await input.setValue('  Renamed  ')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(calls.renameCalendar).toHaveBeenCalledWith(PERSONAL, 'Renamed')
+  })
+
+  // Issue #82: the name was never selected, and every rename threw a
+  // TypeError, because a template ref inside a v-for holds an array.
+  it('comes up with the current name selected, so typing replaces it', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    await nameOf(wrapper).trigger('dblclick')
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 0))
+    const input = wrapper.find('.cal-rename-input').element as HTMLInputElement
+    expect(input.value).toBe('Personal')
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'Personal'.length])
+  })
+
+  it('refuses to rename a calendar to nothing', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    await nameOf(wrapper).trigger('dblclick')
+    await nextTick()
+    const input = wrapper.find('.cal-rename-input')
+    await input.setValue('   ')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    // Leaving the field empty is a slip, not an instruction, and a calendar
+    // with no name cannot be picked again afterwards.
+    expect(calls.renameCalendar).not.toHaveBeenCalled()
+    expect(wrapper.find('.cal-rename-input').exists()).toBe(false)
+  })
+
+  it('renames only once when Enter is followed by the blur it causes', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    await nameOf(wrapper).trigger('dblclick')
+    await nextTick()
+    const input = wrapper.find('.cal-rename-input')
+    await input.setValue('Once')
+    await input.trigger('keydown.enter')
+    await input.trigger('blur')
+    await nextTick()
+    expect(calls.renameCalendar).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces a rejected rename', async () => {
+    calls.renameCalendar.mockRejectedValueOnce(new Error('Name already taken'))
+    const wrapper = mountView()
+    await nextTick()
+    await nameOf(wrapper).trigger('dblclick')
+    await nextTick()
+    const input = wrapper.find('.cal-rename-input')
+    await input.setValue('Clash')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    await nextTick()
+    expect(wrapper.text()).toContain('Name already taken')
+  })
+})
+
+// --- which view the grid opens on -------------------------------------------
+
+describe('the view the app opens on', () => {
+  afterEach(() => window.history.replaceState({}, '', '/'))
+
+  it.each([
+    ['/apps/agenda/week', 'timeGridWeek'],
+    ['/apps/agenda/day', 'timeGridDay'],
+    ['/apps/agenda/list', 'listWeek'],
+    ['/apps/agenda/', 'dayGridMonth'],
+    ['/apps/agenda/unknown', 'dayGridMonth']
+  ])('opens %s on %s', async (path, view) => {
+    // The app menu links to these paths, so each one has to land on its view
+    // and an unknown path has to fall back rather than show an empty grid.
+    window.history.replaceState({}, '', path)
+    mountView()
+    await nextTick()
+    expect(fc().initialView).toBe(view)
+  })
+})
+
+// --- native controls following the theme ------------------------------------
+
+describe('the colour scheme of native controls', () => {
+  afterEach(() => document.documentElement.style.removeProperty('--oc-role-surface'))
+
+  it('follows the theme surface rather than the operating system', async () => {
+    // Left at the CSS default, a date picker follows the OS, which is how a
+    // dark picker ended up inside a light dialog.
+    document.documentElement.style.setProperty('--oc-role-surface', '#111111')
+    const wrapper = mountView()
+    await nextTick()
+    expect((wrapper.element as HTMLElement).style.colorScheme).toBe('dark')
+  })
+
+  it('reacts to the theme changing under it', async () => {
+    document.documentElement.style.setProperty('--oc-role-surface', '#ffffff')
+    const wrapper = mountView()
+    await nextTick()
+    expect((wrapper.element as HTMLElement).style.colorScheme).toBe('light')
+
+    // OpenCloud rewrites the custom properties in place: that is an attribute
+    // change on <html>, not an event anything can listen for.
+    document.documentElement.style.setProperty('--oc-role-surface', '#111111')
+    await new Promise((r) => setTimeout(r, 0))
+    expect((wrapper.element as HTMLElement).style.colorScheme).toBe('dark')
+  })
+})
