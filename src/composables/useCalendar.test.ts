@@ -10,6 +10,21 @@ const fetchCalendarObjects = vi.fn()
 const searchEventsFn = vi.fn()
 const fetchTasks = vi.fn()
 const updateTask = vi.fn()
+// The write half of the client. Without these the double is the ceiling of what
+// the suite can reach: every branch inside a function that calls one of them
+// survives the whole suite, because no test can get there at all (#182).
+const updateEventFn = vi.fn()
+const patchRecurringEvent = vi.fn()
+const createCalendarFn = vi.fn()
+const renameCalendarFn = vi.fn()
+const setCalendarColorFn = vi.fn()
+const deleteCalendarFn = vi.fn()
+const deleteOccurrenceFn = vi.fn()
+const deleteSeriesFromFn = vi.fn()
+const updateInstanceFn = vi.fn()
+const updateSeriesFromFn = vi.fn()
+const saveTaskFn = vi.fn()
+const deleteTaskFn = vi.fn()
 
 // Every CalDavClient ever built, with the arguments it was built from. The
 // methods below are shared across instances on purpose - a test asserting a
@@ -54,6 +69,18 @@ vi.mock('@/services/caldav', async (importOriginal) => {
       searchEvents = searchEventsFn
       fetchTasks = fetchTasks
       updateTask = updateTask
+      updateEvent = updateEventFn
+      patchRecurringEvent = patchRecurringEvent
+      createCalendar = createCalendarFn
+      renameCalendar = renameCalendarFn
+      setCalendarColor = setCalendarColorFn
+      deleteCalendar = deleteCalendarFn
+      deleteOccurrence = deleteOccurrenceFn
+      deleteSeriesFrom = deleteSeriesFromFn
+      updateInstance = updateInstanceFn
+      updateSeriesFrom = updateSeriesFromFn
+      saveTask = saveTaskFn
+      deleteTask = deleteTaskFn
     }
   }
 })
@@ -162,6 +189,18 @@ beforeEach(() => {
   searchEventsFn.mockReset()
   fetchTasks.mockReset()
   updateTask.mockReset()
+  updateEventFn.mockReset()
+  patchRecurringEvent.mockReset()
+  createCalendarFn.mockReset()
+  renameCalendarFn.mockReset()
+  setCalendarColorFn.mockReset()
+  deleteCalendarFn.mockReset()
+  deleteOccurrenceFn.mockReset()
+  deleteSeriesFromFn.mockReset()
+  updateInstanceFn.mockReset()
+  updateSeriesFromFn.mockReset()
+  saveTaskFn.mockReset()
+  deleteTaskFn.mockReset()
 })
 
 describe('whose client the app is holding', () => {
@@ -696,6 +735,239 @@ describe('the ctag decides whether a refetch is needed', () => {
     c.invalidateEvents()
     await c.loadEvents(MARCH.from, MARCH.to)
     expect(fetchEvents).toHaveBeenCalledTimes(2)
+  })
+})
+
+// The write half of the composable, which nothing reached until the double
+// grew the methods it was missing (#182).
+// ---------------------------------------------------------------------------
+
+describe('creating an event', () => {
+  it('keeps the etag the server answered with', async () => {
+    // The etag is the If-Match of the next write. Dropped here, the next edit
+    // of a freshly created event either overwrites blind or comes back 412,
+    // depending on which the server prefers.
+    const c = await loadedWithCalendar(TAGGED)
+    saveEventFn.mockResolvedValue('"etag-from-server"')
+
+    const made = await c.createEvent({
+      title: 'Neu',
+      start: new Date(2026, 2, 6, 9, 0),
+      end: new Date(2026, 2, 6, 10, 0),
+      allDay: false
+    })
+
+    expect(made.etag).toBe('"etag-from-server"')
+    expect(c.events.value.at(-1)!.etag).toBe('"etag-from-server"')
+  })
+
+  it('writes to the calendar the user has selected', async () => {
+    // With two calendars loaded, ignoring the active one means every event the
+    // user creates lands in whichever collection the server listed first.
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([MUTTER, PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    c.activeCalendarHref.value = PERSONAL.href
+    saveEventFn.mockResolvedValue('"e1"')
+
+    const made = await c.createEvent({
+      title: 'Neu',
+      start: new Date(2026, 2, 6, 9, 0),
+      end: new Date(2026, 2, 6, 10, 0),
+      allDay: false
+    })
+
+    expect(made.calendarHref.startsWith(PERSONAL.href)).toBe(true)
+  })
+
+  it('takes an explicit calendar over the active one', async () => {
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([MUTTER, PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    c.activeCalendarHref.value = PERSONAL.href
+    saveEventFn.mockResolvedValue('"e1"')
+
+    const made = await c.createEvent(
+      {
+        title: 'Neu',
+        start: new Date(2026, 2, 6, 9, 0),
+        end: new Date(2026, 2, 6, 10, 0),
+        allDay: false
+      },
+      MUTTER.href
+    )
+
+    expect(made.calendarHref.startsWith(MUTTER.href)).toBe(true)
+  })
+
+  it('falls back to the first calendar when none is active', async () => {
+    // Which is what the first render looks like: the collections have arrived
+    // and the user has not picked anything yet.
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([MUTTER, PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    c.activeCalendarHref.value = null
+    saveEventFn.mockResolvedValue('"e1"')
+
+    const made = await c.createEvent({
+      title: 'Neu',
+      start: new Date(2026, 2, 6, 9, 0),
+      end: new Date(2026, 2, 6, 10, 0),
+      allDay: false
+    })
+
+    expect(made.calendarHref.startsWith(MUTTER.href)).toBe(true)
+  })
+
+  it('refuses to invent a destination when there is no calendar at all', async () => {
+    // Without the guard the href is undefined, the PUT goes to a URL built from
+    // it, and what the user sees is a save that reports success and an event
+    // that is nowhere.
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+
+    await expect(
+      c.createEvent({
+        title: 'Neu',
+        start: new Date(2026, 2, 6, 9, 0),
+        end: new Date(2026, 2, 6, 10, 0),
+        allDay: false
+      })
+    ).rejects.toThrow('No calendar available')
+    expect(saveEventFn).not.toHaveBeenCalled()
+  })
+
+  it('shows the event without waiting for a reload', async () => {
+    // The optimistic update is the whole reason a creation feels instant; the
+    // alternative is a grid that stays empty until the next fetch.
+    const c = await loadedWithCalendar(TAGGED)
+    saveEventFn.mockResolvedValue('"e1"')
+
+    await c.createEvent({
+      title: 'Neu',
+      start: new Date(2026, 2, 6, 9, 0),
+      end: new Date(2026, 2, 6, 10, 0),
+      allDay: false
+    })
+
+    expect(c.events.value.map((e) => e.title)).toContain('Neu')
+  })
+})
+
+describe('moving an event to another calendar', () => {
+  /** The composable with two tagged calendars and one event in the first. */
+  async function withEventIn(href: string) {
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([
+      { ...TAGGED, href: '/cal/a/', displayName: 'A' },
+      { ...TAGGED, href: '/cal/b/', displayName: 'B' }
+    ])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    await flush()
+    c.events.value = [{ ...makeEvent(href), calendarHref: `${href}x1.ics`, etag: '"old"' }]
+    return c
+  }
+
+  it('writes the event to the new calendar and deletes the old object', async () => {
+    // CalDAV has no move: the only honest implementation is write-then-delete,
+    // and skipping the delete leaves the user with the same event twice, on two
+    // calendars, for good.
+    const c = await withEventIn('/cal/a/')
+    updateEventFn.mockResolvedValue('"moved"')
+
+    await c.updateEvent({ ...makeEvent('/cal/b/'), calendarHref: '/cal/b/x1.ics', etag: '"old"' })
+
+    expect(updateEventFn).toHaveBeenCalledWith(
+      '/cal/a/x1.ics',
+      expect.objectContaining({ calendarHref: '/cal/b/x1.ics' })
+    )
+    expect(deleteEventFn).toHaveBeenCalledWith(
+      expect.objectContaining({ calendarHref: '/cal/a/x1.ics' })
+    )
+    expect(c.events.value.map((e) => [e.calendarHref, e.etag])).toEqual([
+      ['/cal/b/x1.ics', '"moved"']
+    ])
+  })
+
+  it('tells a move apart from an edit in place', async () => {
+    // Inverted, an ordinary edit is treated as a move: the same object is
+    // written back over itself and then deleted, so saving a title erases the
+    // event.
+    const c = await withEventIn('/cal/a/')
+    updateEventFn.mockResolvedValue('"edited"')
+
+    await c.updateEvent({
+      ...makeEvent('/cal/a/'),
+      calendarHref: '/cal/a/x1.ics',
+      title: 'Hinfahrt, später',
+      etag: '"old"'
+    })
+
+    expect(deleteEventFn).not.toHaveBeenCalled()
+    expect(c.events.value.map((e) => e.title)).toEqual(['Hinfahrt, später'])
+  })
+
+  it('drops the cached events of both calendars, not just the destination', async () => {
+    // Two collections change in one write. The ctag the app holds for the
+    // source was read before it, so the source would keep serving the moved
+    // event from cache - the view shows it in both places until a ctag moves
+    // for some unrelated reason.
+    const c = await withEventIn('/cal/a/')
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(fetchEvents).toHaveBeenCalledTimes(2)
+    // After the load, because loadEvents replaces `events` with what the fetch
+    // returned: left before it, the event is gone by the time updateEvent looks
+    // for the original and the move is taken for an edit in place.
+    c.events.value = [{ ...makeEvent('/cal/a/'), calendarHref: '/cal/a/x1.ics', etag: '"old"' }]
+
+    updateEventFn.mockResolvedValue('"moved"')
+    await c.updateEvent({ ...makeEvent('/cal/b/'), calendarHref: '/cal/b/x1.ics', etag: '"old"' })
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    expect(fetchEvents).toHaveBeenCalledTimes(4)
+  })
+})
+
+describe('deleting an event', () => {
+  it('takes every occurrence when the object held a series', async () => {
+    // Deleting the master ICS deletes the whole series on the server. Removing
+    // only the occurrence that was clicked leaves the rest drawn on a grid
+    // where they no longer exist, until something forces a refetch.
+    const c = await loadedWithCalendar(TAGGED)
+    deleteEventFn.mockResolvedValue(undefined)
+    c.events.value = [
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o1',
+        seriesUid: 's1',
+        calendarHref: `${TAGGED.href}s.ics`
+      },
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o2',
+        seriesUid: 's1',
+        calendarHref: `${TAGGED.href}s.ics`
+      },
+      { ...makeEvent(TAGGED.href), uid: 'z1', calendarHref: `${TAGGED.href}z.ics` }
+    ]
+
+    await c.deleteEvent({
+      ...makeEvent(TAGGED.href),
+      uid: 'o1',
+      seriesUid: 's1',
+      calendarHref: `${TAGGED.href}s.ics`
+    })
+
+    expect(c.events.value.map((e) => e.uid)).toEqual(['z1'])
   })
 })
 

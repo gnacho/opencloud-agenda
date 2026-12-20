@@ -87,6 +87,9 @@ export function useCalendar() {
     // Event hrefs live inside their calendar collection, so a write reports the
     // event href and the cache is keyed by the collection.
     for (const key of eventCache.keys()) {
+      // The first half is redundant and kept for readability, measured (#182):
+      // every string starts with itself, so `startsWith` already covers the
+      // exact match. Dropping `startsWith` is caught; dropping `===` cannot be.
       if (href === key || href.startsWith(key)) eventCache.delete(key)
     }
   }
