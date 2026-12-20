@@ -419,6 +419,19 @@ describe('what it looks like when it opens', () => {
   })
 })
 
+describe('the ways out of the dialog', () => {
+  it('closes on Escape', async () => {
+    // useDialogA11y has tests of its own; the wiring to the close emit had
+    // none, and a callback that goes nowhere leaves the only keyboard way out
+    // of a modal dead while the markup still looks right.
+    const w = dialog()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await w.vm.$nextTick()
+
+    expect(fired(w)).toEqual(['close'])
+  })
+})
+
 describe('an event that belongs to a series', () => {
   // Writing one occurrence, the rest of the series, or all of it are three
   // different operations on the server. The dialog must not guess which.
@@ -502,6 +515,41 @@ describe('an event that belongs to a series', () => {
       expect(payload(w, expected).uid).toBe('uid-1')
       expect(fired(w)).toEqual([expected])
     }
+  })
+
+  it('is titled, asked and labelled for the operation it is in front of', async () => {
+    // The three answers are mapped correctly and nothing asserted the words
+    // around them. A delete titled "Save changes", asking which events the
+    // change should apply to, confirmed with a Save button - in front of an
+    // irreversible operation on a whole series - is #105 again.
+    const deleting = dialog({ event: SERIES() })
+    await button(deleting, 'Delete').trigger('click')
+    const del = scope(deleting)
+
+    expect(del.props('title')).toBe('Delete events')
+    expect(del.props('question')).toBe('Which events do you want to delete?')
+    expect(del.props('confirmLabel')).toBe('Delete')
+
+    const saving = dialog({ event: SERIES() })
+    await fill(saving, 'Title', 'Renamed')
+    await save(saving)
+    const sav = scope(saving)
+
+    expect(sav.props('title')).toBe('Save changes')
+    expect(sav.props('question')).toBe('Which events should the change apply to?')
+    expect(sav.props('confirmLabel')).toBe('Save')
+  })
+
+  it('takes the question away once it has been answered', async () => {
+    // Left on screen over a dialog that has already written, the next click
+    // answers a question about an event that is no longer being edited.
+    const w = dialog({ event: SERIES() })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+    await scope(w).vm.$emit('confirm', 'all')
+
+    expect(w.findComponent({ name: 'ScopeDialog' }).exists()).toBe(false)
+    expect(fired(w)).toEqual(['update'])
   })
 
   it('describes each answer in the words of what it is about to do', async () => {
@@ -682,6 +730,18 @@ describe('what it refuses to write', () => {
       expect(w.find('.error-msg').text()).toBe(message)
     })
   }
+
+  it('says why, and emits nothing, when the account has no calendar to write to', async () => {
+    // Not in the table above because it is the props that are wrong, not the
+    // form. Measured: without the guard the dialog emits a save whose
+    // calendarHref is '', which is a write with nowhere to go.
+    const w = mountWithGettext(EventDialog, { calendars: [], activeCalendarHref: null })
+    await fill(w, 'Title', 'Standup')
+    await save(w)
+
+    expect(fired(w)).toEqual([])
+    expect(w.find('.error-msg').text()).toBe('Please select a calendar.')
+  })
 
   it('clears the complaint once the form is fixed', async () => {
     const w = dialog()
