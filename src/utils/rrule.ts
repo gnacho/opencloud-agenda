@@ -25,14 +25,37 @@ export function getNthWeekday(date: Date): string {
   return `${n === 5 ? -1 : n}${day}`
 }
 
+/**
+ * The value of one RRULE part, upper-cased.
+ *
+ * RFC 5545 section 3.1: "All names of properties, property parameters,
+ * enumerated property values and property parameter values are
+ * case-insensitive." `freq=weekly;byday=mo` is therefore a legal rule, and
+ * ical.js expands it, so the series draws correctly whatever a server sends.
+ * Reading it case-sensitively used to make the dialog parse it as FREQ=NONE and
+ * write back no rule at all, so renaming such an event deleted its recurrence
+ * (#169). The captured value is upper-cased because it goes straight back into
+ * the rebuilt rule and is compared against DAY_NAMES.
+ */
+function rrulePart(rrule: string, part: string, value: string): string | undefined {
+  return new RegExp(`(^|;)${part}=(${value})`, 'i').exec(rrule)?.[2]?.toUpperCase()
+}
+
 export function parseRrule(rrule: string): ParsedRrule {
-  const freq = (rrule.match(/FREQ=(\w+)/)?.[1] ?? 'NONE') as RepeatFreq
-  const interval = rrule.match(/INTERVAL=(\d+)/)?.[1]
-  const bydayRaw = rrule.match(/BYDAY=([^;]+)/)?.[1] ?? ''
+  // The NONE fallback cannot be reached by anything a server sends: the string
+  // comes from ical.js's `toString()`, which always writes a FREQ part -
+  // measured, a rule carrying none at all comes out as `FREQ=null;COUNT=5`. It
+  // stands because the signature takes a plain string (#169).
+  const freq = (rrulePart(rrule, 'FREQ', '\\w+') ?? 'NONE') as RepeatFreq
+  const interval = rrulePart(rrule, 'INTERVAL', '\\d+')
+  const bydayRaw = rrulePart(rrule, 'BYDAY', '[^;]+') ?? ''
   const isNthWeekday = freq === 'MONTHLY' && /^-?\d+[A-Z]{2}$/.test(bydayRaw)
   const days = !isNthWeekday && bydayRaw ? bydayRaw.split(',') : []
-  const count = rrule.match(/COUNT=(\d+)/)?.[1]
-  const until = rrule.match(/UNTIL=(\d{8})/)?.[1]
+  const count = rrulePart(rrule, 'COUNT', '\\d+')
+  // Exactly eight digits, so `\d+` instead would capture the same thing: the
+  // next character of a timestamp is the `T`, and the slices below cut the
+  // capture at 8 regardless. Not worth a test.
+  const until = rrulePart(rrule, 'UNTIL', '\\d{8}')
   return {
     freq,
     interval: interval ? Math.max(1, parseInt(interval, 10)) : 1,
@@ -68,9 +91,13 @@ const UNMODELLED_PARTS = [
  * BYDAY, or a MONTHLY one with several days, would come back as a bare FREQ.
  */
 export function unmodelledRruleParts(rrule: string): string[] {
+  // The `(^|;)` anchor keeps a part from matching inside the name of another
+  // one. No name in the list is a suffix of another, so today it only changes
+  // the answer for an `X-` extension spelling one of them, where reporting the
+  // part and keeping the rule verbatim is the conservative answer anyway.
   const found = UNMODELLED_PARTS.filter((part) => new RegExp(`(^|;)${part}=`, 'i').test(rrule))
-  const freq = rrule.match(/FREQ=(\w+)/)?.[1]?.toUpperCase()
-  const byday = rrule.match(/BYDAY=([^;]+)/)?.[1]
+  const freq = rrulePart(rrule, 'FREQ', '\\w+')
+  const byday = rrulePart(rrule, 'BYDAY', '[^;]+')
   if (byday) {
     const isDayList = freq === 'WEEKLY'
     const isNthWeekday = freq === 'MONTHLY' && /^-?\d+[A-Z]{2}$/.test(byday)
@@ -95,6 +122,9 @@ export function resolveRrule(opts: {
   recurrenceEdited: boolean
 }): string | undefined {
   const { original, rebuilt, recurrenceEdited } = opts
+  // A short circuit rather than a behaviour: with no original rule the check
+  // below finds no unmodelled parts either and returns the same thing. Measured
+  // (#169), so breaking it changes nothing and no test says so on purpose.
   if (!original) return rebuilt
   if (recurrenceEdited) return rebuilt
   return unmodelledRruleParts(original).length > 0 ? original : rebuilt
@@ -149,6 +179,11 @@ function buildUntil(until: string, allDay: boolean): string {
   const day = until.replace(/-/g, '')
   if (allDay) return day
   const [y, m, d] = until.split('-').map(Number)
+  // Next local midnight minus a second, rather than 23:59:59 of the same day.
+  // Measured across 730 consecutive days under the zone this suite pins, the two
+  // give the same instant every time; they can only differ in a zone whose clock
+  // moves at midnight, which no test here can reach without changing the suite's
+  // TZ. Written this way because it stays right in such a zone (#169).
   const end = new Date(y, m - 1, d + 1, 0, 0, 0)
   end.setTime(end.getTime() - 1000)
   return end

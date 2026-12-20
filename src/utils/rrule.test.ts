@@ -39,6 +39,18 @@ describe('parseRrule', () => {
     expect(r.days).toEqual([]) // not treated as plain BYDAY
   })
 
+  it('reserves the Nth-weekday control for a monthly rule with exactly one', () => {
+    // Two conditions decide which control the dialog preselects: the frequency
+    // has to be MONTHLY and the BYDAY has to be a single Nth weekday, anchors
+    // and all. Neither was watched here (#169). "Every Monday and the 2nd
+    // Tuesday" and a yearly Nth weekday are both kept verbatim instead, because
+    // the form cannot express either - but it still has to open on a control
+    // that shows something true.
+    expect(parseRrule('FREQ=MONTHLY;BYDAY=MO,2TU').monthlyType).toBe('DAYOFMONTH')
+    expect(parseRrule('FREQ=YEARLY;BYDAY=2TU').monthlyType).toBe('DAYOFMONTH')
+    expect(parseRrule('FREQ=MONTHLY;BYDAY=2TU').monthlyType).toBe('NTHWEEKDAY')
+  })
+
   it('parses MONTHLY by last weekday (-1MO)', () => {
     const r = parseRrule('FREQ=MONTHLY;BYDAY=-1MO')
     expect(r.monthlyType).toBe('NTHWEEKDAY')
@@ -48,6 +60,32 @@ describe('parseRrule', () => {
   it('parses YEARLY', () => {
     const r = parseRrule('FREQ=YEARLY')
     expect(r.freq).toBe('YEARLY')
+  })
+
+  it('refuses an illegal INTERVAL=0 rather than offering "every 0 weeks"', () => {
+    // INTERVAL is ">= 1" per RFC 5545, but the rule comes from whatever server
+    // or feed wrote it. Without the clamp the dialog would open on "every 0",
+    // and saving it writes the same nonsense straight back (#169).
+    expect(parseRrule('FREQ=WEEKLY;INTERVAL=0').interval).toBe(1)
+  })
+
+  it('reads a rule carrying both COUNT and UNTIL as a COUNT rule', () => {
+    // Illegal per the RFC - "UNTIL and COUNT MUST NOT occur in the same recur" -
+    // but a server can still send it, and the form has one control for both. The
+    // order of the two branches is what decides which one the user sees, and
+    // nothing pinned it (#169).
+    const parsed = parseRrule('FREQ=WEEKLY;COUNT=3;UNTIL=20261020T000000Z')
+    expect(parsed.endType).toBe('COUNT')
+    expect(parsed.count).toBe(3)
+  })
+
+  it('starts the count control at 10, not at the one occurrence a NEVER rule has', () => {
+    // A never-ending rule has no COUNT, so this is the number the dialog shows
+    // the moment the user switches the end condition to "after N times". At 1 it
+    // would offer to delete the series (#169).
+    const parsed = parseRrule('FREQ=WEEKLY;BYDAY=MO')
+    expect(parsed.endType).toBe('NEVER')
+    expect(parsed.count).toBe(10)
   })
 
   it('parses COUNT end condition', () => {
@@ -193,6 +231,26 @@ describe('buildRrule', () => {
       startDate: monday
     })
     expect(r).toBe('FREQ=YEARLY')
+  })
+
+  it('leaves the end condition off when the count field was emptied', () => {
+    // `v-model.number` on an emptied input gives NaN, and a user typing over the
+    // field passes through 0. Either one written as `COUNT=0` is a rule with no
+    // occurrences at all, which ical.js expands to nothing: the event would
+    // vanish from the calendar on save (#169).
+    for (const count of [0, NaN]) {
+      const r = buildRrule({
+        freq: 'WEEKLY',
+        days: ['MO'],
+        monthlyType: 'DAYOFMONTH',
+        monthlyByday: '',
+        endType: 'COUNT',
+        count,
+        until: '',
+        startDate: monday
+      })
+      expect(r).toBe('FREQ=WEEKLY;BYDAY=MO')
+    }
   })
 
   it('appends COUNT', () => {
@@ -345,6 +403,16 @@ describe('unmodelledRruleParts', () => {
     expect(unmodelledRruleParts('FREQ=MONTHLY;BYDAY=MO,TU')).toEqual(['BYDAY'])
   })
 
+  it('reports a monthly rule mixing plain days with an Nth weekday', () => {
+    // The dialog knows a monthly rule by a single Nth weekday. "Every Monday and
+    // the 2nd Tuesday" is neither that nor a weekly list, so it has to be kept
+    // verbatim: rebuilding it from the form gives `BYDAY=2TU` and the Mondays
+    // disappear. Only the anchors on the Nth-weekday regex tell the two apart
+    // (#169).
+    expect(unmodelledRruleParts('FREQ=MONTHLY;BYDAY=MO,2TU')).toEqual(['BYDAY'])
+    expect(unmodelledRruleParts('FREQ=MONTHLY;BYDAY=2TU')).toEqual([])
+  })
+
   it('does not match a part name inside a value', () => {
     expect(unmodelledRruleParts('FREQ=DAILY;COUNT=5')).toEqual([])
   })
@@ -391,5 +459,67 @@ describe('resolveRrule', () => {
     expect(
       resolveRrule({ original: undefined, rebuilt: 'FREQ=DAILY', recurrenceEdited: false })
     ).toBe('FREQ=DAILY')
+  })
+})
+
+describe('a rule written in lower case', () => {
+  // RFC 5545 section 3.1: "All names of properties, property parameters,
+  // enumerated property values and property parameter values are
+  // case-insensitive." ical.js expands such a rule, so the series draws fine;
+  // only this path mangled it, and silently (#169). Every regex in the file was
+  // case-sensitive except the unmodelled-parts scan, so a lowercase rule the
+  // form can represent was parsed as FREQ=NONE, rebuilt as undefined, found to
+  // carry no unmodelled parts - the BYDAY check never ran either - and written
+  // back as no rule at all. Renaming the event deleted its recurrence.
+
+  // What EventDialog does on a rename: parse the stored rule into the form,
+  // rebuild it from the form on save, and let resolveRrule pick which one is
+  // written back.
+  const rename = (original: string) =>
+    resolveRrule({
+      original,
+      rebuilt: buildRrule({ ...parseRrule(original), startDate: new Date(2026, 0, 5) }),
+      recurrenceEdited: false
+    })
+
+  it.each([
+    ['freq=weekly;byday=mo', 'FREQ=WEEKLY;BYDAY=MO'],
+    ['freq=monthly;byday=2tu', 'FREQ=MONTHLY;BYDAY=2TU'],
+    ['freq=daily;interval=2', 'FREQ=DAILY;INTERVAL=2'],
+    ['freq=weekly;count=5', 'FREQ=WEEKLY;COUNT=5'],
+    ['Freq=Yearly', 'FREQ=YEARLY']
+  ])('survives a rename: %s', (lower, upper) => {
+    expect(rename(lower)).toBe(rename(upper))
+    expect(rename(lower)).not.toBeUndefined()
+  })
+
+  it('is read into the form exactly like its upper-case twin', () => {
+    expect(parseRrule('freq=weekly;byday=mo,we')).toEqual(parseRrule('FREQ=WEEKLY;BYDAY=MO,WE'))
+    expect(parseRrule('freq=monthly;byday=-1mo')).toEqual(parseRrule('FREQ=MONTHLY;BYDAY=-1MO'))
+    expect(parseRrule('freq=weekly;until=20261020t000000z').until).toBe('2026-10-20')
+  })
+
+  it('gives the day names back in upper case, as the rule and DAY_NAMES spell them', () => {
+    // The parsed days go straight back into the rebuilt rule and are compared
+    // against DAY_NAMES, so lower-casing them anywhere would be a rule no other
+    // client reads.
+    expect(parseRrule('freq=weekly;byday=mo,we').days).toEqual(['MO', 'WE'])
+    expect(parseRrule('freq=monthly;byday=2tu').monthlyByday).toBe('2TU')
+  })
+
+  it('is judged unrepresentable on the same grounds as its upper-case twin', () => {
+    // Before the fix this was the one asymmetry that happened to work: the
+    // unmodelled-parts scan already carried an `i` flag, so BYSETPOS was found
+    // while the BYDAY check right below it was not.
+    expect(unmodelledRruleParts('freq=monthly;bysetpos=-1;byday=fr')).toEqual(
+      unmodelledRruleParts('FREQ=MONTHLY;BYSETPOS=-1;BYDAY=FR')
+    )
+    expect(unmodelledRruleParts('freq=monthly;byday=mo,2tu')).toEqual(['BYDAY'])
+  })
+
+  it('is kept verbatim when it cannot be represented, lower case and all', () => {
+    // Rewriting the case of a rule the form cannot rebuild would be an edit the
+    // user did not ask for, on a rule the RFC says means the same either way.
+    expect(rename('freq=monthly;bysetpos=-1;byday=fr')).toBe('freq=monthly;bysetpos=-1;byday=fr')
   })
 })
