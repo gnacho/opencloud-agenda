@@ -265,6 +265,104 @@ describe('recurrence the dialog can express', () => {
   })
 })
 
+describe('how a monthly rule is described', () => {
+  /** The text of the two monthly radio labels, which is all there is to read. */
+  function monthly(w: VueWrapper) {
+    return w.find('.repeat-monthly').text()
+  }
+
+  function monthlyOn(day: number) {
+    return dialog({
+      event: event({
+        rrule: 'FREQ=MONTHLY',
+        seriesUid: undefined,
+        start: new Date(2026, 2, day, 9, 0),
+        end: new Date(2026, 2, day, 10, 0)
+      })
+    })
+  }
+
+  it('names the week of the month the event falls in', async () => {
+    // Off by one, every monthly series is described to the user as the wrong
+    // week - and the description is the only thing distinguishing the two
+    // radio buttons they are choosing between.
+    expect(monthly(monthlyOn(10))).toContain('2nd Tue')
+    expect(monthly(monthlyOn(3))).toContain('1st Tue')
+  })
+
+  it('calls the fifth occurrence the last one', async () => {
+    // getNthWeekday turns a 5th into -1 deliberately: a 6th cannot exist, so
+    // "last" is exact and is what other CalDAV clients write, where "5TU"
+    // would match almost no real occurrence. Numbered like any other week, the
+    // label claims a 5th Tuesday that the rule does not mean.
+    expect(monthly(monthlyOn(31))).toContain('Last Tue')
+  })
+
+  it('follows the start date while the form is open', async () => {
+    // All-day and timed events keep their start in two different fields, and
+    // only the one in use is updated as the user types. Reading the wrong one,
+    // the label stays on the week the dialog opened with while the rule is
+    // rebuilt for the week the user moved it to.
+    const w = dialog({
+      event: event({
+        rrule: 'FREQ=MONTHLY',
+        seriesUid: undefined,
+        allDay: true,
+        start: new Date(2026, 2, 10),
+        end: new Date(2026, 2, 11)
+      })
+    })
+    expect(monthly(w)).toContain('2nd Tue')
+
+    await fill(w, 'Start', '2026-03-17')
+
+    expect(monthly(w)).toContain('3rd Tue')
+  })
+})
+
+describe('the numbers the form starts on', () => {
+  it('gives a new event an hour', async () => {
+    // What the dialog is opened with when no slot was dragged - the toolbar
+    // button, or the keyboard. A zero-length event is one the grid cannot draw.
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await save(w)
+
+    const p = payload(w, 'save')
+    expect(p.end.getTime() - p.start.getTime()).toBe(60 * 60 * 1000)
+  })
+
+  it('offers a count series ten occurrences, not one', async () => {
+    // Found by its options: its <label> starts with "End", which is also the
+    // start of the End date field, and `field` takes the first match.
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await field(w, 'Repeat').setValue('DAILY')
+    const ends = w
+      .findAll('select')
+      .find((sel) => sel.findAll('option').some((o) => o.text() === 'After'))!
+    await ends.setValue('COUNT')
+    await save(w)
+
+    expect(payload(w, 'save').rrule).toBe('FREQ=DAILY;COUNT=10')
+  })
+
+  it('never writes an interval below one', async () => {
+    // min="1" is the browser's business and does not bind what the model holds:
+    // cleared or stepped down, the field reaches the rule as 0, and INTERVAL=0
+    // is not a rule any server accepts. Two things stop it - the clamp here and
+    // the `> 1` in buildRrule - and measured, this is the only test that covers
+    // the pair end to end: breaking both at once fails here and nowhere else.
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await field(w, 'Repeat').setValue('DAILY')
+    await w.find('.repeat-interval input[type=number]').setValue('0')
+    await save(w)
+
+    expect(payload(w, 'save').rrule).toBe('FREQ=DAILY')
+  })
+})
+
 describe('recurrence the dialog cannot express', () => {
   // The repeat controls model a subset of RRULE. A rule using anything else
   // has to survive an edit untouched, or opening an event to fix a typo in its
@@ -632,6 +730,19 @@ describe('guests', () => {
     expect(payload(w, 'save').attendees).toEqual([{ email: 'mailto:ada@example.org' }])
   })
 
+  it('shows a status and a role it has no word for as they came', async () => {
+    // The badge is the only place either value is shown. Blanked, a guest whose
+    // status the app cannot name looks like a guest with no status at all,
+    // which is a different thing from "declined" or "completed".
+    const w = dialog({
+      event: event({
+        attendees: [{ email: 'mailto:ada@example.org', partstat: 'COMPLETED', role: 'X-WEIRD' }]
+      })
+    })
+
+    expect(w.findAll('.attendee-badge').map((b) => b.text())).toEqual(['COMPLETED', 'X-WEIRD'])
+  })
+
   it('shows a stored address without the scheme, and writes it back with it', async () => {
     const w = dialog({
       event: event({
@@ -789,6 +900,26 @@ describe('editing an existing event', () => {
     // into a blind overwrite.
     expect(updated.uid).toBe('uid-1')
     expect(updated.etag).toBe('"etag-1"')
+  })
+})
+
+describe('which calendar the dialog opens on', () => {
+  it("falls back when the event's own calendar is no longer in the list", async () => {
+    // A calendar can be deleted or unshared while an event from it is still
+    // drawn. Measured: the select falls back to the active calendar, and with
+    // no active one, to the first. Without the fallbacks it opens on nothing
+    // and the save is refused on a form the user never touched.
+    const GONE = event({ calendarHref: '/remote.php/dav/calendars/u/deleted/event.ics' })
+
+    const withActive = dialog({ event: GONE })
+    expect((field(withActive, 'Calendar').element as HTMLSelectElement).value).toBe(TWO)
+
+    const withoutActive = mountWithGettext(EventDialog, {
+      calendars: CALENDARS,
+      activeCalendarHref: null,
+      event: GONE
+    })
+    expect((field(withoutActive, 'Calendar').element as HTMLSelectElement).value).toBe(ONE)
   })
 })
 
