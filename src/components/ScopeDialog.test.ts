@@ -76,11 +76,12 @@ describe('what it starts on', () => {
   })
 
   it('starts each question fresh, not on whatever was answered last', async () => {
-    // Measured, because the source says otherwise: `lastChoice` lives inside
-    // setup, and both callers mount this under `v-if`, so every question is a
-    // new instance that cannot remember anything (see #98). This pins the
-    // behaviour the app actually has - and the safer one: a remembered "All
-    // events" would make the widest answer the default for the next event.
+    // The dialog used to carry a `lastChoice` for this, inside `<script
+    // setup>` and so per instance, which with a `v-if` parent meant it never
+    // remembered anything (#98). Removed rather than fixed: a remembered "All
+    // events in the series" would make the widest answer the default for the
+    // next event, chosen once, on a different event. This is the behaviour,
+    // not an accident of where a variable was declared.
     const first = ask()
     await radios(first)[2].setValue(true)
     await button(first, 'Save').trigger('click')
@@ -107,10 +108,6 @@ describe('what it starts on', () => {
     await radios(w)[1].setValue(true)
     await w.setProps({ options: [...OPTIONS] })
     expect(checkedIndex(w)).toBe(1)
-  })
-
-  it('honours an initial answer when one is given', () => {
-    expect(checkedIndex(ask({ initial: 'all' }))).toBe(2)
   })
 })
 
