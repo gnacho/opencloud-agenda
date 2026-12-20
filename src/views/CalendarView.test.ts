@@ -85,6 +85,7 @@ const hiddenCalendars = ref<Set<string>>(new Set())
 const activeCalendarHref = ref<string | null>(PERSONAL)
 const subscriptionEvents = ref<any[]>([])
 const loading = ref<boolean>(false)
+const eventsTruncated = ref<boolean>(false)
 
 const calls = {
   updateEvent: vi.fn(),
@@ -112,6 +113,7 @@ vi.mock('@/composables/useCalendar', () => ({
   useCalendar: () => ({
     loading,
     error: ref<string | null>(null),
+    eventsTruncated,
     calendars,
     events,
     activeCalendarHref,
@@ -153,10 +155,49 @@ beforeEach(() => {
   hiddenCalendars.value = new Set()
   activeCalendarHref.value = PERSONAL
   loading.value = false
+  eventsTruncated.value = false
 })
 
 afterEach(() => {
   document.querySelectorAll('.calendar-event-tooltip').forEach((el) => el.remove())
+})
+
+// A guard dropping occurrences used to be invisible: the view drew the part it
+// managed and a day with events in it looked exactly like a day with none.
+// Issue #118.
+describe('saying that the calendar is incomplete', () => {
+  it('says nothing while everything asked for was expanded', async () => {
+    const w = mountView()
+    await nextTick()
+
+    expect(w.find('.truncation-notice').exists()).toBe(false)
+  })
+
+  it('shows a notice once something was dropped', async () => {
+    const w = mountView()
+    eventsTruncated.value = true
+    await nextTick()
+
+    const notice = w.find('.truncation-notice')
+    expect(notice.exists()).toBe(true)
+    expect(notice.text()).toContain('not shown')
+    // Announced, but without interrupting: the calendar still works, and
+    // "alert" would cut a screen reader off mid-sentence over a day that is
+    // merely incomplete.
+    expect(notice.attributes('role')).toBe('status')
+  })
+
+  it('takes the notice away when a later load has everything', async () => {
+    const w = mountView()
+    eventsTruncated.value = true
+    await nextTick()
+    expect(w.find('.truncation-notice').exists()).toBe(true)
+
+    eventsTruncated.value = false
+    await nextTick()
+
+    expect(w.find('.truncation-notice').exists()).toBe(false)
+  })
 })
 
 // --- what reaches the grid --------------------------------------------------

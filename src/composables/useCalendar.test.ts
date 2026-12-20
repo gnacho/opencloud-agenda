@@ -337,6 +337,73 @@ describe('fetchEvents is asked for a window, not for everything', () => {
   })
 })
 
+// Issue #118: the expansion guards drop occurrences without a word, and the
+// budget they write to was created inside fetchEvents and thrown away. Nothing
+// above it could tell a quiet day from a cut-short one.
+describe('reporting that the calendar came back incomplete', () => {
+  /** A client that drops something, the way a guard in parseEvents does. */
+  const truncating = () =>
+    fetchEvents.mockImplementation(
+      (href: string, from: Date, to: Date, signal: unknown, budget: { truncated: boolean }) => {
+        budget.truncated = true
+        return Promise.resolve([makeEvent(href)])
+      }
+    )
+
+  it('says nothing when every calendar came back whole', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    expect(c.eventsTruncated.value).toBe(false)
+  })
+
+  it('reports it when any one calendar dropped something', async () => {
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([MUTTER, PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    // The second of the two, so a flag that only survived the last calendar of
+    // the loop would still look right.
+    fetchEvents.mockImplementation(
+      (href: string, from: Date, to: Date, signal: unknown, budget: { truncated: boolean }) => {
+        if (href === MUTTER.href) budget.truncated = true
+        return Promise.resolve([])
+      }
+    )
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    expect(c.eventsTruncated.value).toBe(true)
+  })
+
+  it('keeps saying so for a window served from cache', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    truncating()
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(c.eventsTruncated.value).toBe(true)
+
+    // April is inside the padded window already fetched, so no request is made
+    // and the only thing that can answer is the cache entry itself.
+    await c.loadEvents(APRIL.from, APRIL.to)
+
+    expect(fetchEvents).toHaveBeenCalledTimes(1)
+    expect(c.eventsTruncated.value).toBe(true)
+  })
+
+  it('takes it back when a later load has everything', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    truncating()
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(c.eventsTruncated.value).toBe(true)
+
+    // A different window, so the cache cannot answer, and this time nothing is
+    // dropped: a notice that never goes away is as useless as none at all.
+    fetchEvents.mockImplementation(() => Promise.resolve([]))
+    await c.loadEvents(new Date(Date.UTC(2026, 9, 1)), new Date(Date.UTC(2026, 10, 1)))
+
+    expect(c.eventsTruncated.value).toBe(false)
+  })
+})
+
 describe('the ctag decides whether a refetch is needed', () => {
   it('serves a covered window from cache while the ctag is unchanged', async () => {
     const c = await loadedWithCalendar(TAGGED)
@@ -578,7 +645,10 @@ describe('component-set filtering', () => {
       '/cal/mutter/',
       expect.anything(),
       expect.anything(),
-      expect.anything()
+      expect.anything(),
+      // The expansion budget, which is read back afterwards to find out whether
+      // anything was dropped (#118). One per calendar, not one for all of them.
+      expect.objectContaining({ truncated: false })
     )
   })
 

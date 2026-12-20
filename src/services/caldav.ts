@@ -36,7 +36,7 @@ import { getTagText, parseXml, xmlText } from './davXml'
 import { buildIcs } from './eventIcs'
 import { escapeXml, safeColor } from './icsEscape'
 import { mergeIcs } from './mergeIcs'
-import { newExpansionBudget, parseEvents } from './parseEvents'
+import { newExpansionBudget, parseEvents, type ExpansionBudget } from './parseEvents'
 import {
   excludeOccurrenceIcs,
   overrideInstanceIcs,
@@ -238,11 +238,14 @@ export class CalDavClient {
     calendarHref: string,
     from: Date,
     to: Date,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    // Passed in by a caller that wants to know afterwards whether anything was
+    // dropped: the guards are silent, and `budget.truncated` is the only trace
+    // they leave (#118). Left out, one is made here and thrown away as before.
+    budget: ExpansionBudget = newExpansionBudget()
   ): Promise<CalendarEvent[]> {
     const objects = await this.reportObjects(calendarHref, 'VEVENT', signal, { from, to })
     const events: CalendarEvent[] = []
-    const budget = newExpansionBudget()
     for (const object of objects) {
       // The window the view asked for, not a window of this function's own: the
       // per-event occurrence cap is spent from the oldest end forward, so

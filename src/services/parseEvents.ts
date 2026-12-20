@@ -70,9 +70,25 @@ function stepsBefore(vevent: ICAL.Component, from: ICAL.Time): number | null {
   return Math.floor(gap / (seconds * Math.max(1, rule.interval || 1)))
 }
 
+/**
+ * Whether the series goes on for ever, which is what makes skipping it a loss.
+ * A rule with COUNT or UNTIL may well have ended before the window asked for,
+ * and reporting those as missing would put a notice on calendars that are
+ * complete - at which point the notice is worth nothing.
+ */
+function endsNever(vevent: ICAL.Component): boolean {
+  const rule = vevent.getFirstPropertyValue('rrule') as { count?: number; until?: unknown } | null
+  return rule !== null && !rule.count && !rule.until
+}
+
 export interface ExpansionBudget {
   steps: number // recurrence iterator steps left
   results: number // events/occurrences left to return
+  // Set when a guard dropped occurrences that belong in the window. Read after
+  // the parse, it is the only way to tell a day that is empty from a day that
+  // was cut short: without it the view draws the part it managed and says
+  // nothing (#118).
+  truncated: boolean
 }
 
 /** The dates a caller wants occurrences for. `to` is inclusive of its instant. */
@@ -82,7 +98,7 @@ export interface ExpansionWindow {
 }
 
 export function newExpansionBudget(): ExpansionBudget {
-  return { steps: 100_000, results: 20_000 }
+  return { steps: 100_000, results: 20_000, truncated: false }
 }
 
 /**
@@ -123,7 +139,10 @@ export function parseEvents(
   const results: CalendarEvent[] = []
 
   for (const vevent of vevents) {
-    if (budget.results <= 0) break
+    if (budget.results <= 0) {
+      budget.truncated = true
+      break
+    }
     try {
       // A VEVENT carrying RECURRENCE-ID is an exception of a series, not an
       // event of its own: the series iterator applies it (ical.js relates the
@@ -144,7 +163,13 @@ export function parseEvents(
         // used to spend all 100,000 shared steps and the ordinary weekly
         // meeting after them vanished from the view (#109).
         const skipped = stepsBefore(vevent, rangeStart)
-        if (skipped !== null && skipped > MAX_STEPS_PER_EVENT) continue
+        if (skipped !== null && skipped > MAX_STEPS_PER_EVENT) {
+          // Skipped or walked, this series shows nothing. It is a loss worth
+          // reporting only when the rule never ends, because then it certainly
+          // does have occurrences in the window that the walk would not reach.
+          if (endsNever(vevent)) budget.truncated = true
+          continue
+        }
 
         const rruleStr = vevent.getFirstProperty('rrule')?.getFirstValue()?.toString() ?? undefined
         const reminder = readReminder(vevent)
@@ -152,12 +177,19 @@ export function parseEvents(
         let next: ICAL.Time | null
         let inRange = 0
         let total = 0
+        let pastWindow = false
         while (total < MAX_STEPS_PER_EVENT && budget.steps > 0 && (next = iterator.next())) {
           total++
           budget.steps--
-          if (next.compare(rangeEnd) > 0) break
+          if (next.compare(rangeEnd) > 0) {
+            pastWindow = true
+            break
+          }
           if (next.compare(rangeStart) < 0) continue
-          if (inRange++ >= MAX_OCCURRENCES_PER_EVENT || budget.results <= 0) break
+          if (inRange++ >= MAX_OCCURRENCES_PER_EVENT || budget.results <= 0) {
+            budget.truncated = true
+            break
+          }
           budget.results--
           const occurrence = ev.getOccurrenceDetails(next)
           const allDay = occurrence.startDate.isDate
@@ -183,6 +215,14 @@ export function parseEvents(
             organizer: parseOrganizer(item.component),
             attendees: parseAttendees(item.component)
           })
+        }
+        // Stopped at a cap rather than at the end of the window or the end of
+        // the series. A walk that ends on its last allowed step may also have
+        // been a series that happened to finish there, and the two cannot be
+        // told apart from here: reporting is the right way to be wrong, since
+        // the alternative leaves the user trusting a day that was cut short.
+        if (!pastWindow && (total >= MAX_STEPS_PER_EVENT || budget.steps <= 0)) {
+          budget.truncated = true
         }
       } else {
         const dtstart = ev.startDate
