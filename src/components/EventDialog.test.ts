@@ -298,6 +298,40 @@ describe('how a monthly rule is described', () => {
     expect(monthly(monthlyOn(31))).toContain('Last Tue')
   })
 
+  it('says nothing about NaN while the date field is empty', async () => {
+    // Clearing the field is one keystroke and the recurrence block sits
+    // directly under it. Measured before the fix: "On day NaN On the
+    // NaNundefined" (#193) - getDate() on an Invalid Date is NaN, and
+    // getNthWeekday reads the same NaN plus DAY_NAMES[NaN] and returns the
+    // string "NaNundefined", which nthWeekdayLabel cannot parse and hands back
+    // unchanged. Until the field is a date again the labels describe the start
+    // the event still has.
+    const w = monthlyOn(10)
+    expect(monthly(w)).toContain('2nd Tue')
+
+    await fill(w, 'Start', '')
+
+    expect(monthly(w)).not.toContain('NaN')
+    expect(monthly(w)).toContain('On day 10')
+    expect(monthly(w)).toContain('2nd Tue')
+  })
+
+  it('falls back to the dragged slot when the event is new', async () => {
+    // A new event has no stored start to fall back to, so the slot the dialog
+    // was opened on is the only date it knows.
+    const w = dialog({
+      defaultStart: new Date(2026, 2, 3, 9, 0),
+      defaultEnd: new Date(2026, 2, 3, 10, 0)
+    })
+    await field(w, 'Repeat').setValue('MONTHLY')
+    expect(monthly(w)).toContain('1st Tue')
+
+    await fill(w, 'Start', '')
+
+    expect(monthly(w)).not.toContain('NaN')
+    expect(monthly(w)).toContain('On day 3')
+  })
+
   it('follows the start date while the form is open', async () => {
     // All-day and timed events keep their start in two different fields, and
     // only the one in use is updated as the user types. Reading the wrong one,
