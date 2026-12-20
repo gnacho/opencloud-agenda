@@ -1,0 +1,665 @@
+// @vitest-environment happy-dom
+//
+// Issue #93: EventDialog.vue is 837 lines and had no test, and it is the form
+// every event in the app is written through.
+//
+// Everything here is driven through the seam the dialog really has with the
+// rest of the app: props in, one of eight events out. The dialog never writes
+// anything itself - the view does - so what a test has to pin is the payload,
+// not the internals. That is the same choice CalendarView.test.ts made, and the
+// reason a full split of that file changed none of its tests (#77).
+//
+// Fields are found through their <label>, the way a user finds them, rather
+// than by index: a reordered form should not fail a test about reminders.
+import { describe, it, expect, vi } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createGettext } from 'vue3-gettext'
+import EventDialog from '@/components/EventDialog.vue'
+import type { Calendar, CalendarEvent } from '@/services/caldav'
+
+// English msgids are the keys, so an empty catalogue returns the source string
+// and the assertions can quote the message the user actually reads.
+const gettext = createGettext({
+  availableLanguages: { en: 'English' },
+  defaultLanguage: 'en',
+  translations: {}
+})
+
+vi.mock('uuid', () => ({ v4: () => 'fixed-uuid' }))
+
+const CALENDARS: Calendar[] = [
+  { href: '/remote.php/dav/calendars/u/one/', displayName: 'One', color: '#111111' },
+  { href: '/remote.php/dav/calendars/u/two/', displayName: 'Two', color: '#222222' }
+] as Calendar[]
+
+const ONE = CALENDARS[0].href
+const TWO = CALENDARS[1].href
+
+function dialog(props: Record<string, unknown> = {}) {
+  return mount(EventDialog, {
+    global: { plugins: [gettext] },
+    props: { calendars: CALENDARS, activeCalendarHref: ONE, ...props }
+  })
+}
+
+/** The control inside the <label> whose text starts with `name`. */
+function field(w: VueWrapper, name: string) {
+  const label = w.findAll('label').find((l) => l.text().trim().startsWith(name))
+  if (!label)
+    throw new Error(
+      `no field labelled ${name}; have: ${w
+        .findAll('label')
+        .map((l) => l.text().trim().slice(0, 20))
+        .join(' / ')}`
+    )
+  const control = label.find('input, select, textarea')
+  if (!control.exists()) throw new Error(`the field labelled ${name} holds no control`)
+  return control
+}
+
+async function fill(w: VueWrapper, name: string, value: string) {
+  await field(w, name).setValue(value)
+}
+
+/** The button whose label is exactly `text`. */
+function button(w: VueWrapper, text: string) {
+  const b = w.findAll('button').find((x) => x.text().trim() === text)
+  if (!b)
+    throw new Error(
+      `no button "${text}"; have: ${w
+        .findAll('button')
+        .map((x) => x.text().trim())
+        .join(' / ')}`
+    )
+  return b
+}
+
+async function save(w: VueWrapper) {
+  await button(w, 'Save').trigger('click')
+}
+
+/** Payload of the single `name` event, asserting exactly one was emitted. */
+function payload(w: VueWrapper, name: string): any {
+  const fired = w.emitted(name)
+  expect(fired, `expected one ${name}`).toBeTruthy()
+  expect(fired!.length).toBe(1)
+  return fired![0][0]
+}
+
+// The eight the component declares. Native DOM events bubble into emitted()
+// too, and a test about what the dialog decided should not be reading those.
+const DECLARED = [
+  'save',
+  'update',
+  'update-instance',
+  'update-following',
+  'delete',
+  'delete-occurrence',
+  'delete-following',
+  'close'
+] as const
+
+/** Every event the dialog emitted, so a test can assert on what it did NOT do. */
+function fired(w: VueWrapper): string[] {
+  return DECLARED.filter((name) => (w.emitted(name)?.length ?? 0) > 0).sort()
+}
+
+const BASE_EVENT: CalendarEvent = {
+  uid: 'uid-1',
+  calendarHref: ONE + 'event.ics',
+  etag: '"etag-1"',
+  title: 'Standup',
+  start: new Date(2026, 2, 10, 9, 0),
+  end: new Date(2026, 2, 10, 9, 30),
+  allDay: false
+} as CalendarEvent
+
+function event(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
+  return { ...BASE_EVENT, ...overrides } as CalendarEvent
+}
+
+describe('a new event', () => {
+  it('emits what the view should write, and nothing else', async () => {
+    const w = dialog({
+      defaultStart: new Date(2026, 2, 10, 9, 0),
+      defaultEnd: new Date(2026, 2, 10, 10, 0)
+    })
+    await fill(w, 'Title', '  Standup  ')
+    await fill(w, 'Location', 'Room 2')
+    await save(w)
+
+    const saved = payload(w, 'save')
+    // Trimmed: a title that is only spaces is rejected, so one with spaces
+    // around it must not reach the server with them.
+    expect(saved.title).toBe('Standup')
+    expect(saved.location).toBe('Room 2')
+    expect(saved.calendarHref).toBe(ONE)
+    expect(saved.allDay).toBe(false)
+    expect(saved.start).toEqual(new Date(2026, 2, 10, 9, 0))
+    expect(saved.end).toEqual(new Date(2026, 2, 10, 10, 0))
+    // A new event has no identity yet: the view assigns it.
+    expect('uid' in saved).toBe(false)
+    expect('etag' in saved).toBe(false)
+    expect(fired(w)).toEqual(['save'])
+  })
+
+  it('leaves the optional text out rather than sending empty strings', async () => {
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await save(w)
+
+    const saved = payload(w, 'save')
+    // undefined and '' are not the same thing downstream: one omits the
+    // property from the ICS, the other writes an empty one.
+    expect(saved.location).toBeUndefined()
+    expect(saved.description).toBeUndefined()
+  })
+
+  it('falls back to the first calendar when the host has no active one', async () => {
+    const w = dialog({ activeCalendarHref: null })
+    await fill(w, 'Title', 'Standup')
+    await save(w)
+    expect(payload(w, 'save').calendarHref).toBe(ONE)
+  })
+})
+
+describe('all-day events', () => {
+  // DTEND is exclusive in RFC 5545 and inclusive in the date input, so the
+  // dialog subtracts a day to show it and the save path adds it back. Get the
+  // direction wrong and every all-day event quietly loses or gains its last
+  // day - a holiday that ends on the wrong date, with nothing looking broken.
+  it('shows the last day covered, not the exclusive end', () => {
+    const w = dialog({
+      event: event({
+        allDay: true,
+        start: new Date(2026, 2, 10),
+        end: new Date(2026, 2, 13) // exclusive: covers the 10th to the 12th
+      })
+    })
+    expect((field(w, 'Start').element as HTMLInputElement).value).toBe('2026-03-10')
+    expect((field(w, 'End').element as HTMLInputElement).value).toBe('2026-03-12')
+  })
+
+  it('puts the exclusive end back when saving an untouched one', async () => {
+    const w = dialog({
+      event: event({
+        allDay: true,
+        start: new Date(2026, 2, 10),
+        end: new Date(2026, 2, 13)
+      })
+    })
+    await save(w)
+
+    const updated = payload(w, 'update')
+    // The round trip has to be lossless: opening an event and pressing Save
+    // without touching anything must not move it.
+    expect(updated.start).toEqual(new Date(2026, 2, 10))
+    expect(updated.end).toEqual(new Date(2026, 2, 13))
+    expect(updated.allDay).toBe(true)
+  })
+
+  it('covers a single day when both ends are the same date', async () => {
+    const w = dialog()
+    await fill(w, 'Title', 'Holiday')
+    await field(w, 'All day').setValue(true)
+    await fill(w, 'Start', '2026-03-10')
+    await fill(w, 'End', '2026-03-10')
+    await save(w)
+
+    const saved = payload(w, 'save')
+    expect(saved.start).toEqual(new Date(2026, 2, 10))
+    // One day covered means DTEND is the next day, not the same one: an equal
+    // pair would be a zero-length event that some clients draw nowhere.
+    expect(saved.end).toEqual(new Date(2026, 2, 11))
+  })
+
+  it('shifts by a calendar day across the spring-forward date, not by 24 hours', async () => {
+    // The suite is pinned to Europe/Berlin (vitest.config.ts), which springs
+    // forward on 2026-03-29, so that local day is 23 h long.
+    // Adding milliseconds instead of a day lands at 01:00 on the 30th, and the
+    // event stops being all-day as far as the ICS builder is concerned.
+    const w = dialog()
+    await fill(w, 'Title', 'Long weekend')
+    await field(w, 'All day').setValue(true)
+    await fill(w, 'Start', '2026-03-28')
+    await fill(w, 'End', '2026-03-29')
+    await save(w)
+
+    const saved = payload(w, 'save')
+    expect(saved.end).toEqual(new Date(2026, 2, 30))
+    expect(saved.end.getHours()).toBe(0)
+  })
+
+  it('turns a timed event into an all-day one through the checkbox', async () => {
+    const w = dialog({ event: event() })
+    await field(w, 'All day').setValue(true)
+    await fill(w, 'Start', '2026-03-10')
+    await fill(w, 'End', '2026-03-10')
+    await save(w)
+
+    const updated = payload(w, 'update')
+    expect(updated.allDay).toBe(true)
+    expect(updated.start).toEqual(new Date(2026, 2, 10))
+    expect(updated.end).toEqual(new Date(2026, 2, 11))
+  })
+})
+
+describe('recurrence the dialog cannot express', () => {
+  // The repeat controls model a subset of RRULE. A rule using anything else
+  // has to survive an edit untouched, or opening an event to fix a typo in its
+  // title quietly rewrites when it happens - and the user is never told.
+  const EXOTIC = 'FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1'
+
+  it('writes the original rule back when the recurrence was not touched', async () => {
+    const w = dialog({ event: event({ rrule: EXOTIC, seriesUid: undefined }) })
+    await fill(w, 'Title', 'Payday')
+    await save(w)
+
+    expect(payload(w, 'update').rrule).toBe(EXOTIC)
+  })
+
+  it('replaces it once the user changes the recurrence on purpose', async () => {
+    const w = dialog({ event: event({ rrule: EXOTIC, seriesUid: undefined }) })
+    await field(w, 'Repeat').setValue('WEEKLY')
+    await save(w)
+
+    const rrule = payload(w, 'update').rrule as string
+    // The user asked for weekly, so the exotic parts go: keeping them would
+    // mean the control did nothing, which is worse than losing them.
+    expect(rrule).toContain('FREQ=WEEKLY')
+    expect(rrule).not.toContain('BYSETPOS')
+  })
+
+  it('rebuilds a rule it can express even when the user only edited the title', async () => {
+    // Nothing is preserved here because nothing would be lost: the form can
+    // say this rule in full, so round-tripping it through the controls is
+    // not a rewrite.
+    const w = dialog({ event: event({ rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', seriesUid: undefined }) })
+    await fill(w, 'Title', 'Standup renamed')
+    await save(w)
+
+    const rrule = payload(w, 'update').rrule as string
+    expect(rrule).toContain('FREQ=WEEKLY')
+    expect(rrule).toContain('MO')
+    expect(rrule).toContain('WE')
+  })
+
+  it('does not invent a rule for an event that never had one', async () => {
+    const w = dialog({ event: event() })
+    await fill(w, 'Title', 'Still one-off')
+    await save(w)
+    expect(payload(w, 'update').rrule).toBeUndefined()
+  })
+
+  it('drops the rule when the user turns repeating off', async () => {
+    const w = dialog({ event: event({ rrule: 'FREQ=WEEKLY;BYDAY=MO', seriesUid: undefined }) })
+    await field(w, 'Repeat').setValue('NONE')
+    await save(w)
+    expect(payload(w, 'update').rrule).toBeUndefined()
+  })
+})
+
+describe('reminders', () => {
+  it('sends no reminder as absent, not as zero', async () => {
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await save(w)
+    // 0 is a legitimate offset meaning "at the time of the event", so the two
+    // cannot share a representation.
+    expect(payload(w, 'save').reminderMinutes).toBeUndefined()
+  })
+
+  it('sends the chosen offset as a number, not the string the select holds', async () => {
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await field(w, 'Reminder').setValue('60')
+    await save(w)
+    expect(payload(w, 'save').reminderMinutes).toBe(60)
+  })
+
+  it('tells "at event time" apart from "no reminder"', async () => {
+    // The pair the select stores as '0' and 'none'. They are one keystroke
+    // apart in the markup and mean opposite things, and `0` is falsy, which is
+    // how this kind of field ends up dropping the alarm it was asked for.
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await field(w, 'Reminder').setValue('0')
+    await save(w)
+    expect(payload(w, 'save').reminderMinutes).toBe(0)
+  })
+
+  it('keeps an alarm it cannot represent instead of deleting it', async () => {
+    // An alarm the dialog has no control for - a second one, an absolute
+    // trigger, an email action. Saving must not be a way to lose it.
+    const w = dialog({ event: event({ foreignAlarm: true }) })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+
+    const updated = payload(w, 'update')
+    expect(updated.foreignAlarm).toBe(true)
+    expect(updated.reminderMinutes).toBeUndefined()
+  })
+
+  it('lets the user replace that alarm with one the dialog does own', async () => {
+    const w = dialog({ event: event({ foreignAlarm: true }) })
+    await field(w, 'Reminder').setValue('10')
+    await save(w)
+
+    const updated = payload(w, 'update')
+    expect(updated.reminderMinutes).toBe(10)
+    expect(updated.foreignAlarm).toBeUndefined()
+  })
+})
+
+describe('an event that belongs to a series', () => {
+  // Writing one occurrence, the rest of the series, or all of it are three
+  // different operations on the server. The dialog must not guess which.
+  const SERIES = () => event({ seriesUid: 'series-1', rrule: 'FREQ=WEEKLY;BYDAY=MO' })
+
+  /** The scope question, driven through its contract rather than its markup. */
+  function scope(w: VueWrapper) {
+    const child = w.findComponent({ name: 'ScopeDialog' })
+    expect(child.exists(), 'the scope question was never asked').toBe(true)
+    return child
+  }
+
+  it('asks before writing anything at all', async () => {
+    const w = dialog({ event: SERIES() })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+
+    expect(fired(w)).toEqual([])
+    expect(
+      scope(w)
+        .props('options')
+        .map((o: any) => o.id)
+    ).toEqual(['this', 'following', 'all'])
+    // The form's own actions are replaced by the question, so there is no
+    // second Save behind it to press. The Save still on screen is the scope
+    // question's confirm button, which is what `confirmLabel` is for.
+    expect(w.find('.actions').exists()).toBe(false)
+    expect(scope(w).props('confirmLabel')).toBe('Save')
+  })
+
+  it('maps each answer to its own event', async () => {
+    for (const [answer, expected] of [
+      ['this', 'update-instance'],
+      ['following', 'update-following'],
+      ['all', 'update']
+    ] as const) {
+      const w = dialog({ event: SERIES() })
+      await fill(w, 'Title', 'Renamed')
+      await save(w)
+      await scope(w).vm.$emit('confirm', answer)
+
+      expect(payload(w, expected).title).toBe('Renamed')
+      expect(fired(w)).toEqual([expected])
+    }
+  })
+
+  it('writes nothing when the question is dismissed', async () => {
+    const w = dialog({ event: SERIES() })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+    await scope(w).vm.$emit('cancel')
+
+    expect(fired(w)).toEqual([])
+    // And the form comes back, rather than leaving the user with no way out.
+    expect(w.findAll('button').map((b) => b.text().trim())).toContain('Save')
+  })
+
+  it('does not even ask when the form is not valid', async () => {
+    // The order matters: validation runs before the question, so a user with
+    // an empty title is told what is wrong instead of being asked a scope
+    // question whose every answer would be refused anyway.
+    const w = dialog({ event: SERIES() })
+    await fill(w, 'Title', '   ')
+    await save(w)
+
+    expect(w.findComponent({ name: 'ScopeDialog' }).exists()).toBe(false)
+    expect(fired(w)).toEqual([])
+    expect(w.text()).toContain('Title is required.')
+  })
+
+  it('asks the same question for a delete, and routes it to the delete events', async () => {
+    for (const [answer, expected] of [
+      ['this', 'delete-occurrence'],
+      ['following', 'delete-following'],
+      ['all', 'delete']
+    ] as const) {
+      const w = dialog({ event: SERIES() })
+      await button(w, 'Delete').trigger('click')
+      await scope(w).vm.$emit('confirm', answer)
+
+      expect(payload(w, expected).uid).toBe('uid-1')
+      expect(fired(w)).toEqual([expected])
+    }
+  })
+
+  it('forgets a pending question when the dialog is handed another event', async () => {
+    // The dialog is reused rather than remounted, so a question left open
+    // would greet the next event with the previous one's decision pending.
+    const w = dialog({ event: SERIES() })
+    await save(w)
+    expect(scope(w).exists()).toBe(true)
+
+    await w.setProps({ event: event({ uid: 'uid-2', seriesUid: 'series-2' }) })
+    expect(w.findComponent({ name: 'ScopeDialog' }).exists()).toBe(false)
+  })
+
+  it('does not offer a reminder it would silently drop', () => {
+    // The series helpers own title, description and location and leave VALARM
+    // and ATTENDEE alone, so offering those controls here would be a lie.
+    const w = dialog({ event: SERIES() })
+    expect(() => field(w, 'Reminder')).toThrow()
+  })
+})
+
+describe('guests', () => {
+  /** The guest inputs, which live outside a <label>. */
+  function guests(w: VueWrapper) {
+    return w.findAll('.attendee-row input')
+  }
+
+  it('wraps a bare address back into the URI the ICS needs', async () => {
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await button(w, '+ Add guest').trigger('click')
+    await guests(w)[0].setValue('ada@example.org')
+    await save(w)
+
+    // CAL-ADDRESS must be a URI (RFC 5545 §3.3.3); the input edits the bare
+    // address because that is what a user types.
+    expect(payload(w, 'save').attendees).toEqual([{ email: 'mailto:ada@example.org' }])
+  })
+
+  it('shows a stored address without the scheme, and writes it back with it', async () => {
+    const w = dialog({
+      event: event({
+        attendees: [{ email: 'mailto:ada@example.org', cn: 'Ada', partstat: 'ACCEPTED' }]
+      })
+    })
+    expect((guests(w)[0].element as HTMLInputElement).value).toBe('ada@example.org')
+
+    await save(w)
+    // Everything except the address passes through: the dialog does not own
+    // the participation status, and rewriting it would discard an answer.
+    expect(payload(w, 'update').attendees).toEqual([
+      { email: 'mailto:ada@example.org', cn: 'Ada', partstat: 'ACCEPTED' }
+    ])
+  })
+
+  it('drops a row left empty instead of writing a bare mailto:', async () => {
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await button(w, '+ Add guest').trigger('click')
+    await button(w, '+ Add guest').trigger('click')
+    await guests(w)[0].setValue('ada@example.org')
+    await save(w)
+
+    expect(payload(w, 'save').attendees).toEqual([{ email: 'mailto:ada@example.org' }])
+  })
+
+  it('removes the row the user asked to remove, not the last one', async () => {
+    const w = dialog({
+      event: event({
+        attendees: [
+          { email: 'mailto:one@example.org' },
+          { email: 'mailto:two@example.org' },
+          { email: 'mailto:three@example.org' }
+        ]
+      })
+    })
+    // The remove buttons are keyed by index inside a v-for, which is where an
+    // off-by-one takes out the wrong guest.
+    await w.findAll('.btn-attendee-remove')[1].trigger('click')
+    await save(w)
+
+    expect(payload(w, 'update').attendees).toEqual([
+      { email: 'mailto:one@example.org' },
+      { email: 'mailto:three@example.org' }
+    ])
+  })
+
+  it('cannot be edited on a series, because the series helpers leave it alone', () => {
+    const w = dialog({
+      event: event({ seriesUid: 's-1', attendees: [{ email: 'mailto:ada@example.org' }] })
+    })
+    expect((guests(w)[0].element as HTMLInputElement).disabled).toBe(true)
+    expect(w.find('.btn-add-attendee').exists()).toBe(false)
+    expect(w.find('.btn-attendee-remove').exists()).toBe(false)
+  })
+})
+
+describe('what it refuses to write', () => {
+  const cases: [string, (w: VueWrapper) => Promise<void>, string][] = [
+    [
+      'a title of nothing but spaces',
+      async (w) => {
+        await fill(w, 'Title', '   ')
+      },
+      'Title is required.'
+    ],
+    [
+      'an end before the start',
+      async (w) => {
+        await fill(w, 'Title', 'Standup')
+        await fill(w, 'Start', '2026-03-10T10:00')
+        await fill(w, 'End', '2026-03-10T09:00')
+      },
+      'End must be after start.'
+    ],
+    [
+      'a date field left empty',
+      async (w) => {
+        await fill(w, 'Title', 'Standup')
+        await fill(w, 'End', '')
+      },
+      'Please enter a valid date and time.'
+    ]
+  ]
+
+  for (const [name, setup, message] of cases) {
+    it(`says why, and emits nothing, for ${name}`, async () => {
+      const w = dialog()
+      await setup(w)
+      await save(w)
+
+      expect(fired(w)).toEqual([])
+      // An empty field yields an Invalid Date, which compares false against
+      // everything, so comparing the two dates alone used to let it through.
+      expect(w.find('.error-msg').text()).toBe(message)
+    })
+  }
+
+  it('clears the complaint once the form is fixed', async () => {
+    const w = dialog()
+    await save(w)
+    expect(w.find('.error-msg').exists()).toBe(true)
+
+    await fill(w, 'Title', 'Standup')
+    await save(w)
+    expect(w.find('.error-msg').exists()).toBe(false)
+    expect(fired(w)).toEqual(['save'])
+  })
+})
+
+describe('editing an existing event', () => {
+  // The dialog builds its payload twice, in two different functions: once for
+  // a new event and once for an edit. The rules have to hold in both, and a
+  // test that only drives one of them says nothing about the other - which is
+  // how these two came to be written (the mutation sweep for #93 survived on
+  // the edit path while passing on the create path).
+  it('trims the title here too', async () => {
+    const w = dialog({ event: event() })
+    await fill(w, 'Title', '  Renamed  ')
+    await save(w)
+    expect(payload(w, 'update').title).toBe('Renamed')
+  })
+
+  it('omits text the user emptied instead of writing an empty property', async () => {
+    const w = dialog({ event: event({ location: 'Room 2', description: 'Notes' }) })
+    await fill(w, 'Location', '')
+    await fill(w, 'Description', '')
+    await save(w)
+
+    const updated = payload(w, 'update')
+    expect(updated.location).toBeUndefined()
+    expect(updated.description).toBeUndefined()
+  })
+
+  it('carries the identity the server needs to match the write', async () => {
+    const w = dialog({ event: event() })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+
+    const updated = payload(w, 'update')
+    // etag is what makes the write conditional; losing it turns a safe update
+    // into a blind overwrite.
+    expect(updated.uid).toBe('uid-1')
+    expect(updated.etag).toBe('"etag-1"')
+  })
+})
+
+describe('moving an event to another calendar', () => {
+  it('builds a fresh file name and keeps the UID the series is identified by', async () => {
+    const w = dialog({ event: event() })
+    await field(w, 'Calendar').setValue(TWO)
+    await save(w)
+
+    const updated = payload(w, 'update')
+    // A fresh UUID for the path, the stored UID untouched: the two are not the
+    // same thing, and putting the UID in the path leaks it into the URL.
+    expect(updated.calendarHref).toBe(TWO.replace(/\/$/, '') + '/fixed-uuid.ics')
+    expect(updated.uid).toBe('uid-1')
+  })
+
+  it('leaves the href alone when the calendar did not change', async () => {
+    const w = dialog({ event: event() })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+    expect(payload(w, 'update').calendarHref).toBe(ONE + 'event.ics')
+  })
+
+  it('refuses to move a recurring event, and says so', async () => {
+    const w = dialog({ event: event({ seriesUid: 'series-1' }) })
+    await field(w, 'Calendar').setValue(TWO)
+    await save(w)
+    await w.findComponent({ name: 'ScopeDialog' }).vm.$emit('confirm', 'all')
+
+    expect(fired(w)).toEqual([])
+    expect(w.text()).toContain('Moving recurring events between calendars is not supported.')
+  })
+})
+
+describe('while the parent is writing', () => {
+  it('disables every action rather than accepting a second submit', async () => {
+    const w = dialog({ event: event(), saving: true })
+    for (const label of ['Delete', 'Cancel']) {
+      expect((button(w, label).element as HTMLButtonElement).disabled).toBe(true)
+    }
+    // The primary button says what is happening instead of inviting a retry.
+    expect(w.find('button.primary').text()).toBe('Saving…')
+    expect((w.find('button.primary').element as HTMLButtonElement).disabled).toBe(true)
+  })
+})
