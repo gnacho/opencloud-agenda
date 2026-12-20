@@ -440,6 +440,9 @@ function nthWeekdayLabel(byday: string): string {
   const m = byday.match(/^(-?\d+)([A-Z]{2})$/)
   if (!m) return byday
   const n = parseInt(m[1], 10)
+  // The `?? m[2]` cannot be read: the only caller passes getNthWeekday, which
+  // builds its day out of DAY_NAMES, and DAY_LABELS covers all seven of them.
+  // If the regex above matched, the lookup hit. Measured as unreachable (#192).
   const day = DAY_LABELS[m[2]] ?? m[2]
   const ord = n === -1 ? t('Last') : (ORDINALS[n - 1] ?? `${n}.`)
   return `${ord} ${day}`
@@ -522,6 +525,9 @@ const INTERVAL_UNITS: Record<string, string> = {
   MONTHLY: t('month(s)'),
   YEARLY: t('year(s)')
 }
+// The `?? ''` cannot be read either: the interval row is behind
+// v-if="repeatFreq !== 'NONE'", and INTERVAL_UNITS has the four frequencies
+// that leaves. Measured as unreachable (#192).
 const intervalUnitLabel = computed(() => INTERVAL_UNITS[form.repeatFreq] ?? '')
 
 // Set by the recurrence controls themselves, not derived from the form state:
@@ -539,6 +545,12 @@ const unmodelledParts = computed(() =>
 function buildRrule(): string | undefined {
   return buildRruleUtil({
     freq: form.repeatFreq,
+    // Redundant with buildRruleUtil, measured (#192): it writes INTERVAL only
+    // when the value is > 1, so 0 and a negative one already come out as a
+    // plain FREQ. Kept because the model should not carry a number the RFC
+    // does not allow. Removing the clamp alone changes nothing; removing it
+    // together with the `> 1` there is caught, by the test named "never writes
+    // an interval below one".
     interval: form.repeatInterval >= 1 ? form.repeatInterval : 1,
     days: form.repeatDays,
     monthlyType: form.monthlyType,
