@@ -117,6 +117,31 @@ describe('parseTasks', () => {
     expect(task.percentComplete).toBe(100)
   })
 
+  // Issue #79: the valid range was pinned at the bottom (PRIORITY:0 above) and
+  // open at the top, so narrowing it to 1..8 passed the whole suite.
+  it.each([
+    ['1', 1],
+    ['5', 5],
+    ['9', 9],
+    ['10', undefined],
+    ['-1', undefined],
+    ['high', undefined]
+  ])('reads PRIORITY:%s as %s', (written, expected) => {
+    const raw = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VTODO',
+      'UID:t',
+      'SUMMARY:Ranged',
+      `PRIORITY:${written}`,
+      'DTSTAMP:20260101T000000Z',
+      'END:VTODO',
+      'END:VCALENDAR'
+    )
+    const [task] = parseTasks(raw, href)
+    expect(task.priority).toBe(expected)
+  })
+
   it('only reads VTODO, ignoring VEVENT in the same object', () => {
     const raw = ics(
       'BEGIN:VCALENDAR',
