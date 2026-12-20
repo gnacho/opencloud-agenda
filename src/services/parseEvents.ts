@@ -49,12 +49,14 @@ const LONGEST_STEP_SECONDS: Record<string, number> = {
  *
  * Only a plain FREQ/INTERVAL rule can be counted: with no BY* parts it repeats
  * on a fixed period, so the answer is arithmetic. A BY* part adds or removes
- * occurrences within each period, and an RDATE or a second RRULE puts dates in
- * the series that have nothing to do with the rule, so those are walked.
+ * occurrences within each period and a second RRULE is a second series, so
+ * those are walked. An RDATE does not stop the count any more: the dates it
+ * names are emitted before the walk is even considered (#124), so what is left
+ * to decide here is only whether the rule itself can arrive.
  */
 function stepsBefore(vevent: ICAL.Component, from: ICAL.Time): number | null {
   const rrules = vevent.getAllProperties('rrule')
-  if (rrules.length !== 1 || vevent.getAllProperties('rdate').length > 0) return null
+  if (rrules.length !== 1) return null
 
   const rule: any = rrules[0].getFirstValue()
   if (!rule?.freq || (rule.parts && Object.keys(rule.parts).length > 0)) return null
@@ -175,6 +177,76 @@ export function parseEvents(
         // every other event of the calendar: two FREQ=HOURLY events from 2000
         // used to spend all 100,000 shared steps and the ordinary weekly
         // meeting after them vanished from the view (#109).
+        const rruleStr = vevent.getFirstProperty('rrule')?.getFirstValue()?.toString() ?? undefined
+        const reminder = readReminder(vevent)
+
+        /** One occurrence of this series, at the instant given. */
+        const occurrenceAt = (time: ICAL.Time, end?: ICAL.Time): CalendarEvent => {
+          const occurrence = ev.getOccurrenceDetails(time)
+          // An edited occurrence keeps its own SUMMARY, DESCRIPTION and
+          // LOCATION, so read them from the occurrence details rather than
+          // from the series master.
+          const item = occurrence.item ?? ev
+          return {
+            uid: `${ev.uid}_${time.toUnixTime()}`,
+            seriesUid: ev.uid,
+            title: item.summary || '(no title)',
+            start: occurrence.startDate.toJSDate(),
+            end: (end ?? occurrence.endDate).toJSDate(),
+            allDay: occurrence.startDate.isDate,
+            description: item.description || undefined,
+            location: item.location || undefined,
+            color: safeColor(item.component.getFirstPropertyValue('color')) ?? color,
+            rrule: rruleStr,
+            calendarHref,
+            etag,
+            recurrenceId: time.toJSDate(),
+            ...reminder,
+            organizer: parseOrganizer(item.component),
+            attendees: parseAttendees(item.component)
+          }
+        }
+
+        // The dates written into the event by hand, taken straight off the
+        // component instead of waiting for the walk to reach them. ical.js
+        // merges RDATEs into the series iterator, so a rule the walk cannot
+        // finish used to take them down with it: an hourly series from 1900
+        // with an RDATE last week returned nothing at all (#124).
+        const excluded = new Set(
+          vevent
+            .getAllProperties('exdate')
+            .flatMap((prop) => prop.getValues() as ICAL.Time[])
+            .map((time) => time.toUnixTime())
+        )
+        // What has been emitted for this series already, so the walk does not
+        // draw an RDATE a second time. RFC 5545 makes the recurrence set the
+        // union of the rule and the RDATEs, and a date in both appeared twice,
+        // with the same UID, one on top of the other.
+        const emitted = new Set<number>()
+        for (const value of vevent
+          .getAllProperties('rdate')
+          .flatMap((prop) => prop.getValues() as (ICAL.Time | ICAL.Period)[])) {
+          // VALUE=PERIOD names its own end; anything else takes the master's
+          // duration, which is what getOccurrenceDetails works out.
+          const period = value instanceof ICAL.Period ? value : null
+          const time = period ? period.start : (value as ICAL.Time)
+          if (time.compare(rangeStart) < 0 || time.compare(rangeEnd) > 0) continue
+          const instant = time.toUnixTime()
+          // An EXDATE cancels an RDATE, as it cancels anything else in the set.
+          if (excluded.has(instant) || emitted.has(instant)) continue
+          if (budget.results <= 0) {
+            budget.truncated = true
+            break
+          }
+          budget.results--
+          emitted.add(instant)
+          // Pushed out immediately rather than held back with the walked
+          // occurrences: a date somebody typed is not the thing to give up when
+          // a dense rule fills the cap, and it is bounded by the size of the
+          // file rather than generated.
+          results.push(occurrenceAt(time, period?.getEnd()))
+        }
+
         const skipped = stepsBefore(vevent, rangeStart)
         if (skipped !== null && skipped > MAX_STEPS_PER_EVENT) {
           // Skipped or walked, this series shows nothing. It is a loss worth
@@ -184,8 +256,6 @@ export function parseEvents(
           continue
         }
 
-        const rruleStr = vevent.getFirstProperty('rrule')?.getFirstValue()?.toString() ?? undefined
-        const reminder = readReminder(vevent)
         const iterator = ev.iterator()
         let next: ICAL.Time | null
         let total = 0
@@ -208,6 +278,9 @@ export function parseEvents(
             break
           }
           if (next.compare(rangeStart) < 0) continue
+          // Already emitted as an RDATE: the recurrence set is the union of the
+          // two, not the concatenation (#124).
+          if (emitted.has(next.toUnixTime())) continue
           if (budget.results <= 0) {
             budget.truncated = true
             break
@@ -235,30 +308,7 @@ export function parseEvents(
           }
           budget.results--
           if (next.compare(focusStart) < 0) leading++
-          const occurrence = ev.getOccurrenceDetails(next)
-          const allDay = occurrence.startDate.isDate
-          // An edited occurrence keeps its own SUMMARY, DESCRIPTION and
-          // LOCATION, so read them from the occurrence details rather than
-          // from the series master.
-          const item = occurrence.item ?? ev
-          mine.push({
-            uid: `${ev.uid}_${next.toUnixTime()}`,
-            seriesUid: ev.uid,
-            title: item.summary || '(no title)',
-            start: occurrence.startDate.toJSDate(),
-            end: occurrence.endDate.toJSDate(),
-            allDay,
-            description: item.description || undefined,
-            location: item.location || undefined,
-            color: safeColor(item.component.getFirstPropertyValue('color')) ?? color,
-            rrule: rruleStr,
-            calendarHref,
-            etag,
-            recurrenceId: next.toJSDate(),
-            ...reminder,
-            organizer: parseOrganizer(item.component),
-            attendees: parseAttendees(item.component)
-          })
+          mine.push(occurrenceAt(next))
         }
         for (let i = head; i < mine.length; i++) results.push(mine[i])
         // Stopped at a cap rather than at the end of the window or the end of
