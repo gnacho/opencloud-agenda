@@ -512,9 +512,18 @@ const form = reactive({
 })
 
 // Auto-compute Nth weekday from start date (used as default for monthly NTHWEEKDAY)
-const startDateForCalc = computed(
-  () => new Date(form.allDay ? form.startDate + 'T00:00:00' : form.startDateTime)
-)
+//
+// A field the user has emptied, or is halfway through typing, yields an Invalid
+// Date. Read straight, `getDate()` on it is NaN and getNthWeekday builds the
+// string "NaNundefined" out of it, and both were printed into the recurrence
+// labels exactly as they came: "On day NaN On the NaNundefined" (#193). Until
+// the field is a date again, the recurrence is described against the start the
+// event actually has - which is what those labels said a keystroke earlier.
+const recurrenceFallbackStart = props.event?.start ?? defaultStart
+const startDateForCalc = computed(() => {
+  const typed = new Date(form.allDay ? form.startDate + 'T00:00:00' : form.startDateTime)
+  return Number.isNaN(typed.getTime()) ? recurrenceFallbackStart : typed
+})
 const autoNthWeekday = computed(() => getNthWeekday(startDateForCalc.value))
 const autoNthWeekdayLabel = computed(() => nthWeekdayLabel(autoNthWeekday.value))
 const autoMonthDay = computed(() => startDateForCalc.value.getDate())
