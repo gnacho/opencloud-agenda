@@ -2,6 +2,17 @@ import { describe, it, expect } from 'vitest'
 import { sanitizeSubscriptions } from './useSubscriptions'
 
 describe('sanitizeSubscriptions', () => {
+  it('answers an empty list when the stored body is not a list at all', () => {
+    // The file is in the user's own storage and written by any client, so it
+    // can hold anything that is valid JSON. Without the Array.isArray check the
+    // object below reaches `raw.flatMap` and throws, and one bad write by
+    // another client takes the whole subscription list down - measured in #159,
+    // where dropping the check passed every other test in the repo.
+    expect(sanitizeSubscriptions({ 'https://example.com/a.ics': true })).toEqual([])
+    expect(sanitizeSubscriptions('[]')).toEqual([])
+    expect(sanitizeSubscriptions(null)).toEqual([])
+  })
+
   it('drops entries whose URL is not http(s)', () => {
     const subs = sanitizeSubscriptions([
       { id: 'a', name: 'ok', url: 'https://example.com/a.ics' },
