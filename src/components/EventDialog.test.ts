@@ -295,6 +295,28 @@ describe('reminders', () => {
   })
 })
 
+describe('what it looks like when it opens', () => {
+  it('says which of the two things it is doing', () => {
+    expect(dialog().find('h2').text()).toBe('New Event')
+    expect(dialog({ event: event() }).find('h2').text()).toBe('Edit Event')
+  })
+
+  it('arrives filled in with the event it was handed', () => {
+    const w = dialog({
+      event: event({ title: 'Team standup', location: 'Room 4', description: 'Daily sync' })
+    })
+    // Anything missing here is a field the user has to retype to keep, which
+    // is how an edit quietly becomes a deletion.
+    expect((field(w, 'Title').element as HTMLInputElement).value).toBe('Team standup')
+    expect((field(w, 'Location').element as HTMLInputElement).value).toBe('Room 4')
+    expect((field(w, 'Description').element as HTMLTextAreaElement).value).toBe('Daily sync')
+  })
+
+  it('offers nothing to delete for an event that does not exist yet', () => {
+    expect(() => button(dialog(), 'Delete')).toThrow()
+  })
+})
+
 describe('an event that belongs to a series', () => {
   // Writing one occurrence, the rest of the series, or all of it are three
   // different operations on the server. The dialog must not guess which.
