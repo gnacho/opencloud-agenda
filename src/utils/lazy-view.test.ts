@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { lazyView, clearReloadFlag, RELOAD_FLAG, type ReloadEnvironment } from './lazy-view'
+import { APP_ID } from '@/constants'
 import ViewUnavailable from '../components/ViewUnavailable.vue'
 
 /**
@@ -166,5 +167,15 @@ describe('the routes actually use it', () => {
   it('wraps all four of them', () => {
     const wrapped = [...source.matchAll(/component:\s*lazyView\(/g)]
     expect(wrapped).toHaveLength(4)
+  })
+})
+
+describe('the key the flag is stored under', () => {
+  it('names the app, and keeps naming it', () => {
+    // sessionStorage is shared with the host and every other extension, so an
+    // unprefixed key is a collision waiting to happen. Spelling the prefix out
+    // by hand is what let it go on saying `agenda` for a release after the
+    // rename (#87): it has to come from the constant.
+    expect(RELOAD_FLAG.startsWith(`${APP_ID}:`)).toBe(true)
   })
 })

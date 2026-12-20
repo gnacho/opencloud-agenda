@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
 import ViewUnavailable from '../components/ViewUnavailable.vue'
 import { reloadPage } from './reload'
+import { APP_ID } from '@/constants'
 
 /**
  * Loading a route's component in a tab that has outlived a deploy.
@@ -30,8 +31,13 @@ import { reloadPage } from './reload'
  * deploy, and would be missing for exactly the same reason.
  */
 
-/** Key of the once-per-session flag. Namespaced: `sessionStorage` is shared with the host. */
-export const RELOAD_FLAG = 'agenda:reloaded-after-a-failed-view'
+/**
+ * Key of the once-per-session flag. Namespaced: `sessionStorage` is shared with
+ * the host, so the prefix has to name this app and keep naming it. Written out
+ * by hand, it went on saying `agenda` for a release after the app stopped being
+ * called that (#87), which is what `APP_ID` is for.
+ */
+export const RELOAD_FLAG = `${APP_ID}:reloaded-after-a-failed-view`
 
 /**
  * The pieces of the browser this needs, injectable so that a test can watch
@@ -79,7 +85,7 @@ export function lazyView(
         return new Promise<Component>(() => {})
       }
 
-      console.error('agenda: a view failed to load', error)
+      console.error(`${APP_ID}: a view failed to load`, error)
       return ViewUnavailable
     }
   }
