@@ -86,6 +86,8 @@ const activeCalendarHref = ref<string | null>(PERSONAL)
 const subscriptionEvents = ref<any[]>([])
 const loading = ref<boolean>(false)
 const eventsTruncated = ref<boolean>(false)
+const subscriptionsTruncated = ref<boolean>(false)
+const expandFeedsFor = vi.fn()
 
 const calls = {
   updateEvent: vi.fn(),
@@ -131,7 +133,9 @@ vi.mock('@/composables/useSubscriptions', () => ({
     addSubscription: vi.fn(),
     removeSubscription: vi.fn(),
     toggleSubscription: vi.fn(),
-    fetchAll: vi.fn()
+    fetchAll: vi.fn(),
+    subscriptionsTruncated,
+    expandFeedsFor
   })
 }))
 
@@ -156,6 +160,8 @@ beforeEach(() => {
   activeCalendarHref.value = PERSONAL
   loading.value = false
   eventsTruncated.value = false
+  subscriptionsTruncated.value = false
+  expandFeedsFor.mockClear()
 })
 
 afterEach(() => {
@@ -185,6 +191,17 @@ describe('saying that the calendar is incomplete', () => {
     // "alert" would cut a screen reader off mid-sentence over a day that is
     // merely incomplete.
     expect(notice.attributes('role')).toBe('status')
+  })
+
+  it('shows the same notice when a subscribed calendar was the one cut short', async () => {
+    // A feed is expanded by useSubscriptions, not by useCalendar, so it has a
+    // flag of its own - and a user who cannot see today's event does not care
+    // which of the two dropped it (#120).
+    const w = mountView()
+    subscriptionsTruncated.value = true
+    await nextTick()
+
+    expect(w.find('.truncation-notice').exists()).toBe(true)
   })
 
   it('takes the notice away when a later load has everything', async () => {
@@ -355,6 +372,24 @@ describe('fetching for the visible range', () => {
     const end = new Date(2026, 3, 6)
     fc().datesSet({ start, end } as any)
     expect(calls.loadEvents).toHaveBeenCalledWith(start, end)
+  })
+
+  it('re-expands the feeds for the range it just moved to', async () => {
+    // Feeds used to be expanded once, around the moment they were downloaded,
+    // and never again: a daily event older than the per-series cap was drawn
+    // months in the past and nowhere near the days being looked at (#120).
+    mountView()
+    await nextTick()
+    const start = new Date(2026, 1, 23)
+    const end = new Date(2026, 3, 6)
+    fc().datesSet({ start, end } as any)
+
+    expect(expandFeedsFor).toHaveBeenCalledTimes(1)
+    const window = expandFeedsFor.mock.calls[0][0] as { from: Date; to: Date }
+    // The padded range, the same one the CalDAV calendars are asked for, so
+    // arrow navigation finds the neighbouring month already expanded.
+    expect(window.from.getTime()).toBeLessThan(start.getTime())
+    expect(window.to.getTime()).toBeGreaterThan(end.getTime())
   })
 
   it('refreshing discards the cache and re-reads the same range', async () => {

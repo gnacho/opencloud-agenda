@@ -6,10 +6,14 @@ async function flush() {
   for (let i = 0; i < 10; i++) await Promise.resolve()
 }
 import { useSubscriptions, mergeSubscriptions } from './useSubscriptions'
+import { parseEvents, type ExpansionBudget, type ExpansionWindow } from '@/services/caldav'
 
+// A vi.fn rather than a plain stub: most tests here only need it to stay out of
+// the way, but the ones about which window a feed is expanded into have to see
+// the arguments it was called with (#120).
 vi.mock('@/services/caldav', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/caldav')>()),
-  parseEvents: () => []
+  parseEvents: vi.fn(() => [])
 }))
 
 // ── localStorage stub ─────────────────────────────────────────────────────────
@@ -1401,5 +1405,186 @@ describe('useSubscriptions — subscriptions stored under the old app id', () =>
     // directory, and reading that would send the user back in time.
     const asked = fetchMock.mock.calls.map(([u]) => String(u))
     expect(asked.some((u) => u.includes('.agenda/subscriptions.json'))).toBe(false)
+  })
+})
+
+// ── The window a feed is expanded into (#120) ─────────────────────────────────
+//
+// A feed used to be parsed once, into whatever two years surrounded the moment
+// it was downloaded, and the occurrences kept while the text was thrown away.
+// A daily event older than the per-series cap therefore filled that cap in the
+// past and was drawn nowhere near the days being looked at - #115, again, for
+// subscriptions. The text is now kept and expanded for the window the view
+// asks for, and what a guard dropped is reported instead of swallowed.
+
+describe('expanding a feed for the window being drawn', () => {
+  const FEED = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n'
+  const MARCH = { from: new Date(Date.UTC(2026, 1, 1)), to: new Date(Date.UTC(2026, 3, 1)) }
+  const JULY = { from: new Date(Date.UTC(2026, 5, 1)), to: new Date(Date.UTC(2026, 7, 1)) }
+
+  /** What parseEvents was handed: the ICS text and the window, per call. */
+  const expansions = () =>
+    vi.mocked(parseEvents).mock.calls.map((c) => ({
+      text: c[0] as string,
+      window: c[4] as ExpansionWindow | undefined
+    }))
+
+  /**
+   * One event per expansion, titled after the window it was expanded for, so a
+   * stale expansion is visible in `subscriptionEvents` rather than merely
+   * absent from a call log.
+   */
+  function expandInto(truncated = false) {
+    vi.mocked(parseEvents).mockImplementation(
+      (
+        _ics: string,
+        _href: string,
+        _etag?: string,
+        budget?: ExpansionBudget,
+        w?: ExpansionWindow
+      ) => {
+        if (budget && truncated) budget.truncated = true
+        return [
+          {
+            uid: 'e1',
+            title: w ? w.from.toISOString().slice(0, 7) : 'no window',
+            start: new Date(),
+            end: new Date(),
+            allDay: false,
+            calendarHref: ''
+          }
+        ] as never
+      }
+    )
+  }
+
+  /** Two enabled feeds, both downloaded. */
+  async function withFeeds() {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('ics-proxy')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'text/calendar' },
+            text: async () => FEED
+          } as unknown as Response
+        }
+        return { ok: false } as Response
+      })
+    )
+    const subs = makeSubs('user-W', 'tok')
+    await flush()
+    subs.subscriptions.value = [
+      { id: 'a', url: 'http://a.ics', name: 'A', color: '#f00', enabled: true },
+      { id: 'b', url: 'http://b.ics', name: 'B', color: '#00f', enabled: true }
+    ]
+    await subs.fetchAll()
+    await flush()
+    return subs
+  }
+
+  afterEach(() => {
+    vi.mocked(parseEvents).mockImplementation((() => []) as never)
+  })
+
+  it('expands into the window it was last told about', async () => {
+    expandInto()
+    const subs = await withFeeds()
+    subs.expandFeedsFor(MARCH)
+
+    // Both feeds, and the window asked for rather than two years around today.
+    expect(
+      expansions()
+        .slice(-2)
+        .map((e) => e.window)
+    ).toEqual([MARCH, MARCH])
+  })
+
+  it('expands a feed downloaded later into that same window', async () => {
+    expandInto()
+    const subs = await withFeeds()
+    subs.expandFeedsFor(JULY)
+    vi.mocked(parseEvents).mockClear()
+
+    // A feed added after the user navigated must not land in the window that
+    // happened to surround its download.
+    subs.addSubscription('http://c.ics', 'C', '#0f0')
+    await flush()
+
+    expect(expansions().map((e) => e.window)).toEqual([JULY])
+  })
+
+  it('replaces the occurrences of every feed when the view moves', async () => {
+    expandInto()
+    const subs = await withFeeds()
+    subs.expandFeedsFor(MARCH)
+    expect(subs.subscriptionEvents.value.map((e) => e.title)).toEqual(['2026-02', '2026-02'])
+
+    subs.expandFeedsFor(JULY)
+
+    // Two events, not four: the old expansion of each feed is gone, and the
+    // per-feed UID prefix is what keeps one feed from wiping the other.
+    expect(subs.subscriptionEvents.value.map((e) => e.title)).toEqual(['2026-06', '2026-06'])
+    expect(subs.subscriptionEvents.value.map((e) => e.uid)).toEqual(['sub_a_e1', 'sub_b_e1'])
+  })
+
+  it('leaves a disabled feed out of the re-expansion', async () => {
+    expandInto()
+    const subs = await withFeeds()
+    subs.toggleSubscription('b')
+    await flush()
+    vi.mocked(parseEvents).mockClear()
+
+    subs.expandFeedsFor(JULY)
+
+    expect(expansions()).toHaveLength(1)
+    expect(subs.subscriptionEvents.value.map((e) => e.uid)).toEqual(['sub_a_e1'])
+  })
+
+  it('reports a feed whose expansion dropped something', async () => {
+    expandInto(true)
+    const subs = await withFeeds()
+
+    expect(subs.subscriptionsTruncated.value).toBe(true)
+  })
+
+  it('reports it when any one feed of several dropped something', async () => {
+    // Only the first of the two. A flag computed as "every feed is truncated"
+    // looks right whenever there is one subscription and is wrong the moment
+    // there are two - which is the common case for anyone using feeds at all.
+    vi.mocked(parseEvents).mockImplementation(((
+      _ics: string,
+      href: string,
+      _etag?: string,
+      budget?: ExpansionBudget
+    ) => {
+      if (budget && href === 'http://a.ics') budget.truncated = true
+      return []
+    }) as never)
+    const subs = await withFeeds()
+
+    expect(subs.subscriptionsTruncated.value).toBe(true)
+  })
+
+  it('says nothing while every feed came back whole', async () => {
+    expandInto()
+    const subs = await withFeeds()
+
+    expect(subs.subscriptionsTruncated.value).toBe(false)
+  })
+
+  it('stops reporting once the feed that was cut short is gone', async () => {
+    expandInto(true)
+    const subs = await withFeeds()
+    expect(subs.subscriptionsTruncated.value).toBe(true)
+
+    subs.removeSubscription('a')
+    subs.removeSubscription('b')
+
+    // A notice that outlives the feed it was about would sit there for ever:
+    // nothing re-expands a subscription that no longer exists.
+    expect(subs.subscriptionsTruncated.value).toBe(false)
   })
 })

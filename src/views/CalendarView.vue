@@ -190,7 +190,7 @@
          a day drawn empty is not necessarily empty. role="status" and not
          "alert": the calendar still works, and interrupting a screen reader
          mid-sentence over it would be the wrong trade (#118). -->
-    <p v-if="eventsTruncated" class="truncation-notice" role="status">
+    <p v-if="eventsTruncated || subscriptionsTruncated" class="truncation-notice" role="status">
       {{ t('Some repeating events are not shown: there were too many to expand.') }}
     </p>
 
@@ -312,6 +312,7 @@ import type { IcsSubscription } from '@/composables/useSubscriptions'
 import { useAuth } from '@/composables/useAuth'
 import { useI18n } from '@/composables/useI18n'
 import { useMessages } from '@opencloud-eu/web-pkg'
+import { paddedRange } from '@/services/caldav'
 import type { Calendar, CalendarEvent } from '@/services/caldav'
 import { DEFAULT_CALENDAR_COLOR } from '@/constants'
 import { addDays, formatEventRange } from '@/utils/eventFormat'
@@ -365,6 +366,8 @@ const {
   subscriptions,
   subscriptionEvents,
   subscriptionErrors,
+  subscriptionsTruncated,
+  expandFeedsFor,
   fetchingSubscriptions,
   addSubscription,
   removeSubscription,
@@ -557,6 +560,11 @@ let currentRange = { start: new Date(), end: new Date() }
 function onDatesSet(info: DatesSetArg) {
   currentRange = { start: info.start, end: info.end }
   loadEvents(info.start, info.end)
+  // Feeds are already downloaded; this only expands the text held for each of
+  // them into the new window. Without it a subscription stayed expanded around
+  // the moment it was fetched, which hid a daily event older than the
+  // per-series cap (#120) - the same defect #115 was for CalDAV.
+  expandFeedsFor(paddedRange(info.start, info.end))
 }
 
 async function reload() {

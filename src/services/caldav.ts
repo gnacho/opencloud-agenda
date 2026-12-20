@@ -17,8 +17,8 @@ export { displayEmail, normalizeEmail } from './attendees'
 export { paddedRange, utcStamp } from './vevent'
 export { buildIcs } from './eventIcs'
 export { mergeIcs } from './mergeIcs'
-export { newExpansionBudget, parseEvents } from './parseEvents'
-export type { ExpansionBudget } from './parseEvents'
+export { newExpansionBudget, defaultExpansionWindow, parseEvents } from './parseEvents'
+export type { ExpansionBudget, ExpansionWindow } from './parseEvents'
 export { buildTaskIcs, mergeTaskIcs, parseTasks } from './taskIcs'
 export {
   excludeOccurrenceIcs,
