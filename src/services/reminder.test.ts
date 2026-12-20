@@ -153,6 +153,38 @@ describe('mergeIcs reminder handling', () => {
     expect(String(alarms[0].getFirstPropertyValue('trigger'))).toBe('-PT1H')
   })
 
+  it('collapses two owned alarms into the one it keeps', () => {
+    // Another client can leave more than one preset DISPLAY alarm. The merge
+    // keeps the first and drops the rest, and the test above cannot see that
+    // because it starts from one - measured in #155: deleting the loop that
+    // removes the others passed the whole suite. Without it the alarms pile up
+    // on every save and the event fires twice.
+    const twoOwned = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:evt-1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260406T090000Z',
+      'DTEND:20260406T100000Z',
+      'SUMMARY:With two reminders',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'TRIGGER:-PT10M',
+      'END:VALARM',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'TRIGGER:-PT1H',
+      'END:VALARM',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    )
+
+    const alarms = alarmsOf(mergeIcs(twoOwned, baseEvent({ reminderMinutes: 1440 })))
+    expect(alarms).toHaveLength(1)
+    expect(String(alarms[0].getFirstPropertyValue('trigger'))).toBe('-P1D')
+  })
+
   it('keeps the alarm DESCRIPTION when the preset is unchanged', () => {
     const merged = mergeIcs(
       withAlarm('ACTION:DISPLAY', 'TRIGGER:-PT10M', 'DESCRIPTION:Recordatorio'),

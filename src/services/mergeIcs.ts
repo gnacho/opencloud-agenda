@@ -35,6 +35,11 @@ export function mergeIcs(
   const vevent = editableEvent(comp, event.seriesUid ?? event.uid)
   if (!vevent) return buildIcs(event)
 
+  // The ternary cannot change the all-day path - that branch of the `if` below
+  // writes DATE values through fromDateString and never reads `zone` - so #155
+  // measured dropping the condition as an equivalent. It stays because it is
+  // what `usesZone` means on the timed path, and because an all-day event
+  // carrying a timezone is the bug this spells out.
   const zone = event.allDay ? '' : userTimeZone()
   const usesZone = zone !== '' && zone !== 'UTC'
 
