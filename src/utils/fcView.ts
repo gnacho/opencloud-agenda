@@ -9,11 +9,9 @@ import { isGerman, currentLanguage } from '@/composables/useI18n'
  * entry for the whole app, so /month, /week and /day are reached by hand and
  * have to land on their own view rather than on an empty grid.
  *
- * /list is mapped and no route registers it (measured in #132): the list is
- * reachable from the grid's own toolbar, so the mapping is waiting for a route
- * that may never come. Left here rather than removed, because it costs one
- * comparison and removing it is the half of the decision that cannot be undone
- * by a bookmark someone already has.
+ * All four have a route of their own since #134; until then /list was mapped
+ * here and resolved by nothing, which made the list the only view of the four
+ * without an address.
  */
 export function getInitialView(): string {
   const path = window.location.pathname

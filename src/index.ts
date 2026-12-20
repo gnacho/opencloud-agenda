@@ -54,6 +54,15 @@ export default defineWebApplication({
         meta: { authContext: 'user', title: appInfo.name }
       },
       {
+        // The list has the same standing as the other three views: it is one of
+        // the four buttons in the grid's toolbar, and until #134 it was the only
+        // one that could not be bookmarked, linked to or reopened on.
+        name: `${APP_ID}-list`,
+        path: '/list',
+        component: lazyView(() => import('./views/CalendarView.vue')),
+        meta: { authContext: 'user', title: appInfo.name }
+      },
+      {
         name: `${APP_ID}-tasks`,
         path: '/tasks',
         component: lazyView(() => import('./views/TasksView.vue')),
