@@ -84,6 +84,11 @@ const shareUrl = computed(() => {
 })
 
 function renderQr() {
+  // Unreachable, measured (#180): the canvas has no `v-if`, so the ref is set
+  // from the moment this component mounts, and the only callers are onMounted
+  // and a watch that stops with the component. Turned into a throw, not one of
+  // the tests reaches it. It stays because it is what narrows the ref's type
+  // for the call below.
   if (!qrCanvas.value) return
   // Rendering into the canvas itself, not a wrapper: qr-creator appends a fresh
   // canvas when handed a plain element, so switching schemes would stack them.
