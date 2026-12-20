@@ -341,11 +341,21 @@ describe('opening the dialog from the grid', () => {
   })
 
   it('does not open anything for a read-only feed event', async () => {
+    // An event out of someone else's feed is an ICS the app only reads, so an
+    // edit dialog over it offers a save that cannot happen. `editable: false`
+    // is what stops it being dragged or resized; clicking is not covered by
+    // that, which is why this handler needs a guard of its own.
+    //
+    // Asserted on the dialog itself, and measured in #147: the earlier version
+    // of this test looked for `input[type="date"]`, which a timed event does
+    // not render even when the dialog IS open - so it passed with the guard
+    // deleted. A negative assertion has to name something the positive case
+    // actually produces, and the test right below is what proves this one does.
     mountView()
     await nextTick()
     fc().eventClick({ event: { extendedProps: { readonly: true, event: anEvent() } } } as any)
     await nextTick()
-    expect(document.querySelectorAll('input[type="date"]')).toHaveLength(0)
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0)
   })
 
   it('opens an editable event with its own title', async () => {
@@ -359,6 +369,9 @@ describe('opening the dialog from the grid', () => {
       (el) => (el as HTMLInputElement).value
     )
     expect(titles).toContain('Retro')
+    // The counterpart of the assertion above: the same click on an editable
+    // event does open a dialog, which is what makes "no dialog" mean something.
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
   })
 })
 
