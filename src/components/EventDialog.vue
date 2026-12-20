@@ -350,23 +350,35 @@ watch(
   }
 )
 
-const scopeOptions = computed(() => [
-  {
-    id: 'this',
-    label: t('This event'),
-    hint: t('Only this event changes. The rest of the series stays as it is.')
-  },
-  {
-    id: 'following',
-    label: t('This and following events'),
-    hint: t('This event and the ones after it change. The earlier ones stay.')
-  },
-  {
-    id: 'all',
-    label: t('All events'),
-    hint: t('The whole series changes, earlier events included.')
-  }
-])
+// The hints say what each answer does, so they follow the mode the way the
+// title and the question below already do. Deleting a series with a hint that
+// says it "changes" never names what is about to happen (#105).
+const scopeOptions = computed(() => {
+  const deleting = scopeMode.value === 'delete'
+  return [
+    {
+      id: 'this',
+      label: t('This event'),
+      hint: deleting
+        ? t('Only this event is deleted. The rest of the series stays.')
+        : t('Only this event changes. The rest of the series stays as it is.')
+    },
+    {
+      id: 'following',
+      label: t('This and following events'),
+      hint: deleting
+        ? t('This event and the ones after it are deleted. The earlier ones stay.')
+        : t('This event and the ones after it change. The earlier ones stay.')
+    },
+    {
+      id: 'all',
+      label: t('All events'),
+      hint: deleting
+        ? t('The whole series is deleted, earlier events included.')
+        : t('The whole series changes, earlier events included.')
+    }
+  ]
+})
 const scopeTitle = computed(() =>
   scopeMode.value === 'delete' ? t('Delete events') : t('Save changes')
 )
@@ -380,13 +392,18 @@ const scopeConfirm = computed(() => (scopeMode.value === 'delete' ? t('Delete') 
 function onScope(id: string) {
   const mode = scopeMode.value
   scopeMode.value = null
+  // Narrowed rather than cast: the dialog is generic and emits whatever id it
+  // was given, so this is the only place the check can happen. An id that is
+  // not on offer used to fall through to the whole series - deleted, in this
+  // branch - which is the widest answer by default (#106).
+  if (id !== 'this' && id !== 'following' && id !== 'all') return
   if (mode === 'delete') {
     if (id === 'this') handleDeleteOccurrence()
     else if (id === 'following') handleDeleteFollowing()
     else handleDelete()
     return
   }
-  saveWithScope(id as 'this' | 'following' | 'all')
+  saveWithScope(id)
 }
 const isSeriesEvent = computed(() => !isNew.value && !!props.event?.seriesUid)
 
@@ -641,9 +658,11 @@ function saveWithScope(scope: 'this' | 'following' | 'all') {
   if (!dates) return
   const updated = buildUpdatedEvent(dates.start, dates.end)
   if (!updated) return
+  // Explicit rather than an `else`, so widening the union later cannot route a
+  // new answer to the whole series by default (#106).
   if (scope === 'this') emit('update-instance', updated)
   else if (scope === 'following') emit('update-following', updated)
-  else emit('update', updated)
+  else if (scope === 'all') emit('update', updated)
 }
 
 function handleDelete() {

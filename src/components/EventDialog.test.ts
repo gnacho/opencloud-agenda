@@ -402,6 +402,49 @@ describe('an event that belongs to a series', () => {
     }
   })
 
+  it('describes each answer in the words of what it is about to do', async () => {
+    const saving = dialog({ event: SERIES() })
+    await fill(saving, 'Title', 'Renamed')
+    await save(saving)
+    const savingHints = saving
+      .findComponent({ name: 'ScopeDialog' })
+      .props('options')
+      .map((o: any) => o.hint)
+
+    const deleting = dialog({ event: SERIES() })
+    await button(deleting, 'Delete').trigger('click')
+    const deletingHints = deleting
+      .findComponent({ name: 'ScopeDialog' })
+      .props('options')
+      .map((o: any) => o.hint)
+
+    // The question said "Which events do you want to delete?" over three hints
+    // that all said the series "changes" (#105). It is the most destructive
+    // confirmation in this dialog, and the word for what happens was in none of
+    // them.
+    expect(savingHints.every((h: string) => h.includes('change'))).toBe(true)
+    expect(deletingHints.every((h: string) => h.includes('deleted'))).toBe(true)
+    expect(deletingHints[2]).toBe('The whole series is deleted, earlier events included.')
+  })
+
+  it('writes nothing for an answer that was never offered', async () => {
+    // Unreachable through the UI: the dialog only emits the ids it was given.
+    // It is a test because the fallthrough used to be the widest answer there
+    // is, so a fourth option added later deleted a series by default (#106).
+    for (const mode of ['save', 'delete'] as const) {
+      const w = dialog({ event: SERIES() })
+      if (mode === 'save') {
+        await fill(w, 'Title', 'Renamed')
+        await save(w)
+      } else {
+        await button(w, 'Delete').trigger('click')
+      }
+      await scope(w).vm.$emit('confirm', 'everything-everywhere')
+
+      expect(fired(w), `${mode} should write nothing`).toEqual([])
+    }
+  })
+
   it('forgets a pending question when the dialog is handed another event', async () => {
     // The dialog is reused rather than remounted, so a question left open
     // would greet the next event with the previous one's decision pending.
