@@ -257,22 +257,28 @@ describe('a series that cannot reach the window', () => {
     expect(out.spent).toBeGreaterThan(9000)
   })
 
-  it('walks a series carrying dates the rule knows nothing about', () => {
-    // An RDATE or a second RRULE puts occurrences in the series that the
-    // arithmetic cannot see, so the shortcut has to stand down - skipping on
-    // the strength of one rule would throw away dates listed by hand.
-    const rdate = stamp(daysAgo(2))
+  it('walks a series whose second rule the arithmetic cannot see', () => {
+    // A second RRULE is a second series, and the shortcut can only count one,
+    // so it stands down and the walk happens - at the full cost of the cap.
+    const extra = 'RRULE:FREQ=HOURLY\r\nRRULE:FREQ=WEEKLY\r\n'
 
-    for (const extra of [
-      `RRULE:FREQ=HOURLY\r\nRDATE:${rdate}\r\n`,
-      'RRULE:FREQ=HOURLY\r\nRRULE:FREQ=WEEKLY\r\n'
-    ]) {
-      // Walked, not skipped: the steps were actually taken.
-      expect(cost(calendar(vevent('mixed', '20000101T000000Z', extra))).spent).toBe(50_000)
-    }
-    // The RDATE is still lost, because the walk spends its cap on the rule
-    // before reaching 2026 - measured on main as well, so this fix neither
-    // causes nor cures it.
+    expect(cost(calendar(vevent('mixed', '20000101T000000Z', extra))).spent).toBe(50_000)
+  })
+
+  it('no longer stands down for a date listed by hand', () => {
+    // It used to: an RDATE put a date in the series the arithmetic could not
+    // see, so the shortcut refused and the walk went ahead - spending the whole
+    // 50,000 on the rule and never reaching the RDATE anyway. Since #124 the
+    // listed dates are emitted before the walk is considered at all, so the
+    // only question left here is whether the rule can arrive, and it cannot.
+    const out = cost(
+      calendar(
+        vevent('mixed', '20000101T000000Z', `RRULE:FREQ=HOURLY\r\nRDATE:${stamp(daysAgo(2))}\r\n`)
+      )
+    )
+
+    expect(out.spent).toBe(0)
+    expect(out.events).toHaveLength(1)
   })
 })
 
@@ -369,6 +375,108 @@ describe('which part of the window the cap is spent on', () => {
     expect(total).toBe(500)
     expect(onScreen).toBe(0)
     expect(oldest?.getTime()).toBe(padded.from.getTime())
+  })
+})
+
+// An RDATE is a date somebody wrote into the event by hand. ical.js merges them
+// into the series iterator, which made each of them depend on a walk arriving:
+// a rule the walk could not finish took its RDATEs down with it, and a date the
+// rule also produced was drawn twice. Issue #124.
+describe('the dates listed by hand', () => {
+  const base = Math.floor(Date.now() / 1000) * 1000
+  const at = (daysAgo: number) => new Date(base - daysAgo * 86_400_000)
+  const view = { from: at(15), to: at(-15) }
+
+  function run(extra: string, dtstart = '20000101T000000Z', window: ExpansionWindow = view) {
+    const budget = newExpansionBudget()
+    const events = parseEvents(
+      calendar(vevent('u', dtstart, extra)),
+      href,
+      undefined,
+      budget,
+      window
+    )
+    return {
+      when: events.map((e) => e.start.getTime()),
+      events,
+      spent: newExpansionBudget().steps - budget.steps,
+      truncated: budget.truncated
+    }
+  }
+
+  it('keeps an RDATE a hopeless rule would never have reached', () => {
+    // Measured before: nothing at all came back, after 50,000 steps spent on
+    // the rule. The date is in the file in plain text and had to be walked to.
+    const { when, spent } = run(`RRULE:FREQ=HOURLY\r\nRDATE:${stamp(at(2))}\r\n`)
+
+    expect(when).toEqual([at(2).getTime()])
+    expect(spent).toBe(0)
+  })
+
+  it('still reports that the rule itself could not be reached', () => {
+    // The RDATE arriving does not make the series complete: an unbounded hourly
+    // rule from 2000 has occurrences in this window that nothing will walk to.
+    expect(run(`RRULE:FREQ=HOURLY\r\nRDATE:${stamp(at(2))}\r\n`).truncated).toBe(true)
+  })
+
+  it('draws a date the rule also produces exactly once', () => {
+    // RFC 5545 makes the recurrence set the union of the rule and the listed
+    // dates. This used to return both, with the same UID, one drawn on top of
+    // the other.
+    const { when } = run(`RRULE:FREQ=DAILY\r\nRDATE:${stamp(at(5))}\r\n`, stamp(at(10)))
+
+    expect(when.filter((t) => t === at(5).getTime())).toHaveLength(1)
+    // 26 days from ten days ago to the end of the window, each of them once.
+    expect(new Set(when).size).toBe(when.length)
+    expect(when).toHaveLength(26)
+  })
+
+  it('lets an EXDATE cancel one, as it cancels anything else', () => {
+    const { when } = run(
+      `RRULE:FREQ=WEEKLY;COUNT=2\r\nRDATE:${stamp(at(5))}\r\nEXDATE:${stamp(at(5))}\r\n`,
+      stamp(at(10))
+    )
+
+    expect(when).toEqual([at(10).getTime(), at(3).getTime()])
+  })
+
+  it('takes the end of a VALUE=PERIOD from the period itself', () => {
+    // The only shape that carries its own duration rather than borrowing the
+    // master's. Three hours here, against the zero-length master.
+    const { events } = run(`RRULE:FREQ=HOURLY\r\nRDATE;VALUE=PERIOD:${stamp(at(2))}/PT3H\r\n`)
+
+    expect(events).toHaveLength(1)
+    expect(events[0].end.getTime() - events[0].start.getTime()).toBe(3 * 3600_000)
+  })
+
+  it('ignores one on either side of the window', () => {
+    // Both ends, because a listed date is checked by hand here rather than
+    // arriving through an iterator that stops at the end of the range.
+    expect(run(`RRULE:FREQ=HOURLY\r\nRDATE:${stamp(at(900))}\r\n`).when).toEqual([])
+    expect(run(`RRULE:FREQ=HOURLY\r\nRDATE:${stamp(at(-900))}\r\n`).when).toEqual([])
+  })
+
+  it('draws one listed twice once', () => {
+    // A file is free to repeat itself, in one property or in two, and the set
+    // it describes is the same either way.
+    const twice = `RRULE:FREQ=HOURLY\r\nRDATE:${stamp(at(2))}\r\nRDATE:${stamp(at(2))}\r\n`
+    const inOneProperty = `RRULE:FREQ=HOURLY\r\nRDATE:${stamp(at(2))},${stamp(at(2))}\r\n`
+
+    expect(run(twice).when).toEqual([at(2).getTime()])
+    expect(run(inOneProperty).when).toEqual([at(2).getTime()])
+  })
+
+  it('does not give one up to a dense rule filling the cap', () => {
+    // #122 gives up the padding before the focus when a series fills its cap.
+    // A date written by hand is not padding to be given up: it is far likelier
+    // to be the one that matters than the thousandth hour of a rule.
+    const padded = { from: at(45), to: at(-45) }
+    const { when } = run(`RRULE:FREQ=HOURLY\r\nRDATE:${stamp(at(40))}\r\n`, stamp(at(45)), {
+      ...padded,
+      focus: view
+    })
+
+    expect(when).toContain(at(40).getTime())
   })
 })
 
