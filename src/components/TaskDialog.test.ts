@@ -18,11 +18,16 @@ const CALENDARS: Calendar[] = [
 ] as Calendar[]
 
 const ONE = CALENDARS[0].href
+// The calendar the user is looking at is deliberately NOT the first one. A
+// default whose job is to beat `calendars[0]` cannot be asserted against a
+// fixture where the two agree, and that is exactly what this file had: removing
+// `activeCalendarHref` from the dialog passed all 1023 tests (#137).
+const TWO = CALENDARS[1].href
 const DECLARED = ['save', 'update', 'delete', 'close'] as const
 const fired = (w: VueWrapper) => firedOf(w, DECLARED)
 
 function dialog(props: Record<string, unknown> = {}) {
-  return mountWithGettext(TaskDialog, { calendars: CALENDARS, activeCalendarHref: ONE, ...props })
+  return mountWithGettext(TaskDialog, { calendars: CALENDARS, activeCalendarHref: TWO, ...props })
 }
 
 const BASE: CalendarTask = {
@@ -48,8 +53,30 @@ describe('a new task', () => {
     expect(saved.status).toBe('NEEDS-ACTION')
     expect(saved.percentComplete).toBe(0)
     expect(saved.title).toBe('Pay rent')
-    expect(saved.calendarHref).toBe(ONE)
+    expect(saved.calendarHref).toBe(TWO)
     expect(fired(w)).toEqual(['save'])
+  })
+
+  it('puts it in the calendar the user is looking at', async () => {
+    // Not the first calendar in the list: a task typed while looking at one
+    // calendar and saved into another is a task the user has to go and find.
+    const w = dialog()
+    await fill(w, 'Title', 'Pay rent')
+
+    expect((field(w, 'Calendar').element as HTMLSelectElement).value).toBe(TWO)
+    await save(w)
+
+    expect(payload(w, 'save').calendarHref).toBe(TWO)
+  })
+
+  it('falls back to the first calendar when none is active', async () => {
+    // Right after a reload the active calendar is null until the list arrives,
+    // and a dialog opened in that gap still has to save somewhere.
+    const w = dialog({ activeCalendarHref: null })
+    await fill(w, 'Title', 'Pay rent')
+    await save(w)
+
+    expect(payload(w, 'save').calendarHref).toBe(ONE)
   })
 
   it('omits what the user left empty instead of writing empty properties', async () => {

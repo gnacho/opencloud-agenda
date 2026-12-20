@@ -35,8 +35,14 @@ export function userTimeZone(): string {
   try {
     zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   } catch {
+    // `zone` is still undefined in here by construction, so returning it with a
+    // fallback would be the same answer: an equivalent mutant, measured in #137
+    // and left as a comment rather than chased with a test.
     return 'UTC'
   }
+  // The one case the check below does NOT also catch: `{ timeZone: undefined }`
+  // is a valid formatter, so nothing throws and this would hand back undefined
+  // from a function declared `: string` (#137).
   if (!zone) return 'UTC'
   // An unknown zone would make every formatter throw later on.
   try {
