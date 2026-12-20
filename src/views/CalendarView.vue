@@ -494,6 +494,9 @@ async function handleSaveCalendar(name: string, color: string) {
 
 async function handleDeleteCalendar() {
   const cal = editingCalendar.value
+  // Unreachable, measured (#186): the dialog only renders its delete button
+  // with `v-if="calendar"`, so this handler cannot run without one. Kept as a
+  // type narrowing rather than a non-null assertion; no test can cover it.
   if (!cal) return
   saving.value = true
   calendarDialogError.value = null

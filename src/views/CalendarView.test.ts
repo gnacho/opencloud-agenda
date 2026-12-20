@@ -1101,6 +1101,175 @@ describe('renaming a calendar', () => {
   })
 })
 
+// --- the calendar dialog ----------------------------------------------------
+// Creating, renaming, recolouring and deleting a calendar all run through
+// handlers nothing was calling (#186).
+
+describe('the calendar dialog', () => {
+  /** The dialog, opened on the first calendar in the sidebar. */
+  async function openEdit(wrapper: any) {
+    await wrapper.find('.btn-cal-edit').trigger('click')
+    await nextTick()
+    return wrapper.find('.cal-dialog')
+  }
+
+  const nameField = (wrapper: any) => wrapper.find('.cal-dialog input[type="text"]')
+  const colourField = (wrapper: any) => wrapper.find('.cal-dialog input[type="color"]')
+  const submit = (wrapper: any) => wrapper.find('.cal-dialog .actions .primary')
+
+  it('writes a new name and leaves the colour alone', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await nameField(wrapper).setValue('Renamed')
+    await submit(wrapper).trigger('click')
+    await nextTick()
+
+    expect(calls.renameCalendar).toHaveBeenCalledWith(PERSONAL, 'Renamed')
+    expect(calls.setCalendarColor).not.toHaveBeenCalled()
+  })
+
+  it('writes a new colour and leaves the name alone', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await colourField(wrapper).setValue('#8e44ad')
+    await submit(wrapper).trigger('click')
+    await nextTick()
+
+    expect(calls.setCalendarColor).toHaveBeenCalledWith(PERSONAL, '#8e44ad')
+    expect(calls.renameCalendar).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing at all when the dialog is saved untouched', async () => {
+    // Every save would otherwise cost a PROPPATCH per field, and a rename to
+    // the name it already has is a write other clients see as a change.
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await submit(wrapper).trigger('click')
+    await nextTick()
+
+    expect(calls.renameCalendar).not.toHaveBeenCalled()
+    expect(calls.setCalendarColor).not.toHaveBeenCalled()
+    expect(wrapper.find('.cal-dialog').exists()).toBe(false)
+  })
+
+  it('keeps the dialog open and says why when a save is rejected', async () => {
+    calls.renameCalendar.mockRejectedValueOnce(new Error('Name already taken'))
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await nameField(wrapper).setValue('Clash')
+    await submit(wrapper).trigger('click')
+    await nextTick()
+    await nextTick()
+
+    expect(wrapper.find('.cal-dialog').exists()).toBe(true)
+    expect(wrapper.find('.cal-dialog').text()).toContain('Name already taken')
+  })
+
+  it('forgets a failure once the dialog is closed', async () => {
+    // The error belongs to the attempt, not to the calendar: left behind, the
+    // next calendar the user opens comes up already complaining.
+    calls.renameCalendar.mockRejectedValueOnce(new Error('Name already taken'))
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await nameField(wrapper).setValue('Clash')
+    await submit(wrapper).trigger('click')
+    await nextTick()
+    await nextTick()
+    await wrapper.findAll('.cal-dialog .actions button')[1].trigger('click')
+    await nextTick()
+    await openEdit(wrapper)
+
+    expect(wrapper.find('.cal-dialog').text()).not.toContain('Name already taken')
+  })
+
+  it('closes for good when the user cancels', async () => {
+    // The dialog is rendered while either the create flag or the calendar being
+    // edited is set, so forgetting the calendar is what closes it.
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await wrapper.findAll('.cal-dialog .actions button')[1].trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.cal-dialog').exists()).toBe(false)
+  })
+
+  it('deletes the calendar the dialog was opened on', async () => {
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await wrapper.find('.cal-dialog .actions .danger').trigger('click')
+    await nextTick()
+    await wrapper.find('.cal-dialog .actions .danger.primary').trigger('click')
+    await nextTick()
+
+    expect(calls.deleteCalendar).toHaveBeenCalledWith(PERSONAL)
+  })
+
+  it('counts only the events of the calendar being deleted', async () => {
+    // The confirmation is the last thing the user reads before an irreversible
+    // delete; a count taken from the whole grid overstates what is at stake and
+    // makes them doubt a delete that is fine.
+    events.value = [
+      anEvent({ uid: 'a' }),
+      anEvent({ uid: 'b' }),
+      anEvent({ uid: 'c', calendarHref: `${WORK}c.ics` })
+    ]
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await wrapper.find('.cal-dialog .actions .danger').trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.confirm-text').text()).toContain('2 events')
+  })
+
+  it('stays open until the creation has actually gone through', async () => {
+    // Closed first, a rejected creation has nowhere left to report itself: the
+    // dialog is gone, the calendar was never made, and the user is looking at
+    // an unchanged sidebar with no explanation.
+    let settle: () => void = () => {}
+    calls.createCalendar.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        settle = resolve
+      })
+    )
+    const wrapper = mountView()
+    await nextTick()
+    await wrapper.find('.btn-new-cal').trigger('click')
+    await nextTick()
+    await nameField(wrapper).setValue('Holidays')
+    await submit(wrapper).trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.cal-dialog').exists()).toBe(true)
+    settle()
+    await nextTick()
+    await nextTick()
+    expect(calls.createCalendar).toHaveBeenCalledWith('Holidays', expect.any(String))
+    expect(wrapper.find('.cal-dialog').exists()).toBe(false)
+  })
+
+  it('keeps a rejected creation on screen with its reason', async () => {
+    calls.createCalendar.mockRejectedValueOnce(new Error('Quota exceeded'))
+    const wrapper = mountView()
+    await nextTick()
+    await wrapper.find('.btn-new-cal').trigger('click')
+    await nextTick()
+    await nameField(wrapper).setValue('Holidays')
+    await submit(wrapper).trigger('click')
+    await nextTick()
+    await nextTick()
+
+    expect(wrapper.find('.cal-dialog').text()).toContain('Quota exceeded')
+  })
+})
+
 // --- which view the grid opens on -------------------------------------------
 
 describe('the view the app opens on', () => {
