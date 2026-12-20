@@ -71,6 +71,12 @@ export function isPrivateAddress(ip) {
     if (blocked.check(ip, 'ipv6')) return true
     // An IPv4-mapped address reaches the v4 host, so it must pass the v4 rules
     // too. SocketAddress canonicalises the spelling to ::ffff:a.b.c.d first.
+    //
+    // Measured as an equivalent mutant in #153: deleting this arm leaves all
+    // twelve blocked v4 subnets still refused in mapped form, because BlockList
+    // matches plain v4 rules against mapped addresses by itself. Kept as a
+    // second line of defence for the day that stops being true, which is not
+    // something a test can tell apart from the line below doing the work.
     const canonical = new net.SocketAddress({ address: ip, family: 'ipv6' }).address
     const mapped = canonical.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
     return mapped ? blocked.check(mapped[1], 'ipv4') : false
@@ -127,6 +133,14 @@ function makeAuthenticator(ocUserUrl) {
   // clear() would send a stampede of OCS re-validations to OpenCloud: purge
   // expired entries first, then drop only the least recently used one.
   function makeRoom(now) {
+    // Purging the expired first changes no answer - isAuthenticated checks
+    // `until > now` before trusting an entry, and the cap below holds either
+    // way - so #153 measured it as a survivor and left it. The one case where
+    // it saves a real revalidation is a touched entry that expired while older
+    // live ones sit in front of it, and reaching that from a test needs a short
+    // AUTH_CACHE_MS, which is read from the environment at import time. Making
+    // it injectable would mean changing production to measure an optimisation
+    // inside a cache that is already bounded.
     for (const [k, until] of verified) {
       if (until <= now) verified.delete(k)
     }

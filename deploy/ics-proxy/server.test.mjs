@@ -79,6 +79,12 @@ describe('proxy end to end', () => {
           res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(ICS); break
         case '/redirect':
           res.writeHead(302, { Location: '/feed.ics' }); res.end(); break
+        // A chain, which is the ordinary shape of a real feed URL:
+        // http -> https -> cdn. Two hops, so a cap of 1 does not pass.
+        case '/chain':
+          res.writeHead(302, { Location: '/chain-2' }); res.end(); break
+        case '/chain-2':
+          res.writeHead(302, { Location: '/feed.ics' }); res.end(); break
         case '/loop':
           res.writeHead(302, { Location: '/loop' }); res.end(); break
         case '/bad-redirect':
@@ -236,6 +242,16 @@ describe('proxy end to end', () => {
       assert.equal(r.status, 200)
       assert.equal(await r.text(), ICS)
     })
+    test('follows a chain of several redirects', async () => {
+      // Measured in #153: the cap is watched at both ends - 0 fails the single
+      // hop above, and removing it would hang on /loop - but every finite value
+      // in between passed, including 1. A chain is what tells 1 from 5, and a
+      // cap of 1 would refuse an everyday http -> https -> cdn feed.
+      const r = await via(lenientPort, feedUrl('/chain'))
+      assert.equal(r.status, 200)
+      assert.equal(await r.text(), ICS)
+    })
+
     test('gives up on a redirect loop', async () => {
       const r = await via(lenientPort, feedUrl('/loop'))
       assert.equal(r.status, 502)
