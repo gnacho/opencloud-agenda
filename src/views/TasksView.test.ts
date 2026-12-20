@@ -154,6 +154,13 @@ describe('the order of the list', () => {
     await nextTick()
     // A missing due date sorts as +Infinity. Treating it as 0 - which is what
     // a `?? 0` would do - would push every undated task to the very top.
+    //
+    // Measured in #145, and the reason this note is here: changing only ONE
+    // side of the comparison (`ad` but not `bd`) does NOT fail this test. That
+    // mutant makes the comparator inconsistent rather than wrong, and which
+    // order comes out of an inconsistent comparator is up to the sort
+    // algorithm - here it happens to match. A comparator has to be mutated on
+    // both sides at once to be measured at all.
     expect(textsOf(w, '.task-title')).toEqual(['Sooner', 'Later', 'No date'])
   })
 

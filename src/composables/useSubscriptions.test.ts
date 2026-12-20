@@ -918,6 +918,107 @@ const sub = (id: string, name: string) => ({
   enabled: true
 })
 
+describe('useSubscriptions — the first write on an account', () => {
+  // `.calendar/` does not exist until something creates it, so the very first
+  // PUT of a subscriptions file answers 409 and the code has to send a MKCOL
+  // and try again. Measured in #145: turning that condition off passed all 1048
+  // tests, and with it off a new user adds a feed, sees it in the sidebar and
+  // loses it on the next load - the local cache holds it, the server never got
+  // it, and nothing reports an error because a failed server write is
+  // deliberately non-fatal.
+
+  /** A server whose parent directory is missing until a MKCOL arrives. */
+  function fakeWebdavNeedingMkcol() {
+    const calls: string[] = []
+    let dirExists = false
+    const headers = () => ({ get: (h: string) => (h.toLowerCase() === 'etag' ? 'v2' : null) })
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      calls.push(`${method} ${(init?.headers as Record<string, string>)?.['If-Match'] ?? '-'}`)
+      if (method === 'MKCOL') {
+        dirExists = true
+        return { ok: true, status: 201 } as unknown as Response
+      }
+      if (method === 'PUT') {
+        if (!dirExists) return { ok: false, status: 409 } as unknown as Response
+        return { ok: true, status: 201, headers: headers() } as unknown as Response
+      }
+      if (String(url).includes('subscriptions.json')) {
+        // Nothing there yet, and nothing in the old location either.
+        return { ok: false, status: 404 } as unknown as Response
+      }
+      return { ok: false, status: 404 } as Response
+    })
+    return { calls, fetchMock }
+  }
+
+  it('creates the missing directory and writes again', async () => {
+    const { calls, fetchMock } = fakeWebdavNeedingMkcol()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { addSubscription } = makeSubs('user-new', 'tok')
+    await flush()
+    await addSubscription('http://a.ics', 'A', '#123456')
+    await flush()
+    vi.runAllTimers()
+    await flush()
+
+    // The whole sequence, in order: the write that finds no directory, the
+    // MKCOL, and the write that succeeds. Asserted as a sequence because a
+    // MKCOL sent without retrying afterwards still stores nothing.
+    expect(calls.filter((c) => !c.startsWith('GET'))).toEqual(['PUT -', 'MKCOL -', 'PUT -'])
+  })
+
+  it('keeps the precondition on the write it retries', async () => {
+    // The retry reuses the same headers, so an If-Match the caller is holding
+    // must still be there: dropping it on the retry would turn the one write
+    // that happens on a fresh account into an unconditional one.
+    const calls: string[] = []
+    let dirExists = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        const ifMatch = (init?.headers as Record<string, string>)?.['If-Match']
+        if (method === 'MKCOL') {
+          dirExists = true
+          calls.push('MKCOL')
+          return { ok: true, status: 201 } as unknown as Response
+        }
+        if (method === 'PUT') {
+          calls.push(`PUT ${ifMatch ?? 'none'}`)
+          if (!dirExists) return { ok: false, status: 409 } as unknown as Response
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'v2' }
+          } as unknown as Response
+        }
+        if (String(url).includes('subscriptions.json')) {
+          // The file is there and has an ETag, but its directory answers 409 to
+          // a write: contrived on purpose, so the retry can be watched with a
+          // precondition in hand.
+          return {
+            ok: true,
+            headers: { get: (h: string) => (h.toLowerCase() === 'etag' ? 'v1' : null) },
+            json: async () => [sub('a', 'A')]
+          } as unknown as Response
+        }
+        return { ok: false, status: 404 } as Response
+      })
+    )
+
+    const { toggleSubscription, subscriptions } = makeSubs('user-ifmatch', 'tok')
+    await flush()
+    toggleSubscription(subscriptions.value[0].id)
+    await flush()
+    vi.runAllTimers()
+    await flush()
+
+    expect(calls).toEqual(['PUT v1', 'MKCOL', 'PUT v1'])
+  })
+})
+
 describe('useSubscriptions — concurrent writes', () => {
   it('sends If-Match once an ETag is known', async () => {
     const { state, fetchMock } = fakeWebdav([sub('a', 'A')])
