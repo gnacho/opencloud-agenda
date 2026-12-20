@@ -8,7 +8,6 @@ import {
   safeColor,
   safeRrule,
   resolveHref,
-  newExpansionBudget,
   CalDavClient,
   utcStamp,
   paddedRange
@@ -431,45 +430,11 @@ describe('buildIcs — values from foreign ICS data', () => {
   })
 })
 
-describe('parseEvents — expansion budget', () => {
+// The expansion limits moved to parseEvents.test.ts, where they are measured
+// one by one. This one stays with the other escaping tests: a COLOR is not a
+// limit, it is untrusted text going into a style attribute.
+describe('parseEvents - an ICS colour', () => {
   const href = 'https://cal.example.com/events/feed.ics'
-
-  function feed(count: number, rrule: string, dtstart = '19000101T000000Z'): string {
-    const ev = (i: number) =>
-      `BEGIN:VEVENT\r\nUID:e${i}\r\nDTSTART:${dtstart}\r\nDTEND:${dtstart}\r\nRRULE:${rrule}\r\nSUMMARY:x\r\nEND:VEVENT`
-    return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${Array.from({ length: count }, (_, i) => ev(i)).join('\r\n')}\r\nEND:VCALENDAR\r\n`
-  }
-
-  // Regression: the step limit applied per event only, so a feed full of
-  // FREQ=MINUTELY events starting in 1900 froze the tab for minutes.
-  it('stops expanding once the shared step budget is spent', () => {
-    const budget = newExpansionBudget()
-    const started = performance.now()
-    parseEvents(feed(50, 'FREQ=MINUTELY'), href, undefined, budget)
-    expect(budget.steps).toBe(0)
-    expect(performance.now() - started).toBeLessThan(5000)
-  })
-
-  it('shares the budget between calls', () => {
-    const budget = { steps: 10, results: 100 }
-    parseEvents(feed(1, 'FREQ=MINUTELY'), href, undefined, budget)
-    expect(budget.steps).toBe(0)
-    expect(parseEvents(feed(1, 'FREQ=DAILY', '20260101T090000Z'), href, undefined, budget)).toEqual(
-      []
-    )
-  })
-
-  it('caps the number of returned events', () => {
-    const budget = { steps: 100_000, results: 3 }
-    const events = parseEvents(
-      feed(1, 'FREQ=DAILY;COUNT=10', '20260101T090000Z'),
-      href,
-      undefined,
-      budget
-    )
-    expect(events).toHaveLength(3)
-    expect(budget.results).toBe(0)
-  })
 
   it('ignores an ICS COLOR that is not a plain colour', () => {
     const ics =

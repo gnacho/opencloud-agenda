@@ -43,15 +43,17 @@ export function parseEvents(
   etag?: string,
   budget: ExpansionBudget = newExpansionBudget()
 ): CalendarEvent[] {
-  let jcal: any
+  // The construction belongs inside the try, not after it: an empty string
+  // parses successfully into `[]`, so the catch never runs and the component
+  // has no jCal body to read - a TypeError out of a function whose catch
+  // promises `[]` (#110). One throw here rejects a whole calendar fetch, since
+  // fetchEvents parses every object of the collection in one loop.
+  let vevents: ICAL.Component[]
   try {
-    jcal = ICAL.parse(icsText)
+    vevents = new ICAL.Component(ICAL.parse(icsText)).getAllSubcomponents('vevent')
   } catch {
     return []
   }
-
-  const comp = new ICAL.Component(jcal)
-  const vevents = comp.getAllSubcomponents('vevent')
   const results: CalendarEvent[] = []
 
   for (const vevent of vevents) {
