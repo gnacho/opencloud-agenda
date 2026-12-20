@@ -12,18 +12,11 @@
 // Fields are found through their <label>, the way a user finds them, rather
 // than by index: a reordered form should not fail a test about reminders.
 import { describe, it, expect, vi } from 'vitest'
-import { mount, type VueWrapper } from '@vue/test-utils'
-import { createGettext } from 'vue3-gettext'
+import { type VueWrapper } from '@vue/test-utils'
 import EventDialog from '@/components/EventDialog.vue'
+import { mountWithGettext } from '@/test-utils/mount'
+import { field, fill, button, save, payload, firedOf } from '@/test-utils/forms'
 import type { Calendar, CalendarEvent } from '@/services/caldav'
-
-// English msgids are the keys, so an empty catalogue returns the source string
-// and the assertions can quote the message the user actually reads.
-const gettext = createGettext({
-  availableLanguages: { en: 'English' },
-  defaultLanguage: 'en',
-  translations: {}
-})
 
 vi.mock('uuid', () => ({ v4: () => 'fixed-uuid' }))
 
@@ -36,54 +29,7 @@ const ONE = CALENDARS[0].href
 const TWO = CALENDARS[1].href
 
 function dialog(props: Record<string, unknown> = {}) {
-  return mount(EventDialog, {
-    global: { plugins: [gettext] },
-    props: { calendars: CALENDARS, activeCalendarHref: ONE, ...props }
-  })
-}
-
-/** The control inside the <label> whose text starts with `name`. */
-function field(w: VueWrapper, name: string) {
-  const label = w.findAll('label').find((l) => l.text().trim().startsWith(name))
-  if (!label)
-    throw new Error(
-      `no field labelled ${name}; have: ${w
-        .findAll('label')
-        .map((l) => l.text().trim().slice(0, 20))
-        .join(' / ')}`
-    )
-  const control = label.find('input, select, textarea')
-  if (!control.exists()) throw new Error(`the field labelled ${name} holds no control`)
-  return control
-}
-
-async function fill(w: VueWrapper, name: string, value: string) {
-  await field(w, name).setValue(value)
-}
-
-/** The button whose label is exactly `text`. */
-function button(w: VueWrapper, text: string) {
-  const b = w.findAll('button').find((x) => x.text().trim() === text)
-  if (!b)
-    throw new Error(
-      `no button "${text}"; have: ${w
-        .findAll('button')
-        .map((x) => x.text().trim())
-        .join(' / ')}`
-    )
-  return b
-}
-
-async function save(w: VueWrapper) {
-  await button(w, 'Save').trigger('click')
-}
-
-/** Payload of the single `name` event, asserting exactly one was emitted. */
-function payload(w: VueWrapper, name: string): any {
-  const fired = w.emitted(name)
-  expect(fired, `expected one ${name}`).toBeTruthy()
-  expect(fired!.length).toBe(1)
-  return fired![0][0]
+  return mountWithGettext(EventDialog, { calendars: CALENDARS, activeCalendarHref: ONE, ...props })
 }
 
 // The eight the component declares. Native DOM events bubble into emitted()
@@ -100,9 +46,7 @@ const DECLARED = [
 ] as const
 
 /** Every event the dialog emitted, so a test can assert on what it did NOT do. */
-function fired(w: VueWrapper): string[] {
-  return DECLARED.filter((name) => (w.emitted(name)?.length ?? 0) > 0).sort()
-}
+const fired = (w: VueWrapper) => firedOf(w, DECLARED)
 
 const BASE_EVENT: CalendarEvent = {
   uid: 'uid-1',

@@ -1,0 +1,227 @@
+// @vitest-environment happy-dom
+//
+// Issue #95: TaskDialog.vue had no test, measured rather than assumed - a
+// deliberately broken branch in it left all 652 tests passing.
+//
+// Same seam as EventDialog (#93): the dialog writes nothing, it emits a
+// payload and the view writes it, so what a test pins is the payload.
+import { describe, it, expect } from 'vitest'
+import { type VueWrapper } from '@vue/test-utils'
+import TaskDialog from '@/components/TaskDialog.vue'
+import { mountWithGettext } from '@/test-utils/mount'
+import { field, fill, button, save, payload, firedOf } from '@/test-utils/forms'
+import type { Calendar, CalendarTask } from '@/services/caldav'
+
+const CALENDARS: Calendar[] = [
+  { href: '/dav/c/one/', displayName: 'One', supportsTasks: true },
+  { href: '/dav/c/two/', displayName: 'Two', supportsTasks: true }
+] as Calendar[]
+
+const ONE = CALENDARS[0].href
+const DECLARED = ['save', 'update', 'delete', 'close'] as const
+const fired = (w: VueWrapper) => firedOf(w, DECLARED)
+
+function dialog(props: Record<string, unknown> = {}) {
+  return mountWithGettext(TaskDialog, { calendars: CALENDARS, activeCalendarHref: ONE, ...props })
+}
+
+const BASE: CalendarTask = {
+  uid: 'task-1',
+  title: 'Pay rent',
+  status: 'NEEDS-ACTION',
+  percentComplete: 0,
+  calendarHref: ONE + 'task.ics',
+  etag: '"etag-1"'
+}
+
+const task = (o: Partial<CalendarTask> = {}): CalendarTask => ({ ...BASE, ...o })
+
+describe('a new task', () => {
+  it('starts it as not done, which the ICS triplet depends on', async () => {
+    const w = dialog()
+    await fill(w, 'Title', '  Pay rent  ')
+    await save(w)
+
+    const saved = payload(w, 'save')
+    // STATUS, PERCENT-COMPLETE and COMPLETED are written together or not at
+    // all (RFC 5545 §3.6.2), so the two that start a task have to agree.
+    expect(saved.status).toBe('NEEDS-ACTION')
+    expect(saved.percentComplete).toBe(0)
+    expect(saved.title).toBe('Pay rent')
+    expect(saved.calendarHref).toBe(ONE)
+    expect(fired(w)).toEqual(['save'])
+  })
+
+  it('omits what the user left empty instead of writing empty properties', async () => {
+    const w = dialog()
+    await fill(w, 'Title', 'Pay rent')
+    await save(w)
+
+    const saved = payload(w, 'save')
+    expect(saved.description).toBeUndefined()
+    expect(saved.due).toBeUndefined()
+    expect(saved.priority).toBeUndefined()
+  })
+})
+
+describe('the due date', () => {
+  it('stays the day the user picked, instead of drifting a timezone', async () => {
+    // `new Date('2026-03-10')` is parsed as UTC midnight, which is the previous
+    // day anywhere west of Greenwich. The field is split by hand for exactly
+    // that reason, and this is the test that notices if it stops being.
+    const w = dialog()
+    await fill(w, 'Title', 'Pay rent')
+    await fill(w, 'Due date', '2026-03-10')
+    await save(w)
+
+    const due = payload(w, 'save').due as Date
+    expect(due.getFullYear()).toBe(2026)
+    expect(due.getMonth()).toBe(2)
+    expect(due.getDate()).toBe(10)
+    expect(due.getHours()).toBe(0)
+  })
+
+  it('shows a stored due date and writes the same day back untouched', async () => {
+    const w = dialog({ task: task({ due: new Date(2026, 2, 10) }) })
+    expect((field(w, 'Due date').element as HTMLInputElement).value).toBe('2026-03-10')
+
+    await save(w)
+    expect(payload(w, 'update').due).toEqual(new Date(2026, 2, 10))
+  })
+
+  it('removes the date when the user clears the field', async () => {
+    const w = dialog({ task: task({ due: new Date(2026, 2, 10) }) })
+    await fill(w, 'Due date', '')
+    await save(w)
+    // undefined is what makes the ICS layer remove DUE; an empty string would
+    // reach `new Date('')` and become an Invalid Date.
+    expect(payload(w, 'update').due).toBeUndefined()
+  })
+})
+
+describe('priority, which is nine values shown as three', () => {
+  // RFC 5545 §3.8.1.9: 1-4 high, 5 medium, 6-9 low. The dialog offers one
+  // value per bucket, so a task stored as 4 edits as High and is written back
+  // as 1. Deliberate and lossy, which is why it is pinned rather than trusted.
+  it.each([
+    [4, 1, 'High'],
+    [1, 1, 'High'],
+    [5, 5, 'Medium'],
+    [9, 9, 'Low'],
+    [6, 9, 'Low']
+  ])('reads a stored %i as the %i bucket (%s)', async (stored, bucket) => {
+    const w = dialog({ task: task({ priority: stored }) })
+    expect((field(w, 'Priority').element as HTMLSelectElement).value).toBe(String(bucket))
+
+    await save(w)
+    expect(payload(w, 'update').priority).toBe(bucket)
+  })
+
+  it.each([0, 10, -1, undefined])('treats %s as no priority at all', async (stored) => {
+    // Out-of-range values exist in the wild; a 10 shown as "Low" would be a
+    // claim the file does not make.
+    const w = dialog({ task: task({ priority: stored as number | undefined }) })
+    expect((field(w, 'Priority').element as HTMLSelectElement).value).toBe('0')
+
+    await save(w)
+    expect(payload(w, 'update').priority).toBeUndefined()
+  })
+
+  it('sends a number, not the string the select holds', async () => {
+    const w = dialog()
+    await fill(w, 'Title', 'Pay rent')
+    await field(w, 'Priority').setValue('1')
+    await save(w)
+    expect(payload(w, 'save').priority).toBe(1)
+  })
+})
+
+describe('editing an existing task', () => {
+  it('keeps the identity the write is matched on', async () => {
+    const w = dialog({ task: task() })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+
+    const updated = payload(w, 'update')
+    expect(updated.uid).toBe('task-1')
+    expect(updated.etag).toBe('"etag-1"')
+    expect(updated.calendarHref).toBe(ONE + 'task.ics')
+    expect(updated.title).toBe('Renamed')
+  })
+
+  it('leaves a completed task completed rather than reopening it', async () => {
+    const completedAt = new Date(2026, 2, 1, 12, 0)
+    const w = dialog({
+      task: task({ status: 'COMPLETED', percentComplete: 100, completedAt })
+    })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+
+    const updated = payload(w, 'update')
+    // The dialog has no control for completion - the list does - so an edit
+    // here must carry the triplet through untouched.
+    expect(updated.status).toBe('COMPLETED')
+    expect(updated.percentComplete).toBe(100)
+    expect(updated.completedAt).toEqual(completedAt)
+  })
+
+  it('does not offer to move it to another calendar', () => {
+    // There is no move for tasks, and a select that silently did nothing
+    // would be worse than its absence.
+    const w = dialog({ task: task() })
+    expect(() => field(w, 'Calendar')).toThrow()
+  })
+
+  it('hands the whole task back for a delete, not just its href', async () => {
+    const w = dialog({ task: task() })
+    await button(w, 'Delete').trigger('click')
+    expect(payload(w, 'delete').uid).toBe('task-1')
+    expect(fired(w)).toEqual(['delete'])
+  })
+
+  it('has nothing to delete when the task is new', () => {
+    expect(() => button(dialog(), 'Delete')).toThrow()
+  })
+})
+
+describe('what it refuses to write', () => {
+  it('rejects a title of nothing but spaces, and says why', async () => {
+    const w = dialog()
+    await fill(w, 'Title', '   ')
+    await save(w)
+
+    expect(fired(w)).toEqual([])
+    expect(w.find('.error-msg').text()).toBe('Title is required.')
+  })
+
+  it('rejects a new task with no calendar to put it in', async () => {
+    const w = dialog({ calendars: [], activeCalendarHref: null })
+    await fill(w, 'Title', 'Pay rent')
+    await save(w)
+
+    expect(fired(w)).toEqual([])
+    expect(w.find('.error-msg').text()).toBe('Please select a calendar.')
+  })
+
+  it('clears the complaint once the form is fixed', async () => {
+    const w = dialog()
+    await save(w)
+    expect(w.find('.error-msg').exists()).toBe(true)
+
+    await fill(w, 'Title', 'Pay rent')
+    await save(w)
+    expect(w.find('.error-msg').exists()).toBe(false)
+    expect(fired(w)).toEqual(['save'])
+  })
+})
+
+describe('while the parent is writing', () => {
+  it('disables every action rather than accepting a second submit', () => {
+    const w = dialog({ task: task(), saving: true })
+    for (const label of ['Delete', 'Cancel']) {
+      expect((button(w, label).element as HTMLButtonElement).disabled).toBe(true)
+    }
+    expect(w.find('button.primary').text()).toBe('Saving…')
+    expect((w.find('button.primary').element as HTMLButtonElement).disabled).toBe(true)
+  })
+})
