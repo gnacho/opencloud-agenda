@@ -64,6 +64,10 @@ function defaultManifestUrl(): string {
     const moduleUrl: string = import.meta.url
     return new URL('../manifest.json', moduleUrl).href
   } catch {
+    // Unreachable from the tests and from a browser (#178, measured): a URL
+    // built from this module's own URL always parses. It is here for a host
+    // that leaves import.meta.url empty, where a relative path beats throwing
+    // out of a function the caller treats as pure.
     return 'manifest.json'
   }
 }
@@ -71,6 +75,10 @@ function defaultManifestUrl(): string {
 /** The signature of what the server is serving right now, or null if it could not be read. */
 export async function readSignature(options: UpdateCheckOptions = {}): Promise<string | null> {
   const doFetch = options.fetchImpl ?? globalThis.fetch
+  // Equivalent to letting the call below throw, measured (#178): it sits inside
+  // the try, and the catch answers the same null. Kept because "there is no way
+  // to ask" is a different thing from "the request failed", even if both end in
+  // the same silence.
   if (!doFetch) return null
 
   try {
