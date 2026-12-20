@@ -65,6 +65,28 @@ for (const field of ['version', 'entrypoint']) {
   if (!manifest[field]) failures.push(`dist/manifest.json has no \`${field}\``)
 }
 
+// 4. The version has to come from package.json, which is what the release
+//    workflow checks the tag against. The SDK overwrites whatever
+//    src/manifest.json says, so a number written there is not merely unused:
+//    it is a number that looks authoritative and is not. The app shipped a
+//    dead `2.12.0` in that field for seven releases (#90), the same number
+//    the data URI above once froze into the bundle.
+const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
+if (manifest.version !== pkg.version) {
+  failures.push(
+    `dist/manifest.json says version ${manifest.version}, package.json says ${pkg.version}`
+  )
+}
+
+const srcManifest = JSON.parse(readFileSync(join('src', 'manifest.json'), 'utf8'))
+for (const field of ['version', 'name']) {
+  if (field in srcManifest) {
+    failures.push(
+      `src/manifest.json declares \`${field}\`, which the build overwrites from package.json`
+    )
+  }
+}
+
 if (failures.length > 0) {
   console.error('Bundle checks failed:')
   for (const f of failures) console.error(`  - ${f}`)
