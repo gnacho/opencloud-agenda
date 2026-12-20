@@ -339,7 +339,17 @@ describe('mergeIcs', () => {
   })
 
   it('falls back to a fresh object when the stored body cannot be parsed', () => {
-    const event = baseEvent()
-    expect(mergeIcs('not an icalendar body', event)).toBe(buildIcs(event))
+    // Both sides stamp DTSTAMP from the clock at second resolution, so this
+    // comparison only held while the two calls landed inside the same second.
+    // It failed roughly once every few hundred runs (#164). Freezing the clock
+    // removes the race instead of hiding it: the assertion is about the
+    // fallback, not about how long the two calls take.
+    vi.useFakeTimers()
+    try {
+      const event = baseEvent()
+      expect(mergeIcs('not an icalendar body', event)).toBe(buildIcs(event))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
