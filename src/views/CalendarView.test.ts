@@ -532,6 +532,39 @@ describe('the hover tooltip', () => {
     expect(tip!.hidden).toBe(true)
   })
 
+  it('is visible before it is measured, or it stops avoiding the screen edge', async () => {
+    // #129: the flip to the other side of the cursor is decided from
+    // getBoundingClientRect, and a hidden element measures 0 x 0 - so the
+    // tooltip would hang off the screen near the right or bottom edge. The
+    // order in the view is the only thing that prevents it, and swapping the
+    // two calls left all 908 tests passing before this one existed.
+    mountView()
+    await nextTick()
+    const el = mountEvent(anEvent())
+    // Read through the element itself rather than through the composable: what
+    // matters is whether the DOM is visible at the moment it is measured.
+    const order: string[] = []
+    el.dispatchEvent(new MouseEvent('mouseenter', { clientX: 10, clientY: 10 }))
+    const tip = tooltip()
+    expect(tip).not.toBeNull()
+
+    const measured = vi.spyOn(tip!, 'getBoundingClientRect')
+    measured.mockImplementation(() => {
+      order.push(tip!.hidden ? 'measured while hidden' : 'measured while shown')
+      return new DOMRect(0, 0, 200, 100)
+    })
+    // Back to hidden first. The element is shared and stays visible between
+    // hovers, so measuring on a second hover would pass whatever the order is -
+    // measured: without this the assertion holds even with the calls swapped.
+    el.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(tip!.hidden).toBe(true)
+    el.dispatchEvent(new MouseEvent('mouseenter', { clientX: 20, clientY: 20 }))
+
+    expect(order).toContain('measured while shown')
+    expect(order).not.toContain('measured while hidden')
+    measured.mockRestore()
+  })
+
   it('answers the keyboard too, which the mouse listeners left out', async () => {
     mountView()
     await nextTick()
