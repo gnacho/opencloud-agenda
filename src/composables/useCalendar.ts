@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid'
 import {
   CalDavClient,
   newEventHref,
+  newExpansionBudget,
   paddedRange,
   type Calendar,
   type CalendarEvent,
@@ -17,6 +18,9 @@ export function useCalendar() {
 
   const loading = ref(false)
   const error = ref<string | null>(null)
+  // Some occurrences that belong in the drawn range were dropped by a guard, so
+  // a day shown empty is not necessarily empty. Nothing used to say so (#118).
+  const eventsTruncated = ref(false)
   const calendars = ref<Calendar[]>([])
   const events = ref<CalendarEvent[]>([])
   const tasks = ref<CalendarTask[]>([])
@@ -68,6 +72,9 @@ export function useCalendar() {
     from: number
     to: number
     events: CalendarEvent[]
+    // Carried with the events, or the notice would vanish the moment the user
+    // navigated back to a month that is answered from cache (#118).
+    truncated: boolean
   }
   const eventCache = new Map<string, EventCacheEntry>()
 
@@ -180,6 +187,7 @@ export function useCalendar() {
       const c = await getClient()
       const { from: wantFrom, to: wantTo } = paddedRange(from, to)
       const all: CalendarEvent[] = []
+      let truncated = false
       for (const cal of calendars.value) {
         // A task list (VTODO-only) has no VEVENT to return: skip it instead of
         // sending a REPORT that can only come back empty.
@@ -201,15 +209,22 @@ export function useCalendar() {
           cached.to >= to.getTime()
         if (usable) {
           all.push(...cached.events)
+          truncated = truncated || cached.truncated
           continue
         }
-        const evs = await c.fetchEvents(cal.href, wantFrom, wantTo, signal)
+        // One budget per calendar, as before - sharing it between calendars
+        // would let a noisy one starve the others. Reading it afterwards is
+        // what turns a silent guard into something the view can show.
+        const budget = newExpansionBudget()
+        const evs = await c.fetchEvents(cal.href, wantFrom, wantTo, signal, budget)
+        truncated = truncated || budget.truncated
         if (cal.ctag !== undefined) {
           eventCache.set(cal.href, {
             ctag: cal.ctag,
             from: wantFrom.getTime(),
             to: wantTo.getTime(),
-            events: evs
+            events: evs,
+            truncated: budget.truncated
           })
         }
         all.push(...evs)
@@ -217,6 +232,7 @@ export function useCalendar() {
       // Discard if a newer load superseded this one or the user switched.
       if (mySession !== session || id !== eventsLoadId) return
       events.value = all
+      eventsTruncated.value = truncated
     } catch (e: unknown) {
       // Aborted or superseded loads stay silent: their result is obsolete, not
       // an error the user should see.
@@ -611,6 +627,7 @@ export function useCalendar() {
   return {
     loading,
     error,
+    eventsTruncated,
     calendars,
     events,
     tasks,

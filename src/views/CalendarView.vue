@@ -186,6 +186,14 @@
     <!-- Help overlay -->
     <HelpView v-if="helpOpen" @close="helpOpen = false" />
 
+    <!-- Some of what belongs in this range was dropped by an expansion guard, so
+         a day drawn empty is not necessarily empty. role="status" and not
+         "alert": the calendar still works, and interrupting a screen reader
+         mid-sentence over it would be the wrong trade (#118). -->
+    <p v-if="eventsTruncated" class="truncation-notice" role="status">
+      {{ t('Some repeating events are not shown: there were too many to expand.') }}
+    </p>
+
     <!-- Failure notice. role="alert" so a screen reader announces it without
          the page being taken over the way alert() takes it over. -->
     <div v-if="failure" class="failure-notice" role="alert">
@@ -323,6 +331,7 @@ const helpOpen = ref(false)
 const {
   loading,
   error,
+  eventsTruncated,
   calendars,
   events,
   activeCalendarHref,
@@ -976,6 +985,18 @@ watch(calendars, () => {
 
 /* A button now, so it is reachable by keyboard. Reset to what the span looked
    like, except for the focus ring, which is the point of the change. */
+.truncation-notice {
+  margin: 0 var(--oc-space-medium, 1rem) var(--oc-space-small, 0.5rem);
+  padding: var(--oc-space-small, 0.5rem) var(--oc-space-medium, 1rem);
+  border-radius: 4px;
+  font-size: 0.9rem;
+  /* Warning rather than error: incomplete, not broken. The fallbacks matter
+     because these roles are only defined inside the host application. */
+  background: var(--oc-role-warning-container, #fff4e0);
+  color: var(--oc-role-on-warning-container, #5c3d00);
+  border: 1px solid var(--oc-role-warning, #e8a33d);
+}
+
 .failure-notice {
   position: fixed;
   right: 1rem;

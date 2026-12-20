@@ -52,7 +52,7 @@ describe('the expansion budget', () => {
   })
 
   it('shares the budget between calls', () => {
-    const budget = { steps: 10, results: 100 }
+    const budget = { steps: 10, results: 100, truncated: false }
     parseEvents(feed(1, UNWALKABLE), href, undefined, budget)
 
     expect(budget.steps).toBe(0)
@@ -64,7 +64,7 @@ describe('the expansion budget', () => {
   })
 
   it('caps the number of returned events', () => {
-    const budget = { steps: 100_000, results: 3 }
+    const budget = { steps: 100_000, results: 3, truncated: false }
     const events = parseEvents(
       feed(1, 'FREQ=DAILY;COUNT=10', '20260101T090000Z'),
       href,
@@ -82,7 +82,7 @@ describe('the expansion budget', () => {
   // non-recurring branch decrements the budget and pushes without ever
   // checking it.
   it('stops reading events at all once the result budget is spent', () => {
-    const budget = { steps: 100_000, results: 3 }
+    const budget = { steps: 100_000, results: 3, truncated: false }
     const twenty = calendar(
       ...Array.from({ length: 20 }, (_, i) => vevent(`e${i}`, `2026030${(i % 9) + 1}T090000Z`))
     )
@@ -94,7 +94,7 @@ describe('the expansion budget', () => {
   it('returns at most 500 occurrences of any one series', () => {
     // Daily for a year back and two years forward is around 1,100 in range, so
     // the per-event cap is what stops it and not the window.
-    const budget = { steps: 10_000_000, results: 20_000 }
+    const budget = { steps: 10_000_000, results: 20_000, truncated: false }
     const events = parseEvents(
       calendar(vevent('daily', stamp(daysAgo(365)), 'RRULE:FREQ=DAILY\r\n')),
       href,
@@ -109,7 +109,7 @@ describe('the expansion budget', () => {
   })
 
   it('spends at most 50,000 steps on any one series', () => {
-    const budget = { steps: 10_000_000, results: 20_000 }
+    const budget = { steps: 10_000_000, results: 20_000, truncated: false }
     const events = parseEvents(feed(1, UNWALKABLE), href, undefined, budget)
 
     // 50,000 and nothing to show for it, which is the point of the per-event
@@ -210,7 +210,7 @@ describe('the window the caller asks for', () => {
 describe('a series that cannot reach the window', () => {
   /** Steps charged to a generous budget, which is how a walk is observed. */
   function cost(ics: string) {
-    const budget = { steps: 10_000_000, results: 20_000 }
+    const budget = { steps: 10_000_000, results: 20_000, truncated: false }
     const events = parseEvents(ics, href, undefined, budget)
     return { spent: 10_000_000 - budget.steps, events }
   }
@@ -273,6 +273,135 @@ describe('a series that cannot reach the window', () => {
     // The RDATE is still lost, because the walk spends its cap on the rule
     // before reaching 2026 - measured on main as well, so this fix neither
     // causes nor cures it.
+  })
+})
+
+// Every guard in here drops occurrences without a word, so the view drew the
+// part it managed and a day with events in it looked exactly like an empty one.
+// `budget.truncated` is the trace they now leave (#118). What makes it worth
+// anything is that it stays false on a calendar that is complete: a notice that
+// appears on healthy calendars teaches the user to ignore it.
+describe('saying that something was dropped', () => {
+  const base = Math.floor(Date.now() / 1000) * 1000
+  const at = (daysAgo: number) => new Date(base - daysAgo * 86_400_000)
+  const view = { from: at(45), to: at(-45) }
+
+  /** Occurrences returned, and whether anything was reported missing. */
+  function run(ics: string) {
+    const budget = newExpansionBudget()
+    const events = parseEvents(ics, href, undefined, budget, view)
+    return { count: events.length, truncated: budget.truncated }
+  }
+
+  it('says nothing about an ordinary calendar', () => {
+    expect(
+      run(
+        calendar(
+          vevent('lunch', stamp(at(2))),
+          vevent('standup', stamp(at(7)), 'RRULE:FREQ=WEEKLY\r\n'),
+          vevent('payday', stamp(at(30)), 'RRULE:FREQ=MONTHLY\r\n')
+        )
+      )
+    ).toEqual({ count: 12, truncated: false })
+  })
+
+  it('says nothing about a long daily series that fits the window', () => {
+    // 800 days old, 91 occurrences in the three months asked for, all of them
+    // returned. This is the series #115 was about, and nothing is missing now.
+    expect(run(calendar(vevent('standup', stamp(at(800)), 'RRULE:FREQ=DAILY\r\n')))).toEqual({
+      count: 91,
+      truncated: false
+    })
+  })
+
+  it('reports a series dense enough to fill the occurrence cap', () => {
+    expect(run(calendar(vevent('hourly', stamp(at(40)), 'RRULE:FREQ=HOURLY\r\n')))).toEqual({
+      count: 500,
+      truncated: true
+    })
+  })
+
+  it('reports a series it had to stop walking', () => {
+    // A BY* part the arithmetic cannot count, so it is walked to the 50,000
+    // step cap and gives up without arriving.
+    expect(run(calendar(vevent('u', '19000101T000000Z', `RRULE:${UNWALKABLE}\r\n`)))).toEqual({
+      count: 0,
+      truncated: true
+    })
+  })
+
+  it('reports a never-ending series it refused to walk', () => {
+    // Skipped by the arithmetic rather than walked, but the user is missing the
+    // same occurrences either way, and a rule with no COUNT and no UNTIL
+    // certainly has some inside the window.
+    expect(run(calendar(vevent('h', '20000101T000000Z', 'RRULE:FREQ=HOURLY\r\n')))).toEqual({
+      count: 0,
+      truncated: true
+    })
+  })
+
+  it('says nothing about a series that ended before the window', () => {
+    // COUNT and UNTIL are the difference between "could not reach it" and
+    // "there is nothing there". Both of these finished in 2000 and 2001, so the
+    // empty answer is the whole truth and a notice would be crying wolf.
+    for (const rule of ['FREQ=HOURLY;COUNT=5', 'FREQ=HOURLY;UNTIL=20010101T000000Z']) {
+      expect(run(calendar(vevent('done', '20000101T000000Z', `RRULE:${rule}\r\n`)))).toEqual({
+        count: 0,
+        truncated: false
+      })
+    }
+  })
+
+  it('says nothing when the budget ran out on the step that left the window', () => {
+    // The exact boundary, and the only thing that tells the two apart: a walk
+    // that sees one occurrence beyond the window has proved it returned all of
+    // them, even if that was its last allowed step. Three days are in the
+    // window and the fourth step is the one that looks past it.
+    const budget = { steps: 4, results: 100, truncated: false }
+    const events = parseEvents(
+      calendar(vevent('d', stamp(at(10)), 'RRULE:FREQ=DAILY\r\n')),
+      href,
+      undefined,
+      budget,
+      { from: at(10), to: at(8) }
+    )
+
+    expect(events).toHaveLength(3)
+    expect(budget.steps).toBe(0)
+    expect(budget.truncated).toBe(false)
+  })
+
+  it('reports it when the budget ran out one step earlier than that', () => {
+    // Same three days returned, but the walk never got to look beyond the
+    // window, so whether a fourth was waiting is unknown - and unknown is
+    // reported, because the alternative is a day the user trusts wrongly.
+    const budget = { steps: 3, results: 100, truncated: false }
+    const events = parseEvents(
+      calendar(vevent('d', stamp(at(10)), 'RRULE:FREQ=DAILY\r\n')),
+      href,
+      undefined,
+      budget,
+      { from: at(10), to: at(8) }
+    )
+
+    expect(events).toHaveLength(3)
+    expect(budget.truncated).toBe(true)
+  })
+
+  it('reports events it never even read', () => {
+    // The result budget runs out mid-file and the remaining VEVENTs are not
+    // looked at: the loudest case of all, since whole events are missing.
+    const budget = { steps: 100_000, results: 1, truncated: false }
+    const events = parseEvents(
+      calendar(vevent('a', stamp(at(2))), vevent('b', stamp(at(3))), vevent('c', stamp(at(4)))),
+      href,
+      undefined,
+      budget,
+      view
+    )
+
+    expect(events).toHaveLength(1)
+    expect(budget.truncated).toBe(true)
   })
 })
 
