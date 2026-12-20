@@ -28,7 +28,7 @@ function anEvent(over: Partial<CalendarEvent> = {}): CalendarEvent {
   }
 }
 
-type Answer = { events: CalendarEvent[]; failed: string[] }
+type Answer = { events: CalendarEvent[]; failed: string[]; truncated: boolean }
 
 /**
  * A search whose every call is resolved by hand, so a test can decide the
@@ -116,9 +116,13 @@ describe('an answer that arrives too late', () => {
     expect(calls.length).toBe(2)
 
     // The second answer comes back first, then the first one arrives late.
-    calls[1].resolve({ events: [anEvent({ title: 'Standup' })], failed: [] })
+    calls[1].resolve({ events: [anEvent({ title: 'Standup' })], failed: [], truncated: false })
     await nextTick()
-    calls[0].resolve({ events: [anEvent({ uid: 'old', title: 'Stand down' })], failed: [] })
+    calls[0].resolve({
+      events: [anEvent({ uid: 'old', title: 'Stand down' })],
+      failed: [],
+      truncated: false
+    })
     await nextTick()
     await nextTick()
 
@@ -152,7 +156,7 @@ describe('an answer that arrives too late', () => {
     // The abandoned request answers while the new one is still in flight. The
     // `finally` runs for it too, and clearing `searching` there would say the
     // search is done while it is not.
-    calls[0].resolve({ events: [], failed: [] })
+    calls[0].resolve({ events: [], failed: [], truncated: false })
     await nextTick()
     await nextTick()
 
@@ -179,7 +183,7 @@ describe('an answer that arrives too late', () => {
     expect(w.find('.search-status').text()).toBe('Searching…')
 
     // And the live one still gets to answer.
-    calls[1].resolve({ events: [anEvent({ title: 'Standup' })], failed: [] })
+    calls[1].resolve({ events: [anEvent({ title: 'Standup' })], failed: [], truncated: false })
     await nextTick()
     await nextTick()
     expect(textsOf(w, '.result-title')).toEqual(['Standup'])
@@ -208,7 +212,11 @@ describe('what it says while and after searching', () => {
     await nextTick()
     expect(w.find('.search-status').text()).toBe('Searching…')
 
-    calls[0].resolve({ events: [anEvent(), anEvent({ uid: 'evt-2' })], failed: [] })
+    calls[0].resolve({
+      events: [anEvent(), anEvent({ uid: 'evt-2' })],
+      failed: [],
+      truncated: false
+    })
     await nextTick()
     await nextTick()
     expect(w.find('.search-status').text()).toBe('2 events found')
@@ -219,7 +227,7 @@ describe('what it says while and after searching', () => {
     const w = mountSearch(search)
     await type(w, 'standup')
     vi.advanceTimersByTime(300)
-    calls[0].resolve({ events: [anEvent()], failed: [] })
+    calls[0].resolve({ events: [anEvent()], failed: [], truncated: false })
     await nextTick()
     await nextTick()
 
@@ -244,7 +252,7 @@ describe('what it says while and after searching', () => {
     const w = mountSearch(search)
     await type(w, 'standup')
     vi.advanceTimersByTime(300)
-    calls[0].resolve({ events: [], failed: [] })
+    calls[0].resolve({ events: [], failed: [], truncated: false })
     await nextTick()
     await nextTick()
     expect(w.find('.search-status').text()).toBe('No events match.')
@@ -262,7 +270,7 @@ describe('what it says while and after searching', () => {
     const w = mountSearch(search)
     await type(w, 'standup')
     vi.advanceTimersByTime(300)
-    calls[0].resolve({ events: [], failed: [] })
+    calls[0].resolve({ events: [], failed: [], truncated: false })
     await nextTick()
     await nextTick()
 
@@ -286,7 +294,7 @@ describe('what it says while and after searching', () => {
     const w = mountSearch(search)
     await type(w, 'standup')
     vi.advanceTimersByTime(300)
-    calls[0].resolve({ events: [anEvent()], failed: ['Work', 'Shared'] })
+    calls[0].resolve({ events: [anEvent()], failed: ['Work', 'Shared'], truncated: false })
     await nextTick()
     await nextTick()
 
@@ -312,6 +320,97 @@ describe('what it says while and after searching', () => {
   })
 })
 
+// #127: the search expands two years either side of now with a per-series cap,
+// so it can return fewer matches than exist and used to announce its count as
+// if it stood behind it.
+describe('a search that could not be run in full', () => {
+  it('says so, without calling it a failure', async () => {
+    // role="status" rather than "alert": the results that are there are real
+    // and usable, which is the same trade the grid's notice makes.
+    const { calls, search } = deferredSearch()
+    const w = mountSearch(search)
+    await type(w, 'standup')
+    vi.advanceTimersByTime(300)
+    calls[0].resolve({ events: [anEvent()], failed: [], truncated: true })
+    await nextTick()
+    await nextTick()
+
+    const notice = w.find('.search-truncated')
+    expect(notice.exists()).toBe(true)
+    expect(notice.attributes('role')).toBe('status')
+    expect(notice.text()).toContain('too many to expand')
+  })
+
+  it('stays quiet when the search was complete', async () => {
+    const { calls, search } = deferredSearch()
+    const w = mountSearch(search)
+    await type(w, 'standup')
+    vi.advanceTimersByTime(300)
+    calls[0].resolve({ events: [anEvent()], failed: [], truncated: false })
+    await nextTick()
+    await nextTick()
+
+    expect(w.find('.search-truncated').exists()).toBe(false)
+  })
+
+  it('drops the notice when the next search is complete', async () => {
+    // Held in component state, so a stale true would outlive the answer that
+    // set it and warn about a search that did not need warning about.
+    const { calls, search } = deferredSearch()
+    const w = mountSearch(search)
+    await type(w, 'standup')
+    vi.advanceTimersByTime(300)
+    calls[0].resolve({ events: [anEvent()], failed: [], truncated: true })
+    await nextTick()
+    await nextTick()
+    expect(w.find('.search-truncated').exists()).toBe(true)
+
+    await type(w, 'dentist')
+    vi.advanceTimersByTime(300)
+    calls[1].resolve({ events: [anEvent()], failed: [], truncated: false })
+    await nextTick()
+    await nextTick()
+
+    expect(w.find('.search-truncated').exists()).toBe(false)
+  })
+
+  it('drops the notice when the field is emptied', async () => {
+    const { calls, search } = deferredSearch()
+    const w = mountSearch(search)
+    await type(w, 'standup')
+    vi.advanceTimersByTime(300)
+    calls[0].resolve({ events: [anEvent()], failed: [], truncated: true })
+    await nextTick()
+    await nextTick()
+
+    await type(w, '')
+    await nextTick()
+
+    expect(w.find('.search-truncated').exists()).toBe(false)
+  })
+
+  it('does not warn about expansion when the search itself failed', async () => {
+    // A rejected search reports the calendars instead, and a leftover notice
+    // would say the answer was merely incomplete.
+    const { calls, search } = deferredSearch()
+    const w = mountSearch(search)
+    await type(w, 'standup')
+    vi.advanceTimersByTime(300)
+    calls[0].resolve({ events: [anEvent()], failed: [], truncated: true })
+    await nextTick()
+    await nextTick()
+
+    await type(w, 'dentist')
+    vi.advanceTimersByTime(300)
+    calls[1].reject(new Error('CalDAV REPORT -> 500'))
+    await nextTick()
+    await nextTick()
+
+    expect(w.find('.search-truncated').exists()).toBe(false)
+    expect(w.find('.search-failed').exists()).toBe(true)
+  })
+})
+
 describe('clearing the field', () => {
   it('abandons the search in flight', async () => {
     const { calls, search } = deferredSearch()
@@ -328,7 +427,7 @@ describe('clearing the field', () => {
     const w = mountSearch(search)
     await type(w, 'standup')
     vi.advanceTimersByTime(300)
-    calls[0].resolve({ events: [anEvent()], failed: ['Work'] })
+    calls[0].resolve({ events: [anEvent()], failed: ['Work'], truncated: false })
     await nextTick()
     await nextTick()
 
@@ -385,7 +484,7 @@ describe('picking a result', () => {
     const w = mountSearch(search)
     await type(w, 'standup')
     vi.advanceTimersByTime(300)
-    calls[0].resolve({ events: [anEvent({ location: 'Room 2' })], failed: [] })
+    calls[0].resolve({ events: [anEvent({ location: 'Room 2' })], failed: [], truncated: false })
     await nextTick()
     await nextTick()
 
@@ -407,7 +506,8 @@ describe('picking a result', () => {
         anEvent({ start: new Date(2026, 2, 2, 9, 0) }),
         anEvent({ start: new Date(2026, 2, 9, 9, 0) })
       ],
-      failed: []
+      failed: [],
+      truncated: false
     })
     await nextTick()
     await nextTick()
