@@ -36,7 +36,12 @@ import { getTagText, parseXml, xmlText } from './davXml'
 import { buildIcs } from './eventIcs'
 import { escapeXml, safeColor } from './icsEscape'
 import { mergeIcs } from './mergeIcs'
-import { newExpansionBudget, parseEvents, type ExpansionBudget } from './parseEvents'
+import {
+  newExpansionBudget,
+  parseEvents,
+  type ExpansionBudget,
+  type ExpansionWindow
+} from './parseEvents'
 import {
   excludeOccurrenceIcs,
   overrideInstanceIcs,
@@ -242,7 +247,11 @@ export class CalDavClient {
     // Passed in by a caller that wants to know afterwards whether anything was
     // dropped: the guards are silent, and `budget.truncated` is the only trace
     // they leave (#118). Left out, one is made here and thrown away as before.
-    budget: ExpansionBudget = newExpansionBudget()
+    budget: ExpansionBudget = newExpansionBudget(),
+    // Which part of [from, to] is the part being looked at, for a caller that
+    // padded the range to fill its cache. Without it a dense series spends its
+    // occurrence cap in the padding and the visible days come out empty (#122).
+    focus?: ExpansionWindow['focus']
   ): Promise<CalendarEvent[]> {
     const objects = await this.reportObjects(calendarHref, 'VEVENT', signal, { from, to })
     const events: CalendarEvent[] = []
@@ -251,7 +260,9 @@ export class CalDavClient {
       // per-event occurrence cap is spent from the oldest end forward, so
       // expanding two years of history meant a daily series filled its 500
       // before reaching the month being drawn and vanished from it (#115).
-      events.push(...parseEvents(object.icsData, object.href, object.etag, budget, { from, to }))
+      events.push(
+        ...parseEvents(object.icsData, object.href, object.etag, budget, { from, to, focus })
+      )
     }
     return events
   }

@@ -68,11 +68,18 @@ export function utcStamp(d: Date): string {
  * previous or next month is already covered by what was fetched, which is what
  * makes the ctag cache in useCalendar worth having.
  */
-export function paddedRange(from: Date, to: Date): { from: Date; to: Date } {
+export function paddedRange(
+  from: Date,
+  to: Date
+): { from: Date; to: Date; focus: { from: Date; to: Date } } {
   // `to` is exclusive, so the first of its own month plus one already covers
   // the whole month it reaches into, and one more month beyond that.
   return {
     from: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - 1, 1)),
-    to: new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() + 1, 1))
+    to: new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() + 1, 1)),
+    // The range it was asked for, carried along with the padded one: the
+    // expansion needs to know which part of what it is given is padding, or it
+    // spends a series' occurrence cap there and leaves these days empty (#122).
+    focus: { from, to }
   }
 }

@@ -95,6 +95,16 @@ export interface ExpansionBudget {
 export interface ExpansionWindow {
   from: Date
   to: Date
+  /**
+   * The part of the window the user is actually looking at, when the caller
+   * asked for more than that. A calendar is fetched for a month either side of
+   * the days on screen so arrow navigation hits the cache, and the per-series
+   * cap used to be spent from the oldest end of that: an hourly series starting
+   * in the padding filled all 500 of its occurrences three weeks before the
+   * month on screen and put nothing at all on it (#122). Named, the padding
+   * before it is what gets given up when the cap runs out.
+   */
+  focus?: { from: Date; to: Date }
 }
 
 export function newExpansionBudget(): ExpansionBudget {
@@ -155,6 +165,9 @@ export function parseEvents(
       if (ev.isRecurring()) {
         const rangeStart = ICAL.Time.fromJSDate(window.from, true)
         const rangeEnd = ICAL.Time.fromJSDate(window.to, true)
+        // Without a focus the whole window is wanted equally, and nothing counts
+        // as padding that could be given up.
+        const focusStart = ICAL.Time.fromJSDate(window.focus?.from ?? window.from, true)
         // A series whose first occurrence inside the window is further away than
         // one event is allowed to walk produces nothing either way - the cap
         // stops it before it arrives. Counting those steps instead of taking
@@ -175,9 +188,18 @@ export function parseEvents(
         const reminder = readReminder(vevent)
         const iterator = ev.iterator()
         let next: ICAL.Time | null
-        let inRange = 0
         let total = 0
         let pastWindow = false
+        // This series' occurrences, held back rather than pushed straight out,
+        // so that one of them can still be given up after the fact. `head` is
+        // how many have been given up from the front, which is O(1) per drop
+        // where splicing the shared array would be a copy each time.
+        const mine: CalendarEvent[] = []
+        let head = 0
+        // Of those collected, how many fall in the padding before the focus.
+        // The walk runs oldest first, so they are exactly the front of `mine`
+        // and `head` never has to reach past them.
+        let leading = 0
         while (total < MAX_STEPS_PER_EVENT && budget.steps > 0 && (next = iterator.next())) {
           total++
           budget.steps--
@@ -186,18 +208,40 @@ export function parseEvents(
             break
           }
           if (next.compare(rangeStart) < 0) continue
-          if (inRange++ >= MAX_OCCURRENCES_PER_EVENT || budget.results <= 0) {
+          if (budget.results <= 0) {
             budget.truncated = true
             break
           }
+          // Kept, not collected: `head` of them have been given back. Counting
+          // the collected ones instead reaches the same steady state - one
+          // given up for each one taken - and is equivalent in outcome, so no
+          // test separates the two. This is the one that says what the cap
+          // means.
+          if (mine.length - head >= MAX_OCCURRENCES_PER_EVENT) {
+            // The cap is full. An occurrence sitting in the padding before the
+            // days being looked at can be given up to make room for one that is
+            // not padding (#122); with none left to give, this is as far as the
+            // series goes. Either way something that belongs in the window is
+            // missing - the padded month is cached as covered, so navigating
+            // back to it will be short - and that is worth reporting even
+            // though the visible days came out whole.
+            budget.truncated = true
+            if (head >= leading) break
+            head++
+            // Handed back with the occurrence it paid for. Spending it twice
+            // would let one dense series eat a budget that is shared with every
+            // other calendar of the fetch, which is the defect of #109.
+            budget.results++
+          }
           budget.results--
+          if (next.compare(focusStart) < 0) leading++
           const occurrence = ev.getOccurrenceDetails(next)
           const allDay = occurrence.startDate.isDate
           // An edited occurrence keeps its own SUMMARY, DESCRIPTION and
           // LOCATION, so read them from the occurrence details rather than
           // from the series master.
           const item = occurrence.item ?? ev
-          results.push({
+          mine.push({
             uid: `${ev.uid}_${next.toUnixTime()}`,
             seriesUid: ev.uid,
             title: item.summary || '(no title)',
@@ -216,6 +260,7 @@ export function parseEvents(
             attendees: parseAttendees(item.component)
           })
         }
+        for (let i = head; i < mine.length; i++) results.push(mine[i])
         // Stopped at a cap rather than at the end of the window or the end of
         // the series. A walk that ends on its last allowed step may also have
         // been a series that happened to finish there, and the two cannot be
