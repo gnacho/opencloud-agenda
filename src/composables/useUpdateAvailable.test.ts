@@ -123,6 +123,27 @@ describe('readSignature - what the server is serving', () => {
     expect(await readSignature({ manifestUrl: MANIFEST, fetchImpl })).toBeNull()
   })
 
+  it('does not take a wrongly typed field as a value', async () => {
+    // The guard on each field does two jobs: coerce a missing one and reject a
+    // wrongly typed one. Only the first half was covered by the test below,
+    // where both fields are simply absent - measured in #157, where dropping
+    // either `typeof` passed the whole suite.
+    //
+    // It matters because a bogus signature is worse than no signature: `null`
+    // is kept out of the comparison, while `3|` would be taken as a baseline
+    // and the next honest read would differ from it, so the banner would fire
+    // for a deploy that never happened.
+    expect(
+      await readSignature({ manifestUrl: MANIFEST, fetchImpl: manifest({ version: 3 }) })
+    ).toBeNull()
+    expect(
+      await readSignature({
+        manifestUrl: MANIFEST,
+        fetchImpl: manifest({ entrypoint: ['js/a.mjs'] })
+      })
+    ).toBeNull()
+  })
+
   it('reports nothing when the body carries neither field', async () => {
     // A proxy answering 200 with a login page is a successful request and a
     // useless answer; treating it as a signature would flag an update on every
@@ -234,6 +255,23 @@ describe('startUpdateChecks - comparing against the baseline', () => {
     // layout, so four views on four timers would be four requests per interval
     // for one answer.
     expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops asking once the checks are reset', async () => {
+    // `resetUpdateChecks` is a test seam - nothing in `src/` calls it - so this
+    // one protects the suite rather than the user. It is here because the leak
+    // it guards against is silent and lands on whichever test runs next: with
+    // the `clearInterval` gone the handle is dropped while the interval keeps
+    // firing, and #157 measured that nothing noticed.
+    const fetchImpl = manifest(v('2.14.3', 'js/a.mjs'))
+    startUpdateChecks({ manifestUrl: MANIFEST, fetchImpl })
+    await vi.advanceTimersByTimeAsync(0)
+    const atStart = fetchImpl.mock.calls.length
+
+    resetUpdateChecks()
+    await tick(3)
+
+    expect(fetchImpl.mock.calls.length).toBe(atStart)
   })
 
   it('checks again when the tab comes back to the front', async () => {
