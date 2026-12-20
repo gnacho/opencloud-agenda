@@ -109,6 +109,27 @@ describe('localCompact', () => {
   })
 })
 
+/** The DAYLIGHT/STANDARD blocks of a VTIMEZONE, with their offsets in minutes. */
+function offsetBlocks(lines: string[]): { type: string; from: number; to: number }[] {
+  const minutes = (o: string) =>
+    (o.startsWith('-') ? -1 : 1) * (Number(o.slice(1, 3)) * 60 + Number(o.slice(3, 5)))
+  const out: { type: string; from: number; to: number }[] = []
+  let current: { type: string; from: number; to: number } | null = null
+  for (const line of lines) {
+    if (line === 'BEGIN:DAYLIGHT' || line === 'BEGIN:STANDARD') {
+      current = { type: line.slice('BEGIN:'.length), from: 0, to: 0 }
+    } else if (current && line.startsWith('TZOFFSETFROM:')) {
+      current.from = minutes(line.slice('TZOFFSETFROM:'.length))
+    } else if (current && line.startsWith('TZOFFSETTO:')) {
+      current.to = minutes(line.slice('TZOFFSETTO:'.length))
+    } else if (current && line.startsWith('END:')) {
+      out.push(current)
+      current = null
+    }
+  }
+  return out
+}
+
 describe('buildVTimeZone', () => {
   it('wraps the zone and its offsets', () => {
     const lines = buildVTimeZone('Europe/Berlin', new Date(Date.UTC(2026, 3, 9)))
@@ -125,6 +146,75 @@ describe('buildVTimeZone', () => {
     // Last Sunday of March and October, so the definition does not expire.
     expect(lines).toContain('RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU')
     expect(lines).toContain('RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU')
+  })
+
+  it('emits a yearly rule for a zone that changes in the first week of a month', () => {
+    // Berlin above changes on the *last* Sunday, so the shared candidate is the
+    // negative one and the count from the start of the month never has to be
+    // right. Measured in #161: turning `Math.ceil(day / 7)` into `Math.floor`
+    // passed everything while New_York silently degraded to twelve spelled-out
+    // components with no RRULE at all - which is the expiring definition this
+    // whole file exists to avoid. The entire United States ends DST on the
+    // first Sunday of November.
+    const lines = buildVTimeZone('America/New_York', new Date(Date.UTC(2026, 3, 9)))
+
+    expect(lines).toContain('RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU')
+    expect(lines).toContain('RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU')
+  })
+
+  it('labels the block that moves the clock forward as the DAYLIGHT one', () => {
+    // ical.js resolves a time from TZOFFSETFROM/TO and never reads the
+    // component type, so swapping the two labels passed every test here,
+    // round-trips included (#161). RFC 5545 section 3.6.5 does care, and so
+    // does any client that tells the user which half of the year it is in.
+    for (const zone of ['Europe/Berlin', 'America/New_York']) {
+      const parsed = offsetBlocks(buildVTimeZone(zone, new Date(Date.UTC(2026, 3, 9))))
+      const daylight = parsed.filter((b) => b.type === 'DAYLIGHT')
+      const standard = parsed.filter((b) => b.type === 'STANDARD')
+
+      expect(daylight).toHaveLength(1)
+      expect(standard).toHaveLength(1)
+      expect(daylight.every((b) => b.to > b.from)).toBe(true)
+      expect(standard.every((b) => b.to < b.from)).toBe(true)
+    }
+  })
+
+  it('does not invent a yearly rule out of a single transition', () => {
+    // Volgograd moved from +04 to +03 for good on 27 Dec 2020, which is the
+    // only transition in a window around 2021. `group.length >= 2` is what
+    // stops that one-off becoming FREQ=YEARLY;BYMONTH=12;BYDAY=4SU - an annual
+    // clock change that does not exist, written into every event saved in that
+    // zone (#161).
+    const lines = buildVTimeZone('Europe/Volgograd', new Date(Date.UTC(2021, 5, 15)))
+
+    expect(lines.filter((l) => l.startsWith('BEGIN:'))).toEqual([
+      'BEGIN:VTIMEZONE',
+      'BEGIN:STANDARD'
+    ])
+    expect(lines.some((l) => l.startsWith('RRULE:'))).toBe(false)
+    expect(lines).toContain('TZOFFSETFROM:+0400')
+    expect(lines).toContain('TZOFFSETTO:+0300')
+  })
+
+  it('does not read a fixed calendar date as a weekday pattern', () => {
+    // Iran changed on 22 March and 22 September of each year until 2022: same
+    // month, same time, a different weekday every year. Turning that into "the
+    // Nth Sunday of March" would move it in most years.
+    //
+    // Two guards refuse it and either one is enough on its own - the shared-day
+    // clause of `stable` and the `find` that looks for a day common to every
+    // year - so #161 measured both as survivors one at a time and only caught
+    // them when broken together. This is the only test that fails then, which
+    // is what makes it the one that owns the behaviour.
+    const lines = buildVTimeZone('Asia/Tehran', new Date(Date.UTC(2023, 5, 15)))
+
+    expect(lines.some((l) => l.startsWith('RRULE:'))).toBe(false)
+    expect(lines.filter((l) => l.startsWith('DTSTART:')).sort()).toEqual([
+      'DTSTART:20210322T000000',
+      'DTSTART:20210922T000000',
+      'DTSTART:20220322T000000',
+      'DTSTART:20220922T000000'
+    ])
   })
 
   it('emits a single STANDARD for a zone without DST', () => {
