@@ -13,7 +13,16 @@ function dateStamp(d: Date): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`
 }
 
-/** PRIORITY 1..9; 0 (RFC 5545 "undefined priority") and non-numbers are dropped. */
+/**
+ * PRIORITY 1..9; 0 (RFC 5545 "undefined priority") and non-numbers are dropped.
+ *
+ * The `typeof` here and in normalizePercent below are belts, not tests waiting
+ * to be written: measured in #159, ical.js coerces at the property level, so
+ * `PRIORITY:high` and `PERCENT-COMPLETE:abc` both read back as the number 0 and
+ * no ICS can make these branches fire. A `typeof` over a value that came
+ * through ical.js is not the same guard as one over parsed JSON, where the
+ * network decides what arrives.
+ */
 function normalizePriority(value: unknown): number | undefined {
   return typeof value === 'number' && value >= 1 && value <= 9 ? value : undefined
 }

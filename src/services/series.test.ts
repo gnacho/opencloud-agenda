@@ -263,6 +263,42 @@ describe('splitSeriesIcs', () => {
     expect(starts(created!)).not.toContain('2026-05-04T11:00:00.000Z')
   })
 
+  // Measured in #159: `typeof recur.count === 'number'` is the only thing
+  // keeping these two shapes out of the COUNT trimming below it. A rule with no
+  // COUNT answers `null`, not `undefined`, and `null - used` is a negative
+  // number, so without the guard `Math.max(1, ...)` writes `COUNT=1` and every
+  // occurrence after the edit disappears. The shared fixture carries COUNT=6,
+  // which is the half that was already covered.
+  const fromJan26 = {
+    title: 'Reunion',
+    start: new Date('2026-01-26T09:00:00Z'),
+    end: new Date('2026-01-26T10:00:00Z'),
+    allDay: false
+  }
+
+  it('keeps an open-ended series open-ended', () => {
+    const endless = SERIES.replace('RRULE:FREQ=WEEKLY;COUNT=6', 'RRULE:FREQ=WEEKLY')
+
+    const { created } = splitSeriesIcs(endless, 's1', jan26, fromJan26, 'new-uid')
+
+    expect(lines(created!, /^RRULE:FREQ=WEEKLY/)).toEqual(['RRULE:FREQ=WEEKLY'])
+  })
+
+  it('keeps the UNTIL of a series that ends on a date, and adds no COUNT to it', () => {
+    // COUNT and UNTIL are mutually exclusive (RFC 5545 section 3.3.10), so the
+    // broken version writes a rule no other client should accept either.
+    const untilSeries = SERIES.replace(
+      'RRULE:FREQ=WEEKLY;COUNT=6',
+      'RRULE:FREQ=WEEKLY;UNTIL=20260302T090000Z'
+    )
+
+    const { created } = splitSeriesIcs(untilSeries, 's1', jan26, fromJan26, 'new-uid')
+
+    expect(lines(created!, /^RRULE:FREQ=WEEKLY/)).toEqual([
+      'RRULE:FREQ=WEEKLY;UNTIL=20260302T090000Z'
+    ])
+  })
+
   it('leaves the overrides before the cut behind and carries the ones after it', () => {
     const withLater = SERIES.replace(
       'END:VCALENDAR',
