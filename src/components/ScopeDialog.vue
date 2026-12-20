@@ -40,8 +40,6 @@ const props = defineProps<{
   question: string
   options: ScopeOption[]
   confirmLabel: string
-  /** The scope chosen in a previous run, if any: the user often repeats it. */
-  initial?: string
   busy?: boolean
   error?: string | null
 }>()
@@ -52,10 +50,12 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-// The answer is remembered for the session: repeating the same scope on the
-// next event should not cost a second decision.
-let lastChoice: string | null = null
-const choice = ref<string>(props.initial ?? lastChoice ?? props.options[0]?.id ?? '')
+// Every question starts on the first option, and the callers list them
+// narrowest first - one occurrence before the whole series. Carrying the
+// previous answer over was described here and never worked (#98); it was
+// removed rather than fixed, because it would make the widest answer the
+// default for the next event on the strength of one earlier choice.
+const choice = ref<string>(props.options[0]?.id ?? '')
 
 // New options (another event) must not keep a stale choice.
 watch(
@@ -66,8 +66,10 @@ watch(
 )
 
 function confirm() {
+  // Unreachable through the UI - with no options the button is disabled - and
+  // kept as defence in depth, since answering with no id asks the parent to do
+  // something it never offered.
   if (!choice.value) return
-  lastChoice = choice.value
   emit('confirm', choice.value)
 }
 
