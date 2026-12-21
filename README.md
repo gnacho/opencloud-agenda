@@ -38,39 +38,38 @@ A CalDAV calendar web application for [OpenCloud](https://opencloud.eu) 8.x, bui
 
 ### The easy way (`ocapps-ext`)
 
-Our mirror publishes a build per tag (`agenda-X.Y.Z.zip`), so the app can be
-installed and updated from the server with
+Every tag publishes a build (`calendar-X.Y.Z.zip`), so the app can be installed
+and updated from the server with
 [`ocapps-ext`](https://github.com/gnacho/ocapps/blob/main/deploy/README.md):
 
 ```bash
-ocapps-ext install agenda    # first install: download, apps.yaml entry, restart, verify
-ocapps-ext update            # update every app that came from a release
-ocapps-ext rollback agenda   # restore the previous directory
+ocapps-ext install calendar    # first install: download, apps.yaml entry, restart, verify
+ocapps-ext update              # update every app that came from a release
+ocapps-ext rollback calendar   # restore the previous directory
 ```
 
-It needs a running Radicale behind the OpenCloud proxy (`/caldav/`), see the
-[OpenCloud DAV deployment notes](docs/deployment-workflow.dokuwiki.txt).
+It needs a running Radicale behind the OpenCloud proxy (`/caldav/`).
 
 ### Option A: Download the release zip (manual)
 
-1. Download and unzip the latest release (replace `v1.4.0` with the current version):
+1. Download and unzip the latest release (replace the version with the current one):
 
 ```bash
 cd <opencloud-data>/web/assets/apps/
-curl -L -O https://forgejo.linux-nerds.org/frank/opencloud-agenda/releases/download/v2.0.0/agenda-v2.0.0.zip
-unzip agenda-v2.0.0.zip
-rm agenda-v2.0.0.zip
+curl -L -O https://github.com/gnacho/opencloud-calendar/releases/download/v3.0.15/calendar-3.0.15.zip
+unzip calendar-3.0.15.zip
+rm calendar-3.0.15.zip
 ```
 
-This creates an `agenda/` folder containing the app files.
+This creates an `opencloud-calendar/` folder containing the app files.
 
-3. Fix ownership if you unzipped as root (replace `dockeruser` with your OpenCloud service user):
+2. Fix ownership if you unzipped as root (replace `dockeruser` with your OpenCloud service user):
 
 ```bash
-chown -R dockeruser:dockeruser <opencloud-data>/web/assets/apps/opencloud-agenda
+chown -R dockeruser:dockeruser <opencloud-data>/web/assets/apps/opencloud-calendar
 ```
 
-4. Restart OpenCloud:
+3. Restart OpenCloud:
 
 ```bash
 docker compose restart opencloud
@@ -280,7 +279,18 @@ If you get `HTTP/2 200` and an HTML body instead, the route is not reaching the 
 
 ### 4. Keeping it up to date
 
-Once `agenda-proxy-install` is on the server (step 3 of [`deploy/server/SETUP.md`](deploy/server/SETUP.md)), every deploy - the _Deploy Dev_ workflow as well as `deploy.sh` - also ships `server.js` and `package.json` to the server. The server-side script syntax-checks the upload in the proxy's own image, swaps the files in, restarts the container and rolls back if the new version does not answer. `compose.yaml` is never touched by a deploy; it is yours.
+Copy the two files from step 1 again and restart the container:
+
+```bash
+scp deploy/ics-proxy/server.js deploy/ics-proxy/package.json dockeruser@cloud.example.org:ics-proxy/app/
+ssh dockeruser@cloud.example.org 'cd ics-proxy && docker compose restart'
+```
+
+`compose.yaml` is yours and is not part of an update. Check the new version answers before you walk away - the proxy has no rollback, so a `server.js` with a syntax error in it leaves subscriptions broken until the file is fixed:
+
+```bash
+curl -si https://cloud.example.org/ics-proxy/ | head -1   # expect HTTP/2 401
+```
 
 The proxy has its own test suite (`pnpm test:proxy`, run in CI) covering the address guard, the lookup hook and the fetch path - all against a local server, no network needed.
 
