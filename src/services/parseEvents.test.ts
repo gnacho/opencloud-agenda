@@ -968,7 +968,10 @@ describe('a rule with no FREQ, which is not a rule at all', () => {
   // catch swallowed that throw and the event vanished from the calendar
   // altogether, repetition and single occurrence alike (#112).
   it('still shows the event it is written on', () => {
-    const events = parseEvents(calendar(vevent('nofreq', stamp(daysAgo(2)), 'RRULE:COUNT=5\r\n')), href)
+    const events = parseEvents(
+      calendar(vevent('nofreq', stamp(daysAgo(2)), 'RRULE:COUNT=5\r\n')),
+      href
+    )
 
     expect(events.map((e) => e.title)).toEqual(['nofreq'])
     // And not as a series: the model carries no recurrence, so the editor does
@@ -982,7 +985,12 @@ describe('a rule with no FREQ, which is not a rule at all', () => {
   it('does not cost a walk', () => {
     const budget = newExpansionBudget()
     const before = budget.steps
-    parseEvents(calendar(vevent('nofreq', '19000101T000000Z', 'RRULE:COUNT=5\r\n')), href, undefined, budget)
+    parseEvents(
+      calendar(vevent('nofreq', '19000101T000000Z', 'RRULE:COUNT=5\r\n')),
+      href,
+      undefined,
+      budget
+    )
 
     expect(before - budget.steps).toBe(0)
     // Nothing is missing either: there was never an occurrence to drop.
@@ -1019,7 +1027,10 @@ describe('a rule with no FREQ, which is not a rule at all', () => {
   })
 
   it('leaves a rule that does have a FREQ alone', () => {
-    const events = parseEvents(calendar(vevent('ok', stamp(daysAgo(9)), 'RRULE:FREQ=WEEKLY;COUNT=2\r\n')), href)
+    const events = parseEvents(
+      calendar(vevent('ok', stamp(daysAgo(9)), 'RRULE:FREQ=WEEKLY;COUNT=2\r\n')),
+      href
+    )
 
     expect(events).toHaveLength(2)
     expect(events[0].rrule).toBe('FREQ=WEEKLY;COUNT=2')
