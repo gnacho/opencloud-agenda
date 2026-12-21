@@ -454,7 +454,9 @@ export function useSubscriptions(
         if (!unsyncedAtStart) return // mid-flight change — its own write is pending
         const { ok, list } = await pushToServer(uid, token, merged)
         if (mySession !== session) return
-        if (ok && modifyVersion === capturedVersion) {
+        // writeTimer: a change made while this was in flight is queued, not
+        // written. See persist() for why that has to hold the marker too.
+        if (ok && modifyVersion === capturedVersion && writeTimer === null) {
           locallyModified = false
           clearUnsynced(uid)
           if (list !== merged) {
@@ -517,7 +519,15 @@ export function useSubscriptions(
       if (snapshotUid && currentToken) {
         pushToServer(snapshotUid, currentToken, snapshotSubs).then(({ ok, list }) => {
           if (ok) {
-            if (modifyVersion === capturedVersion) {
+            // The write confirms the list it was handed. Two things can make
+            // that list already stale: a change that got no write of its own
+            // (modifyVersion, bumped when there was no token for it), and a
+            // change whose write is still queued in the debounce window. In
+            // both cases the marker is the only record outside this tab that
+            // the change exists - nothing runs on unload - so clearing it here
+            // is how a tab closed a moment later loses it, the next load
+            // seeing no marker and replacing the list with the server copy.
+            if (modifyVersion === capturedVersion && writeTimer === null) {
               locallyModified = false
               clearUnsynced(snapshotUid)
               if (list !== snapshotSubs && mySession === session) {
