@@ -125,6 +125,11 @@ export function patchSeriesIcs(
     const delta = fields.start.getTime() - from.getTime()
     const duration = fields.end.getTime() - fields.start.getTime()
     const masterEnd = new ICAL.Event(vevent).endDate
+    // The fallback is a measured equivalent (#218): with a DTSTART in hand -
+    // which the guard above requires - ical.js always answers an end date. It
+    // derives it from DTEND, from DURATION, or from DTSTART itself (plus a day
+    // for an all-day event), so this half is unreachable. Kept as the harmless
+    // way to say that a series with no end is a series nothing lengthened.
     const oldDuration = masterEnd
       ? masterEnd.toJSDate().getTime() - masterStart.toJSDate().getTime()
       : duration
