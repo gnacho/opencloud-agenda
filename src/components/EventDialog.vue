@@ -438,6 +438,13 @@ const ORDINALS = [t('1st'), t('2nd'), t('3rd'), t('4th')]
 
 function nthWeekdayLabel(byday: string): string {
   const m = byday.match(/^(-?\d+)([A-Z]{2})$/)
+  // Nor can this one, measured (#236): the only caller is autoNthWeekdayLabel,
+  // which passes getNthWeekday of startDateForCalc - and startDateForCalc falls
+  // back to a real date rather than hand on an Invalid one (#193), so the day is
+  // always one of DAY_NAMES and the count always a number. Instrumented across
+  // the whole suite: reached 0 times in 1,413 tests, and returning anything else
+  // here survives. It stays because `match` is typed `| null` and the narrowing
+  // is what lets the lines below read m[1] and m[2] at all.
   if (!m) return byday
   const n = parseInt(m[1], 10)
   // The `?? m[2]` cannot be read: the only caller passes getNthWeekday, which
