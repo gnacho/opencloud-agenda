@@ -451,6 +451,10 @@ function nthWeekdayLabel(byday: string): string {
   // builds its day out of DAY_NAMES, and DAY_LABELS covers all seven of them.
   // If the regex above matched, the lookup hit. Measured as unreachable (#192).
   const day = DAY_LABELS[m[2]] ?? m[2]
+  // Nor can the `?? ${n}.`, measured the same way (#236, 0 hits in 1,422 tests):
+  // getNthWeekday returns 1 to 4 or -1, the -1 is taken by the arm before, and
+  // ORDINALS has exactly those four. It stays as the answer for a count this
+  // function has no word for, should the rule ever come from somewhere else.
   const ord = n === -1 ? t('Last') : (ORDINALS[n - 1] ?? `${n}.`)
   return `${ord} ${day}`
 }
