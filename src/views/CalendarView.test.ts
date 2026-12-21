@@ -1353,6 +1353,109 @@ describe('creating an event from the dialog', () => {
   })
 })
 
+// --- the write path of the dialog -------------------------------------------
+// Measured with coverage, not guessed (#223): all six of these handlers were
+// never executed by any of the 1,313 tests. The services under them are covered
+// - series.ts at 100% of functions after #218 - but nothing checked that the
+// view calls the right one of them, or what it leaves on screen when the call
+// fails.
+
+describe('saving and deleting from the event dialog', () => {
+  const dialog = (wrapper: any) => wrapper.findComponent(EventDialog)
+
+  /** The dialog as the user gets it: opened on an event that already exists. */
+  async function openOn(wrapper: any, event = anEvent()) {
+    fc().eventClick({ event: { extendedProps: { readonly: false, event } } } as any)
+    await nextTick()
+    return event
+  }
+
+  const writers = [
+    ['update', 'updateEvent'],
+    ['update-instance', 'updateInstance'],
+    ['update-following', 'updateSeriesFrom'],
+    ['delete', 'deleteEvent'],
+    ['delete-occurrence', 'deleteOccurrence'],
+    ['delete-following', 'deleteSeriesFrom']
+  ] as const
+
+  it.each(writers)('sends %s to its own writer and to no other', async (emitted, writer) => {
+    // The six choices differ only in which function they call, and the three
+    // that touch a series each touch a different number of occurrences. "This
+    // and following" wired to updateInstance rewrites one occurrence and leaves
+    // the rest of the series as it was; wired to updateEvent it rewrites the
+    // whole series including the past. Both are invisible from below, where
+    // every writer has its own tests and passes them.
+    const wrapper = mountView()
+    await nextTick()
+    const event = await openOn(wrapper)
+
+    dialog(wrapper).vm.$emit(emitted, event)
+    await nextTick()
+    await nextTick()
+
+    expect(calls[writer]).toHaveBeenCalledWith(event)
+    expect(writers.filter(([, w]) => w !== writer && calls[w].mock.calls.length > 0)).toEqual([])
+  })
+
+  it.each(writers)('closes the dialog once %s has been written', async (emitted, writer) => {
+    calls[writer].mockResolvedValueOnce(undefined)
+    const wrapper = mountView()
+    await nextTick()
+    const event = await openOn(wrapper)
+
+    dialog(wrapper).vm.$emit(emitted, event)
+    await nextTick()
+    await nextTick()
+
+    expect(wrapper.findComponent(EventDialog).exists()).toBe(false)
+  })
+
+  it.each(writers)('keeps the dialog open and says why when %s fails', async (emitted, writer) => {
+    // Closed on failure, the dialog takes the user's typing with it and the
+    // only sign anything went wrong is that the event did not change. Each
+    // handler has its own try/catch, so only trying all six says that none of
+    // them closes first and reports afterwards.
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      calls[writer].mockRejectedValueOnce(new Error('PUT https://cloud.example/dav/… 403'))
+      const wrapper = mountView()
+      await nextTick()
+      const event = await openOn(wrapper)
+
+      dialog(wrapper).vm.$emit(emitted, event)
+      await nextTick()
+      await nextTick()
+
+      expect(wrapper.findComponent(EventDialog).exists()).toBe(true)
+      expect(wrapper.find('.failure-notice').exists()).toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it.each(writers)('lets the user try again after %s failed', async (emitted, writer) => {
+    // `saving` is what disables the buttons while a write is in flight. Left on
+    // after a rejection - a missing `finally` in any one of the six - the dialog
+    // stays open with everything in it greyed out and no way out but a reload.
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      calls[writer].mockRejectedValueOnce(new Error('boom'))
+      const wrapper = mountView()
+      await nextTick()
+      const event = await openOn(wrapper)
+
+      dialog(wrapper).vm.$emit(emitted, event)
+      await nextTick()
+      await nextTick()
+
+      expect(dialog(wrapper).props('saving')).toBe(false)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 describe('calendars that arrive after the first render', () => {
   it('asks for their events as soon as they are there', async () => {
     // The ordinary cold load: the grid renders before CalDAV has answered, so
