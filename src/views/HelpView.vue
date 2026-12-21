@@ -165,11 +165,12 @@
           </ul>
         </section>
 
-        <footer class="help-footer">
-          © 2026
-          <a href="https://www.linux-nerds.org" target="_blank" rel="noopener">linux-nerds.org</a> ·
-          {{ t('Calendar') }} v{{ version }}
-        </footer>
+        <!-- The version and nothing else: it is the first thing anyone needs
+             when reporting that something is broken, and this is where they
+             look for it. Attribution for the fork this started from lives in
+             the repository, which is where a licence and a history belong, not
+             in the chrome of someone's own installation. -->
+        <footer class="help-footer">{{ t('Calendar') }} v{{ version }}</footer>
       </div>
     </div>
   </div>
@@ -279,14 +280,5 @@ li {
   padding-top: 0.75rem;
   border-top: 1px solid var(--oc-role-outline-variant, #ddd);
   text-align: center;
-}
-
-.help-footer a {
-  color: var(--oc-role-primary, #0082c9);
-  text-decoration: none;
-}
-
-.help-footer a:hover {
-  text-decoration: underline;
 }
 </style>
