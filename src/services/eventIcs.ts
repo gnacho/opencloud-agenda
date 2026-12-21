@@ -26,6 +26,11 @@ export function buildIcs(event: Omit<CalendarEvent, 'calendarHref' | 'etag'>): s
   // Tuesday at 10:00" quietly becomes 09:00. UTC itself is kept in the plain
   // Z form, which is unambiguous and has no DST to lose.
   const zone = event.allDay ? '' : userTimeZone()
+  // The empty half of this test is a measured equivalent (#211): the zone is
+  // only empty for an all-day event, which takes the VALUE=DATE arm regardless,
+  // and buildVTimeZone('') returns no lines, so the flag's other use adds
+  // nothing either. Kept because `usesZone` is read as "there is a zone to
+  // write", and an empty string is not one.
   const usesZone = zone !== '' && zone !== 'UTC'
 
   const lines: string[] = ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:${PRODID}`]
