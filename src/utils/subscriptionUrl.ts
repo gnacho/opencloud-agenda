@@ -1,6 +1,6 @@
 // `webcal://` is the conventional scheme for calendar subscriptions: Android
 // offers it to a subscription app such as ICSx⁵ and iOS prompts to subscribe,
-// whereas an https link is just a web link — the browser opens it and shows raw
+// whereas an https link is just a web link - the browser opens it and shows raw
 // iCalendar text, which helps nobody.
 //
 // Subscriptions are always stored with http(s), because that is what fetch()
@@ -11,7 +11,7 @@ export function toWebcalUrl(url: string): string {
 
 // Google hands out feed URLs under www.google.com, which answers 302 and no
 // body, redirecting to calendar.google.com. The app never noticed because the
-// ICS proxy follows redirects — but a subscription app on a phone may not, and
+// ICS proxy follows redirects - but a subscription app on a phone may not, and
 // then the calendar is added and stays empty.
 //
 // Both hosts serve the same resource, so pointing straight at the target is

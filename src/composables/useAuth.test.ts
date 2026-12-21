@@ -15,7 +15,7 @@ vi.mock('@opencloud-eu/web-pkg', () => ({
   useConfigStore: () => ({ serverUrl: 'https://cloud.example' })
 }))
 
-// Node's own Web Storage globals are not usable under vitest — stub both.
+// Node's own Web Storage globals are not usable under vitest - stub both.
 function memoryStorage(): Storage {
   const data = new Map<string, string>()
   return {

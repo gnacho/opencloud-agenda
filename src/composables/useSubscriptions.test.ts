@@ -66,7 +66,7 @@ function makeSubs(uid: string, token: string) {
 
 // ── Token-timing tests ────────────────────────────────────────────────────────
 
-describe('useSubscriptions — accessToken timing', () => {
+describe('useSubscriptions - accessToken timing', () => {
   it('loads from server when token arrives after userId', async () => {
     const serverSubs = [
       { id: 'srv1', url: 'http://a.ics', name: 'A', color: '#f00', enabled: true }
@@ -81,11 +81,11 @@ describe('useSubscriptions — accessToken timing', () => {
 
     const { accessToken, subscriptions } = makeSubs('user-1', '')
 
-    // userId set, no token yet — falls back to localStorage (empty)
+    // userId set, no token yet - falls back to localStorage (empty)
     await flush()
     expect(subscriptions.value).toEqual([])
 
-    // Token arrives later — should trigger reload from server
+    // Token arrives later - should trigger reload from server
     accessToken.value = 'tok-abc'
     await flush()
 
@@ -113,7 +113,7 @@ describe('useSubscriptions — accessToken timing', () => {
     const serverCalls = (fetchMock.mock.calls as unknown[][]).filter((args) =>
       String(args[0]).includes('subscriptions.json')
     )
-    // Exactly one GET (initial load) — no second load because token was already there
+    // Exactly one GET (initial load) - no second load because token was already there
     expect(serverCalls).toHaveLength(1)
   })
 
@@ -146,13 +146,13 @@ describe('useSubscriptions — accessToken timing', () => {
     const { accessToken, subscriptions, addSubscription } = makeSubs('user-late', '')
 
     await flush()
-    // No token — loaded from localStorage (empty); user adds a subscription offline
+    // No token - loaded from localStorage (empty); user adds a subscription offline
     addSubscription(localSub.url, localSub.name, localSub.color)
     await flush()
     expect(subscriptions.value).toHaveLength(1)
     expect(subscriptions.value[0].url).toBe(localSub.url)
 
-    // Token arrives — must NOT overwrite local changes with older server data
+    // Token arrives - must NOT overwrite local changes with older server data
     accessToken.value = 'tok-late'
     await flush()
 
@@ -199,7 +199,7 @@ describe('useSubscriptions — accessToken timing', () => {
     addSubscription(localSub.url, localSub.name, localSub.color)
     await flush()
 
-    // Token arrives — push attempt fails (PUT returns 500)
+    // Token arrives - push attempt fails (PUT returns 500)
     accessToken.value = 'tok-fail'
     await flush()
 
@@ -213,7 +213,7 @@ describe('useSubscriptions — accessToken timing', () => {
   it('does not clear locallyModified when a stale online write resolves after a newer offline edit', async () => {
     // Scenario: user starts offline (no token), makes an edit, gets a token
     // (online write starts), loses token, makes another edit, old write resolves,
-    // then gets token again — final load must push local state, not accept server copy.
+    // then gets token again - final load must push local state, not accept server copy.
     const serverSubs = [
       { id: 'srv-stale', url: 'http://stale.ics', name: 'Stale', color: '#888', enabled: true }
     ]
@@ -256,7 +256,7 @@ describe('useSubscriptions — accessToken timing', () => {
     addSubscription('http://sub-b.ics', 'Sub-B', '#00f')
     await flush()
 
-    // PUT #1 resolves ok — capturedVersion mismatch must prevent clearing locallyModified
+    // PUT #1 resolves ok - capturedVersion mismatch must prevent clearing locallyModified
     resolveOnlinePut({ ok: true } as Response)
     await flush()
 
@@ -268,7 +268,7 @@ describe('useSubscriptions — accessToken timing', () => {
     const urls = subscriptions.value.map((s) => s.url)
     expect(urls).toContain('http://sub-a.ics')
     expect(urls).toContain('http://sub-b.ics')
-    // The server entry is merged in, not discarded — what matters is that it did
+    // The server entry is merged in, not discarded - what matters is that it did
     // not *replace* the two offline additions.
     expect(urls).toContain('http://stale.ics')
   })
@@ -276,7 +276,7 @@ describe('useSubscriptions — accessToken timing', () => {
 
 // ── Write-ordering / debounce tests ───────────────────────────────────────────
 
-describe('useSubscriptions — persist debounce', () => {
+describe('useSubscriptions - persist debounce', () => {
   it('coalesces rapid writes: server receives only the final snapshot', async () => {
     const putBodies: string[] = []
     vi.stubGlobal(
@@ -296,7 +296,7 @@ describe('useSubscriptions — persist debounce', () => {
     addSubscription('http://c.ics', 'C', '#00f')
     addSubscription('http://d.ics', 'D', '#ff0')
 
-    // No PUT yet — debounce window not elapsed
+    // No PUT yet - debounce window not elapsed
     expect(putBodies).toHaveLength(0)
 
     vi.runAllTimers()
@@ -356,14 +356,14 @@ describe('useSubscriptions — persist debounce', () => {
 
     await flush()
 
-    // User A adds a subscription — debounce timer starts but has not fired yet
+    // User A adds a subscription - debounce timer starts but has not fired yet
     addSubscription('http://a.ics', 'A-feed', '#f00')
     expect(writes).toHaveLength(0)
 
     // Account switches to user B before 300 ms
     userId.value = 'user-B'
 
-    // Debounce fires — must write to user-A's path, not user-B's
+    // Debounce fires - must write to user-A's path, not user-B's
     vi.runAllTimers()
     await flush()
 
@@ -375,7 +375,7 @@ describe('useSubscriptions — persist debounce', () => {
 
 // ── Logout / user-switch cleanup tests ───────────────────────────────────────
 
-describe('useSubscriptions — fetching state', () => {
+describe('useSubscriptions - fetching state', () => {
   it('lists a subscription while its feed is in flight, success or failure', async () => {
     const pending = new Map<string, (v: Response) => void>()
     vi.stubGlobal(
@@ -416,7 +416,7 @@ describe('useSubscriptions — fetching state', () => {
   })
 })
 
-describe('useSubscriptions — logout cleanup', () => {
+describe('useSubscriptions - logout cleanup', () => {
   it('clears subscriptionErrors when userId becomes empty', async () => {
     vi.stubGlobal(
       'fetch',
@@ -501,7 +501,7 @@ describe('useSubscriptions — logout cleanup', () => {
     accessToken.value = ''
     await flush()
     expect(localStorageData['calendar_subscriptions_user-tok']).toBeUndefined()
-    // in-memory list untouched — a returning token simply reloads from the server
+    // in-memory list untouched - a returning token simply reloads from the server
     expect(subscriptions.value).toEqual(serverSubs)
   })
 
@@ -547,7 +547,7 @@ describe('useSubscriptions — logout cleanup', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1)
   })
 
-  it('without any bearer, keeps an unsynced cache — nothing else could carry the change', async () => {
+  it('without any bearer, keeps an unsynced cache - nothing else could carry the change', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => ({ ok: false }) as Response)
@@ -582,14 +582,14 @@ describe('useSubscriptions — logout cleanup', () => {
     )
 
     await flush()
-    // load() is in flight — resolveLoad not called yet
+    // load() is in flight - resolveLoad not called yet
 
     // Log out: clears state and increments session
     userId.value = ''
     await flush()
     expect(subscriptions.value).toEqual([])
 
-    // Now the slow server response arrives — should be ignored
+    // Now the slow server response arrives - should be ignored
     resolveLoad({
       ok: true,
       json: async () => [
@@ -624,7 +624,7 @@ describe('useSubscriptions — logout cleanup', () => {
     )
     await flush()
 
-    // Seed a subscription and kick off a feed fetch — it hangs
+    // Seed a subscription and kick off a feed fetch - it hangs
     subscriptions.value = [
       { id: 'sub-z', url: 'http://z.ics', name: 'Z', color: '#00f', enabled: true }
     ]
@@ -634,7 +634,7 @@ describe('useSubscriptions — logout cleanup', () => {
     userId.value = 'user-Z2'
     await flush()
 
-    // Feed response for user-Z arrives now — must be discarded
+    // Feed response for user-Z arrives now - must be discarded
     resolveFeed({ ok: true, text: async () => '' } as unknown as Response)
     await flush()
 
@@ -663,7 +663,7 @@ describe('useSubscriptions — logout cleanup', () => {
     subscriptionEvents.value = [{ uid: 'sub_a_1' } as never]
     subscriptionErrors.value = { 'sub-a': 'HTTP 503' }
 
-    // Switch directly to user B (not a logout — both are non-empty)
+    // Switch directly to user B (not a logout - both are non-empty)
     userId.value = 'user-B'
     await nextTick()
 
@@ -676,7 +676,7 @@ describe('useSubscriptions — logout cleanup', () => {
 
 // ── Feed content validation ───────────────────────────────────────────────────
 
-describe('useSubscriptions — feed content validation', () => {
+describe('useSubscriptions - feed content validation', () => {
   // Seeds one enabled subscription and runs fetchOne() against the given feed response.
   async function fetchFeed(body: string, contentType: string) {
     const onError = vi.fn()
@@ -754,10 +754,10 @@ describe('useSubscriptions — feed content validation', () => {
 
 // ── Unsynced-marker durability ────────────────────────────────────────────────
 
-describe('useSubscriptions — surviving a failed server write', () => {
+describe('useSubscriptions - surviving a failed server write', () => {
   // The real incident: a subscription was added while the server happened to be
   // restarting. The PUT failed, nothing recorded that fact, and the next page
-  // load replaced the local list with the older server copy — wiping the entry
+  // load replaced the local list with the older server copy - wiping the entry
   // from localStorage too. It was unrecoverable and completely silent.
   it('keeps a subscription whose write failed, across a reload', async () => {
     const serverSubs = [
@@ -779,7 +779,7 @@ describe('useSubscriptions — surviving a failed server write', () => {
       })
     )
 
-    // Session 1 — user adds the feed, the write fails
+    // Session 1 - user adds the feed, the write fails
     const s1 = makeSubs('user-reload', 'tok')
     await flush()
     s1.addSubscription('http://fortuna.ics', 'Fortuna', '#986a44')
@@ -788,7 +788,7 @@ describe('useSubscriptions — surviving a failed server write', () => {
     await flush()
     expect(putBodies).toHaveLength(1)
 
-    // Session 2 — fresh composable, as after reloading the page. The server
+    // Session 2 - fresh composable, as after reloading the page. The server
     // still returns the old list; the addition must not be dropped.
     putFails = false
     const s2 = makeSubs('user-reload', 'tok')
@@ -932,7 +932,7 @@ const sub = (id: string, name: string) => ({
   enabled: true
 })
 
-describe('useSubscriptions — the first write on an account', () => {
+describe('useSubscriptions - the first write on an account', () => {
   // `.calendar/` does not exist until something creates it, so the very first
   // PUT of a subscriptions file answers 409 and the code has to send a MKCOL
   // and try again. Measured in #145: turning that condition off passed all 1048
@@ -1033,7 +1033,7 @@ describe('useSubscriptions — the first write on an account', () => {
   })
 })
 
-describe('useSubscriptions — concurrent writes', () => {
+describe('useSubscriptions - concurrent writes', () => {
   it('sends If-Match once an ETag is known', async () => {
     const { state, fetchMock } = fakeWebdav([sub('a', 'A')])
     vi.stubGlobal('fetch', fetchMock)
@@ -1090,7 +1090,7 @@ describe('useSubscriptions — concurrent writes', () => {
     state.version++
     state.etag = `v${state.version}`
 
-    // This tab toggles — its write carries the outdated ETag
+    // This tab toggles - its write carries the outdated ETag
     toggleSubscription(subscriptions.value[0].id)
     await flush()
     vi.runAllTimers()
@@ -1150,7 +1150,7 @@ describe('useSubscriptions — concurrent writes', () => {
 })
 
 // ── issue #6: unguarded storage write and no request cancellation ────────────
-describe('useSubscriptions — storage failures and feed fetch cancellation (issue #6)', () => {
+describe('useSubscriptions - storage failures and feed fetch cancellation (issue #6)', () => {
   it('surfaces a failed localStorage write via onSyncError and still fetches the feed', async () => {
     vi.stubGlobal(
       'fetch',
@@ -1313,7 +1313,7 @@ describe('useSubscriptions — storage failures and feed fetch cancellation (iss
 // success, and a failing refresh does not throw away the events already shown.
 // ---------------------------------------------------------------------------
 
-describe('useSubscriptions — a feed that stops working', () => {
+describe('useSubscriptions - a feed that stops working', () => {
   // One enabled feed whose next response is decided by `respond`. The feed is
   // seeded after the initial load, which would otherwise replace the list.
   async function feedThat(respond: () => Response) {
@@ -1389,7 +1389,7 @@ describe('useSubscriptions — a feed that stops working', () => {
 
 // ── What the rename left behind (#84) ─────────────────────────────────────────
 
-describe('useSubscriptions — subscriptions stored under the old app id', () => {
+describe('useSubscriptions - subscriptions stored under the old app id', () => {
   const LEGACY = 'agenda_subscriptions_'
   const CURRENT = 'calendar_subscriptions_'
   const stored = [

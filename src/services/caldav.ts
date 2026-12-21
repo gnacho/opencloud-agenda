@@ -430,7 +430,7 @@ export class CalDavClient {
   }
 
   // PUT: create or update an event; returns the new etag from the server.
-  // No If-Match on PUT — Radicale ETag formats can differ between REPORT and PUT,
+  // No If-Match on PUT - Radicale ETag formats can differ between REPORT and PUT,
   // causing spurious 412s. If-Match is still used on DELETE where it matters most.
   async saveEvent(event: CalendarEvent): Promise<string | undefined> {
     const ics = buildIcs(event)

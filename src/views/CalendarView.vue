@@ -172,7 +172,7 @@
 
     <!-- Main calendar area -->
     <main class="calendar-main">
-      <!-- Every load — month change, reload, a slow feed — shows the bar; it
+      <!-- Every load - month change, reload, a slow feed - shows the bar; it
            blocks nothing. The centred spinner is only for the empty first load,
            when there is no grid content to look at yet. -->
       <div v-if="busy" class="loading-bar" role="progressbar" :aria-label="t('Loading…')" />
@@ -381,7 +381,7 @@ const {
     showErrorMessage({ title: t('Subscriptions could not be saved'), desc: msg, timeout: 10000 })
 )
 
-// Anything still on its way into the grid — CalDAV calendars or any feed.
+// Anything still on its way into the grid - CalDAV calendars or any feed.
 const busy = computed(() => loading.value || fetchingSubscriptions.value.size > 0)
 
 // The sidebar and the event dialog only offer collections that serve VEVENT;
@@ -557,7 +557,7 @@ const { TOOLTIP_ID, fillTooltip, showTooltip, positionTooltip, positionTooltipAt
 // Both helpers moved to @/utils/fcView (#77): pure functions of the URL and the
 // language, with nothing of the view in them.
 
-// current range being displayed — re-fetch when it changes
+// current range being displayed - re-fetch when it changes
 let currentRange = { start: new Date(), end: new Date() }
 
 function onDatesSet(info: DatesSetArg) {
@@ -733,7 +733,7 @@ async function handleCreate(
     await createEvent(partial, partial.calendarHref)
     dialogOpen.value = false
     if (partial.rrule) {
-      // Optimistic update only adds one object — reload to get all expanded occurrences
+      // Optimistic update only adds one object - reload to get all expanded occurrences
       loadEvents(currentRange.start, currentRange.end)
     }
   } catch (e: unknown) {
@@ -1114,7 +1114,7 @@ watch(calendars, () => {
 
 /* ---- Main area ---- */
 .calendar-main {
-  /* Anchor for the loading bar and the overlay — without this they attach to
+  /* Anchor for the loading bar and the overlay - without this they attach to
      whichever ancestor happens to be positioned. */
   position: relative;
   flex: 1;
@@ -1255,7 +1255,7 @@ watch(calendars, () => {
   color: var(--oc-role-on-surface-variant);
 }
 
-/* Day cell backgrounds — light mode */
+/* Day cell backgrounds - light mode */
 :deep(.fc-daygrid-day) {
   background: var(--oc-role-surface-container, #f9f9f9);
 }
@@ -1272,8 +1272,8 @@ watch(calendars, () => {
   background: color-mix(in srgb, var(--oc-role-primary, #0082c9) 14%, transparent) !important;
 }
 
-/* A wash of primary over the cell is all the tint can be — any stronger and the
-   event chips sitting on it lose contrast — and that is too little to pick out
+/* A wash of primary over the cell is all the tint can be - any stronger and the
+   event chips sitting on it lose contrast - and that is too little to pick out
    of a 42-cell grid at a glance, in either theme. The date itself therefore
    carries the marker: a filled pill in primary, paired with
    --oc-role-on-primary because the dark theme's primary is a light blue that
@@ -1311,7 +1311,7 @@ watch(calendars, () => {
 }
 
 /* dayGrid (month): vertical bars at left and right edges of multi-day events.
-   FC already sets position:absolute on these — do NOT override it. */
+   FC already sets position:absolute on these - do NOT override it. */
 :deep(.fc-daygrid-event .fc-event-resizer-start),
 :deep(.fc-daygrid-event .fc-event-resizer-end) {
   width: 14px;
@@ -1365,7 +1365,7 @@ watch(calendars, () => {
 .calendar-event-tooltip {
   position: fixed;
   /* Above FullCalendar's "+N more" popover, which injects z-index: 9999 at
-     runtime — the tooltip is useless if it renders behind the very list the
+     runtime - the tooltip is useless if it renders behind the very list the
      user opened to read the entries. */
   z-index: 10000;
   max-width: 320px;

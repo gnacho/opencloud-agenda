@@ -71,7 +71,7 @@ const urlInput = ref<HTMLInputElement | null>(null)
 const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
 
 // Both schemes are needed; neither works everywhere. Confirmed in practice:
-// Android (ICSx⁵, DAVx⁵) only accepts webcal:// — an https QR is treated as a
+// Android (ICSx⁵, DAVx⁵) only accepts webcal:// - an https QR is treated as a
 // web link and the browser just shows raw iCalendar text. Thunderbird only
 // accepts https://. webcal is the default because scanning is what the QR is
 // for; the switch is not a convenience and must not be removed.
@@ -95,7 +95,7 @@ function renderQr() {
   QrCreator.render(
     {
       text: shareUrl.value,
-      // 'M' tolerates ~15 % damage — enough for a phone camera at an angle
+      // 'M' tolerates ~15 % damage - enough for a phone camera at an angle
       // without inflating the code for these fairly long feed URLs.
       ecLevel: 'M',
       // qr-creator defaults `quiet` to 0, but the spec requires a 4-module
@@ -182,7 +182,7 @@ h2 {
 .qr-tile {
   align-self: center;
   /* Not themed on purpose. The canvas draws a black-on-white code, so the tile
-     around it must stay white in both themes — a dark tile would swallow the
+     around it must stay white in both themes - a dark tile would swallow the
      quiet zone and phone cameras stop finding the code. */
   background: #fff;
   padding: 10px;

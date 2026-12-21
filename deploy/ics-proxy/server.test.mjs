@@ -1,4 +1,4 @@
-// Runs with `node --test deploy/ics-proxy/` — no network, no real DNS. The
+// Runs with `node --test deploy/ics-proxy/` - no network, no real DNS. The
 // upstream "feed" is a local server; the proxy under test is pointed at it
 // through an injected lookup so the real address guard can still be exercised
 // against hostnames (which is where the rebinding fix lives).
@@ -13,7 +13,7 @@ function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
 }
 
-// Resolves every name to the local feed server — the "public internet" of this
+// Resolves every name to the local feed server - the "public internet" of this
 // test suite. Pass-through for the check: the proxy still runs the real guard.
 const fakeLookup = (ip) => (hostname, options, cb) => {
   if (hostname === 'nxdomain.test') return cb(Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }))
@@ -196,7 +196,7 @@ describe('proxy end to end', () => {
     })
 
     test('a hostname is checked inside the socket lookup', async () => {
-      // feed.test resolves (via the injected lookup) to 127.0.0.1 — the guard
+      // feed.test resolves (via the injected lookup) to 127.0.0.1 - the guard
       // must catch it there, i.e. at connect time, not through a pre-check.
       //
       // Runs after the auth-cache tests have fetched feed.test successfully
@@ -326,7 +326,7 @@ describe('auth cache eviction (issue #7)', () => {
       assert.equal(await authenticate('Bearer t1'), true)
       assert.equal(ocsCalls.length, 1001)
 
-      // The next insert evicts the oldest entry — t2, not the touched t1.
+      // The next insert evicts the oldest entry - t2, not the touched t1.
       assert.equal(await authenticate('Bearer t1001'), true)
       assert.equal(ocsCalls.length, 1002)
 

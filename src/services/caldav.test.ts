@@ -389,7 +389,7 @@ describe('safeRrule', () => {
     expect(safeRrule('FREQ=DAILY\r\nATTACH:http://x')).toBeUndefined())
 })
 
-describe('buildIcs — values from foreign ICS data', () => {
+describe('buildIcs - values from foreign ICS data', () => {
   const ev = {
     uid: 'u1',
     title: 'T',
@@ -552,7 +552,7 @@ describe('every request the client makes', () => {
   })
 })
 
-describe('CalDavClient — origin guard', () => {
+describe('CalDavClient - origin guard', () => {
   const fetchMock = vi.fn()
   beforeEach(() => {
     fetchMock.mockReset()
@@ -1178,7 +1178,7 @@ describe('creating and renaming a calendar', () => {
   })
 })
 
-describe('CalDavClient — calendar deletion and recolouring', () => {
+describe('CalDavClient - calendar deletion and recolouring', () => {
   const fetchMock = vi.fn()
   beforeEach(() => {
     fetchMock.mockReset()
@@ -1236,7 +1236,7 @@ describe('CalDavClient — calendar deletion and recolouring', () => {
 // to take the body the server stores, and import must not overwrite.
 // ---------------------------------------------------------------------------
 
-describe('CalDavClient — ICS transfer', () => {
+describe('CalDavClient - ICS transfer', () => {
   const fetchMock = vi.fn()
   beforeEach(() => {
     fetchMock.mockReset()
@@ -1300,7 +1300,7 @@ describe('CalDavClient — ICS transfer', () => {
 // "summary OR location OR description".
 // ---------------------------------------------------------------------------
 
-describe('CalDavClient — event search', () => {
+describe('CalDavClient - event search', () => {
   const fetchMock = vi.fn()
   beforeEach(() => {
     fetchMock.mockReset()

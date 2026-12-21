@@ -38,7 +38,7 @@ export function buildIcs(event: Omit<CalendarEvent, 'calendarHref' | 'etag'>): s
   lines.push(
     'BEGIN:VEVENT',
     // UID is a TEXT value (RFC 5545 §3.8.4.7). Escaping keeps a UID read from
-    // foreign ICS data — which may contain a line break — from adding properties.
+    // foreign ICS data - which may contain a line break - from adding properties.
     `UID:${escapeIcs(event.seriesUid ?? event.uid)}`,
     `DTSTAMP:${fmtUtc(new Date())}`,
     event.allDay

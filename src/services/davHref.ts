@@ -23,8 +23,8 @@ export function newEventHref(calendarHref: string, name: string): string {
 
 // Resolve an href from a multistatus response against `base` and accept it
 // only if it lies inside `scope` (same origin, path below the scope path).
-// A server or intermediary must not be able to point later requests — which
-// carry the Basic app token — at another host or an unrelated path.
+// A server or intermediary must not be able to point later requests - which
+// carry the Basic app token - at another host or an unrelated path.
 export function resolveHref(href: string, base: string, scope: string): string | null {
   let url: URL
   try {

@@ -76,7 +76,7 @@ describe('toWebcalUrl', () => {
   })
 
   it('leaves the rest of the URL untouched, including percent-encoding', () => {
-    // The Google feed URLs carry a %40 for the @ in the calendar id — mangling
+    // The Google feed URLs carry a %40 for the @ in the calendar id - mangling
     // it would produce a link that 404s on the other device.
     expect(
       toWebcalUrl(

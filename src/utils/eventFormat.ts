@@ -33,15 +33,15 @@ export function formatEventRange(ev: EventTimes, locale: string): string {
   const fmtTime = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' })
 
   if (ev.allDay) {
-    // iCal DTEND is exclusive for all-day events — show the last day it covers,
+    // iCal DTEND is exclusive for all-day events - show the last day it covers,
     // matching allDayEndForDisplay() in EventDialog.vue.
     const lastDay = addDays(ev.end, -1)
     return sameDay(ev.start, lastDay)
       ? fmtDate.format(ev.start)
-      : `${fmtDate.format(ev.start)} – ${fmtDate.format(lastDay)}`
+      : `${fmtDate.format(ev.start)} - ${fmtDate.format(lastDay)}`
   }
 
   return sameDay(ev.start, ev.end)
-    ? `${fmtDate.format(ev.start)}, ${fmtTime.format(ev.start)} – ${fmtTime.format(ev.end)}`
-    : `${fmtDate.format(ev.start)}, ${fmtTime.format(ev.start)} – ${fmtDate.format(ev.end)}, ${fmtTime.format(ev.end)}`
+    ? `${fmtDate.format(ev.start)}, ${fmtTime.format(ev.start)} - ${fmtTime.format(ev.end)}`
+    : `${fmtDate.format(ev.start)}, ${fmtTime.format(ev.start)} - ${fmtDate.format(ev.end)}, ${fmtTime.format(ev.end)}`
 }

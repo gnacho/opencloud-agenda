@@ -16,7 +16,7 @@ export function escapeXml(s: string): string {
 }
 
 // Escape iCalendar TEXT values per RFC 5545 §3.3.11. A bare CR counts as a
-// line break too — some parsers split on it, and a value read from a foreign
+// line break too - some parsers split on it, and a value read from a foreign
 // feed can carry one without the LF.
 export function escapeIcs(s: string): string {
   return s
@@ -27,7 +27,7 @@ export function escapeIcs(s: string): string {
 }
 
 // Colours come from server data (calendar-color, ICS COLOR, subscriptions.json)
-// and end up in style bindings. Only hex values and plain colour names pass —
+// and end up in style bindings. Only hex values and plain colour names pass -
 // anything else (url(...), var(...), expressions) falls back to the default.
 export function safeColor(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined

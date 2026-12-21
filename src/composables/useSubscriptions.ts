@@ -85,8 +85,8 @@ function saveToStorage(userId: string, subs: IcsSubscription[]): boolean {
   }
 }
 
-// Feed URLs are often capability URLs — Google's and Outlook's private feeds
-// carry their secret in the path — and localStorage outlives the login, so
+// Feed URLs are often capability URLs - Google's and Outlook's private feeds
+// carry their secret in the path - and localStorage outlives the login, so
 // the cache must not. See flushAndForget() for the unsynced case.
 function forgetCache(userId: string) {
   if (!userId) return
@@ -112,7 +112,7 @@ function forgetLegacyCache(userId: string) {
 // ── unsynced marker ───────────────────────────────────────────────────────────
 // Records that the local list holds changes the server has not confirmed. It
 // lives in localStorage rather than in a closure variable so it survives a page
-// reload — without that, a write that failed (server restarting, token expired,
+// reload - without that, a write that failed (server restarting, token expired,
 // tab closed within the debounce window) left no trace at all, and the next
 // load happily replaced the local list with the older server copy.
 
@@ -125,7 +125,7 @@ function markUnsynced(userId: string) {
   try {
     localStorage.setItem(dirtyKey(userId), '1')
   } catch {
-    /* quota — nothing we can do */
+    /* quota - nothing we can do */
   }
 }
 
@@ -148,7 +148,7 @@ function hasUnsynced(userId: string): boolean {
 
 // Union by id, local winning on conflict. A subscription present only locally is
 // one whose write never reached the server; keeping it is the only way it
-// survives. The trade-off is that a deletion that was never synced reappears —
+// survives. The trade-off is that a deletion that was never synced reappears -
 // deliberate, because a resurrected entry can be deleted again in one click,
 // whereas a lost feed URL is gone for good.
 export function mergeSubscriptions(
@@ -231,7 +231,7 @@ async function adoptLegacyFile(userId: string, accessToken: string): Promise<Ser
 export interface WriteResult {
   ok: boolean
   etag: string | null
-  /** The file changed since we last read it — our write was refused, not applied. */
+  /** The file changed since we last read it - our write was refused, not applied. */
   conflict: boolean
 }
 
@@ -256,7 +256,7 @@ async function saveToServer(
   try {
     let res = await fetch(url, { method: 'PUT', headers, body: JSON.stringify(subs), keepalive })
     if (res.status === 409) {
-      // Parent directory missing — create it first.
+      // Parent directory missing - create it first.
       await fetch(webdavDirUrl(userId), {
         method: 'MKCOL',
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -278,7 +278,7 @@ async function saveToServer(
       conflict: false
     }
   } catch {
-    // Server save failure is non-fatal — localStorage cache remains valid.
+    // Server save failure is non-fatal - localStorage cache remains valid.
     return { ok: false, etag: null, conflict: false }
   }
 }
@@ -395,7 +395,7 @@ export function useSubscriptions(
   let modifyVersion = 0
 
   // Writes the list, resolving a concurrent modification instead of overwriting
-  // it. Returns the list that actually reached the server — after a conflict
+  // it. Returns the list that actually reached the server - after a conflict
   // that is the merge of ours and theirs, not what the caller passed in.
   async function pushToServer(
     uid: string,
@@ -451,7 +451,7 @@ export function useSubscriptions(
         const capturedVersion = modifyVersion
         subscriptions.value = merged
         persistToStorage(uid, merged)
-        if (!unsyncedAtStart) return // mid-flight change — its own write is pending
+        if (!unsyncedAtStart) return // mid-flight change - its own write is pending
         const { ok, list } = await pushToServer(uid, token, merged)
         if (mySession !== session) return
         // writeTimer: a change made while this was in flight is queued, not
@@ -500,7 +500,7 @@ export function useSubscriptions(
     const snapshotSubs = [...subscriptions.value]
     const token = accessToken()
     if (!token) {
-      // No token yet — mark as locally modified so a late token arrival
+      // No token yet - mark as locally modified so a late token arrival
       // pushes this state to the server instead of pulling an older copy.
       modifyVersion++
       locallyModified = true
@@ -531,14 +531,14 @@ export function useSubscriptions(
               locallyModified = false
               clearUnsynced(snapshotUid)
               if (list !== snapshotSubs && mySession === session) {
-                // A concurrent change was merged in — adopt the reconciled list
+                // A concurrent change was merged in - adopt the reconciled list
                 // so the UI shows what the server now holds.
                 subscriptions.value = list
                 persistToStorage(snapshotUid, list)
               }
             }
           } else {
-            // Previously silent: no flag, no retry, no message — the change
+            // Previously silent: no flag, no retry, no message - the change
             // existed only in this tab until the next load quietly dropped it.
             modifyVersion++
             locallyModified = true
@@ -667,14 +667,14 @@ export function useSubscriptions(
   }
 
   // Logout. Changes the server never confirmed get one last write with the
-  // bearer that is still valid at this moment — OpenCloud Web clears it from
+  // bearer that is still valid at this moment - OpenCloud Web clears it from
   // the store before the identity provider's logout endpoint sees it, which is
   // also what useAuth relies on to revoke the app token. keepalive lets the
   // request outlive the page. Then the cache goes, confirmed or not.
   //
   // Earlier versions kept an unsynced cache across logout so the next login
   // could merge it. That protected against "the write failed before and fails
-  // again now" — which costs re-adding a feed — at the price of leaving feed
+  // again now" - which costs re-adding a feed - at the price of leaving feed
   // URLs, secrets included, in the browser profile of a shared machine. Only
   // without any bearer at all is the cache still kept; there is nothing else
   // that could carry the change.
@@ -714,7 +714,7 @@ export function useSubscriptions(
         return
       }
       // Token gone while the user store still holds the user: the usual order
-      // on logout. The in-memory list stays — load() refetches on return.
+      // on logout. The in-memory list stays - load() refetches on return.
       if (!token && oldToken) flushAndForget(uid, oldToken)
       if (uid !== oldUid || (token && !oldToken)) {
         session++ // invalidate requests from the previous user/session
@@ -730,7 +730,7 @@ export function useSubscriptions(
           subscriptionErrors.value = {}
         }
         // load() decides on its own whether to merge or replace, based on the
-        // persisted unsynced marker — no need to tell it that a token just arrived.
+        // persisted unsynced marker - no need to tell it that a token just arrived.
         await load()
         fetchAll()
       }

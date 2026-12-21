@@ -10,7 +10,7 @@ import translations from '../../l10n/translations.json'
  * normally provides: the gettext instance behind every `$gettext`.
  *
  * The dialogs are plain HTML (`<input>`, `<button>`, `<select>`), so there is
- * no `oc-*` design system to stub — unlike the contacts app, which registers a
+ * no `oc-*` design system to stub - unlike the contacts app, which registers a
  * handful of `oc-*` stubs here.
  */
 

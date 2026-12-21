@@ -1,4 +1,4 @@
-// OpenCloud offers no theme class and no media query to hook into — it swaps the
+// OpenCloud offers no theme class and no media query to hook into - it swaps the
 // --oc-role-* custom properties at runtime. Almost everything can simply consume
 // those properties, but native form controls (date pickers, selects, scrollbars)
 // obey the CSS `color-scheme` property, which takes a keyword rather than a
@@ -29,7 +29,7 @@ export function luminance(color: string): number | null {
 
 /**
  * The `color-scheme` keyword matching a background colour. Unparseable input
- * falls back to 'light', the CSS default — better a wrong keyword than a
+ * falls back to 'light', the CSS default - better a wrong keyword than a
  * thrown error while painting.
  */
 export function schemeForBackground(color: string): 'light' | 'dark' {
@@ -43,7 +43,7 @@ export function schemeForBackground(color: string): 'light' | 'dark' {
 // By WCAG arithmetic black and white break even at luminance ≈ 0.179, but the
 // app's default blue (#0082c9, L ≈ 0.20) and the subscription orange (#e67e22,
 // L ≈ 0.30) have always carried white text and read well that way. White is
-// therefore kept up to 0.4; black takes over only where white genuinely fails —
+// therefore kept up to 0.4; black takes over only where white genuinely fails -
 // light greens, yellows, pastels, white itself.
 const BLACK_TEXT_ABOVE = 0.4
 

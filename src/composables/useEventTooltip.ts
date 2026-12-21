@@ -45,7 +45,7 @@ export function useEventTooltip() {
       if (!text) return
       const line = document.createElement('div')
       line.className = cls
-      // textContent, never innerHTML — subscription feeds are third-party content
+      // textContent, never innerHTML - subscription feeds are third-party content
       line.textContent = text.length > DESC_LIMIT ? text.slice(0, DESC_LIMIT) + '…' : text
       el.appendChild(line)
     }

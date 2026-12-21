@@ -102,7 +102,7 @@ const SERIES_WITH_EXCEPTION_FIRST = ics(
   'END:VCALENDAR'
 )
 
-describe('mergeIcs — which VEVENT an edit lands on', () => {
+describe('mergeIcs - which VEVENT an edit lands on', () => {
   // Measured in #155: `editableEvent` is three fallbacks deep and the first two
   // could both be removed without a test noticing. With either broken, renaming
   // the series rewrites the moved instance instead - the series keeps its old
