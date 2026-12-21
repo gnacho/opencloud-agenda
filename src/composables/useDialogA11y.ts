@@ -28,7 +28,17 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     // offsetParent is null for a display:none ancestor, which is how a
     // dialog's hidden branches (a confirmation step, a collapsed section)
-    // stay out of the tab order.
+    // stay out of the tab order. The second arm keeps the element that holds
+    // focus even once it is hidden: dropping it would leave the focused control
+    // in no list, matching neither end, and Tab would walk out of the dialog.
+    //
+    // Note for whoever tests this (#274): happy-dom does not implement
+    // offsetParent - every element answers `undefined`, in or out of the
+    // document, hidden or not - and `undefined !== null` is true, so this
+    // filter passes everything unless a test defines the property itself.
+    // A computed style is no better there: a button inside a display:none div
+    // still reports `display: inline-block`. useDialogA11y.test.ts defines
+    // offsetParent per element, which is the browser contract this relies on.
     (el) => el.offsetParent !== null || el === document.activeElement
   )
 }
