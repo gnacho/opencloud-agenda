@@ -133,6 +133,226 @@ describe('patchSeriesIcs', () => {
     ])
   })
 
+  it('refuses to work on an object with no VEVENT in it', () => {
+    // The caller got this body from the server a moment ago. If it holds no
+    // event, writing back a copy of it would report success and change nothing,
+    // and the user's edit would be gone with no trace of why.
+    const empty = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:x', 'END:VCALENDAR', ''].join('\r\n')
+
+    expect(() => patchSeriesIcs(empty, 's1', { title: 'x', ...occ, allDay: false })).toThrow(
+      /No VEVENT/
+    )
+  })
+
+  it('moves the end when only the length changed', () => {
+    // Dragging the bottom edge of an event does not move its start: the start
+    // of the series is where it was and only DTEND moves. Guarding on the
+    // offset alone would make this edit a no-op that the app reports as saved.
+    const out = patchSeriesIcs(
+      SERIES,
+      's1',
+      {
+        title: 'Reunion',
+        start: new Date('2026-01-05T09:00:00Z'),
+        end: new Date('2026-01-05T11:00:00Z'),
+        allDay: false
+      },
+      new Date('2026-01-05T09:00:00Z')
+    )
+
+    expect(lines(out, /^DTSTART;TZID/)).toEqual([
+      'DTSTART;TZID=Europe/Madrid:20260105T100000', // the series: where it was
+      'DTSTART;TZID=Europe/Madrid:20260119T160000' // the moved occurrence: untouched
+    ])
+    expect(lines(out, /^DTEND;TZID/)).toEqual([
+      'DTEND;TZID=Europe/Madrid:20260105T120000', // an hour longer
+      'DTEND;TZID=Europe/Madrid:20260119T170000'
+    ])
+  })
+
+  it('leaves the dates alone when neither the time nor the length changed', () => {
+    // Renaming an event should not rewrite its times. It is not only about
+    // noise in the file: a series written with DURATION comes back
+    // re-serialised, and this is someone else's file - the app is one client of
+    // it, not its owner.
+    const withDuration = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:d1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260105T100000Z',
+      'DURATION:PT90M',
+      'RRULE:FREQ=DAILY;COUNT=3',
+      'SUMMARY:Viejo',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const out = patchSeriesIcs(withDuration, 'd1', {
+      title: 'Nuevo',
+      start: new Date('2026-01-05T10:00:00Z'),
+      end: new Date('2026-01-05T11:30:00Z'),
+      allDay: false
+    })
+
+    expect(lines(out, /^DURATION/)).toEqual(['DURATION:PT90M'])
+    expect(lines(out, /^SUMMARY/)).toEqual(['SUMMARY:Nuevo'])
+  })
+
+  it('updates the DURATION of a series written with one', () => {
+    // A series with DURATION and no DTEND is perfectly legal (RFC 5545
+    // §3.6.1), and lengthening it has to reach the property that actually
+    // carries the length, or the event keeps its old one.
+    const withDuration = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:d1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260105T100000Z',
+      'DURATION:PT60M',
+      'RRULE:FREQ=DAILY;COUNT=3',
+      'SUMMARY:R',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const out = patchSeriesIcs(withDuration, 'd1', {
+      title: 'R',
+      start: new Date('2026-01-05T10:00:00Z'),
+      end: new Date('2026-01-05T12:00:00Z'),
+      allDay: false
+    })
+
+    expect(lines(out, /^DURATION/)).toEqual(['DURATION:PT2H'])
+    expect(lines(out, /^DTEND/)).toEqual([])
+  })
+
+  it('drops the exclusions of the old kind when the series changes kind', () => {
+    // An EXDATE is matched against the instances of the rule: a DATE exclusion
+    // under a timed series matches nothing, so the occurrence it used to
+    // remove comes back from the dead.
+    const allDay = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260105',
+      'DTEND;VALUE=DATE:20260106',
+      'RRULE:FREQ=DAILY;COUNT=4',
+      'EXDATE;VALUE=DATE:20260106',
+      'SUMMARY:Dia',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const out = patchSeriesIcs(allDay, 'a1', {
+      title: 'Dia',
+      start: new Date('2026-01-05T09:00:00Z'),
+      end: new Date('2026-01-05T10:00:00Z'),
+      allDay: false
+    })
+
+    expect(lines(out, /^EXDATE/)).toEqual([])
+  })
+
+  it('leaves alone the override of another event sharing the object', () => {
+    // One calendar object can hold more than one UID. Moving this series must
+    // not move the exceptions of a neighbour: that would silently move an
+    // event the user did not touch, and its override would stop matching any
+    // instance of its own rule.
+    const stranger = [
+      'BEGIN:VEVENT',
+      'UID:other',
+      'DTSTAMP:20260101T000000Z',
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260120T100000',
+      'DTSTART;TZID=Europe/Madrid:20260120T120000',
+      'DTEND;TZID=Europe/Madrid:20260120T130000',
+      'SUMMARY:De otro',
+      'END:VEVENT',
+      ''
+    ].join('\r\n')
+    const ics = SERIES.replace('END:VCALENDAR', `${stranger}END:VCALENDAR`)
+
+    const out = patchSeriesIcs(
+      ics,
+      's1',
+      {
+        title: 'Reunion',
+        start: new Date('2026-01-05T10:00:00Z'),
+        end: new Date('2026-01-05T11:00:00Z'),
+        allDay: false
+      },
+      new Date('2026-01-05T09:00:00Z')
+    )
+
+    expect(lines(out, /^RECURRENCE-ID/)).toEqual([
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260119T110000', // this series: moved
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260120T100000' // the neighbour: untouched
+    ])
+  })
+
+  it('writes the rule it is given and removes it when told to', () => {
+    // The repeat rule is the series. An empty string is the user saying "stop
+    // repeating", which is not the same as not mentioning the rule at all.
+    const changed = patchSeriesIcs(SERIES, 's1', {
+      title: 'Reunion',
+      start: new Date('2026-01-05T09:00:00Z'),
+      end: new Date('2026-01-05T10:00:00Z'),
+      allDay: false,
+      rrule: 'FREQ=DAILY;COUNT=3'
+    })
+    expect(lines(changed, /^RRULE:FREQ=[A-Z]+;COUNT/)).toEqual(['RRULE:FREQ=DAILY;COUNT=3'])
+
+    const cleared = patchSeriesIcs(SERIES, 's1', {
+      title: 'Reunion',
+      start: new Date('2026-01-05T09:00:00Z'),
+      end: new Date('2026-01-05T10:00:00Z'),
+      allDay: false,
+      rrule: ''
+    })
+    expect(lines(cleared, /^RRULE:FREQ=[A-Z]+;COUNT/)).toEqual([])
+
+    const untouched = patchSeriesIcs(SERIES, 's1', {
+      title: 'Reunion',
+      start: new Date('2026-01-05T09:00:00Z'),
+      end: new Date('2026-01-05T10:00:00Z'),
+      allDay: false
+    })
+    expect(lines(untouched, /^RRULE:FREQ=[A-Z]+;COUNT/)).toEqual(['RRULE:FREQ=WEEKLY;COUNT=6'])
+  })
+
+  it('refreshes LAST-MODIFIED where there is one, and invents none where there is not', () => {
+    // LAST-MODIFIED is optional (RFC 5545 §3.8.7.3) and belongs to whoever
+    // created the object. Refreshing a stale one is honest; adding one to a
+    // file that never had it is this app writing a property of its own into
+    // someone else's data.
+    const edit = {
+      title: 'Reunion',
+      start: new Date('2026-01-05T09:00:00Z'),
+      end: new Date('2026-01-05T10:00:00Z'),
+      allDay: false
+    }
+
+    expect(lines(patchSeriesIcs(SERIES, 's1', edit), /^LAST-MODIFIED/)).toEqual([])
+
+    const stale = SERIES.replace(
+      'SUMMARY:Reunion',
+      'LAST-MODIFIED:20200101T000000Z\r\nSUMMARY:Reunion'
+    )
+    const refreshed = lines(patchSeriesIcs(stale, 's1', edit), /^LAST-MODIFIED/)
+    expect(refreshed).toHaveLength(1)
+    expect(refreshed[0]).not.toBe('LAST-MODIFIED:20200101T000000Z')
+  })
+
   it('never writes a UTC value under a TZID', () => {
     const moved = { start: new Date('2026-02-02T10:00:00Z'), end: new Date('2026-02-02T11:00:00Z') }
     const out = patchSeriesIcs(SERIES, 's1', { title: 'x', ...moved, allDay: false }, occ.start)
