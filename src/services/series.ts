@@ -44,6 +44,11 @@ function applyAbsoluteTimes(
 ): void {
   const zone = fields.allDay ? '' : userTimeZone()
   const usesZone = zone !== '' && zone !== 'UTC'
+  // Removing DURATION is a measured equivalent (#218): both callers hand this a
+  // VEVENT they just created, so there is never one to remove. Kept because
+  // DTEND and DURATION are mutually exclusive (RFC 5545 section 3.6.1) and this
+  // function writes DTEND: the day it is pointed at an existing VEVENT, the
+  // guarantee has to already be here.
   vevent.removeProperty('duration')
   if (fields.allDay) {
     setDateProperty(vevent, 'dtstart', ICAL.Time.fromDateString(localDateStamp(fields.start)))
@@ -64,6 +69,11 @@ function applyAbsoluteTimes(
 }
 
 /** TZID parameter of a date property, when it has one. */
+// Rejecting the empty string is a measured equivalent (#218): ical.js answers
+// `''` for a `TZID=` with nothing after it, and every caller here reads the
+// result as a boolean - including setDateProperty, which writes the parameter
+// only `if (zone)`. Kept because an empty TZID is not a zone, and saying so here
+// is cheaper than trusting four call sites to keep treating it as one.
 function tzidOf(prop: ICAL.Property | null | undefined): string | null {
   const raw = prop?.getParameter('tzid')
   return typeof raw === 'string' && raw ? raw : null
@@ -334,6 +344,11 @@ export function overrideInstanceIcs(
   for (const override of comp.getAllSubcomponents('vevent')) {
     const rid = override.getFirstPropertyValue('recurrence-id') as ICAL.Time | null
     if (!rid || override === master) continue
+    // Comparing by date is a measured equivalent under the real caller (#218):
+    // the client passes `event.recurrenceId ?? event.start`, which for an
+    // all-day occurrence is the same local midnight a DATE RECURRENCE-ID
+    // answers, so both spellings match. Kept as the defence against an instant
+    // that is not midnight, where the two stop agreeing.
     const same = rid.isDate
       ? localDateStamp(rid.toJSDate()) === localDateStamp(recurrenceId)
       : rid.toJSDate().getTime() === recurrenceId.getTime()

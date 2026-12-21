@@ -353,6 +353,115 @@ describe('patchSeriesIcs', () => {
     expect(refreshed[0]).not.toBe('LAST-MODIFIED:20200101T000000Z')
   })
 
+  it('moves an all-day series across a daylight saving change by whole days', () => {
+    // Local midnight to local midnight is not always a multiple of 24 hours:
+    // 25 March to 5 April 2026 is 263 hours, because the clocks go forward in
+    // between. An all-day event shifted by that offset in seconds, or in days
+    // without rounding, lands on the 4th - the day before the one the user
+    // dropped it on - and takes every exclusion with it.
+    const allDay = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260325',
+      'DTEND;VALUE=DATE:20260326',
+      'RRULE:FREQ=WEEKLY;COUNT=4',
+      'EXDATE;VALUE=DATE:20260401',
+      'SUMMARY:Dia',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const out = patchSeriesIcs(
+      allDay,
+      'a1',
+      {
+        title: 'Dia',
+        start: new Date(2026, 3, 5),
+        end: new Date(2026, 3, 6),
+        allDay: true
+      },
+      new Date(2026, 2, 25)
+    )
+
+    expect(lines(out, /^DTSTART/)).toEqual(['DTSTART;VALUE=DATE:20260405'])
+    expect(lines(out, /^DTEND/)).toEqual(['DTEND;VALUE=DATE:20260406'])
+    expect(lines(out, /^EXDATE/)).toEqual(['EXDATE;VALUE=DATE:20260412'])
+  })
+
+  it('refreshes the DTSTAMP it found in the file', () => {
+    // DTSTAMP is when this version of the object was written (RFC 5545
+    // section 3.8.7.2) and is required. Left as it was, a server comparing two
+    // copies of the same UID has nothing to tell them apart by.
+    const out = patchSeriesIcs(SERIES, 's1', { title: 'Otro', ...occ, allDay: false })
+
+    // The override's own DTSTAMP is not this edit's business: only the master
+    // was rewritten, and it comes first in the file.
+    const [master, override] = lines(out, /^DTSTAMP/)
+    expect(master).not.toBe('DTSTAMP:20260101T000000Z')
+    expect(master).toMatch(/^DTSTAMP:\d{8}T\d{6}Z$/)
+    expect(override).toBe('DTSTAMP:20260101T000000Z')
+  })
+
+  it('removes a description and a location the user emptied', () => {
+    // An empty field is the user deleting what was there. Written as an empty
+    // property it is not a deletion, and skipped altogether the old text stays
+    // in the file and comes back on the next read.
+    const described = SERIES.replace(
+      'SUMMARY:Reunion',
+      'DESCRIPTION:Traer el portatil\r\nLOCATION:Sala 2\r\nSUMMARY:Reunion'
+    )
+
+    const out = patchSeriesIcs(described, 's1', {
+      title: 'Reunion',
+      description: '',
+      location: '',
+      start: new Date('2026-01-05T09:00:00Z'),
+      end: new Date('2026-01-05T10:00:00Z'),
+      allDay: false
+    })
+
+    expect(lines(out, /^DESCRIPTION/)).toEqual([])
+    expect(lines(out, /^LOCATION/)).toEqual([])
+  })
+
+  it('drops the DURATION when it writes both dates instead', () => {
+    // DTEND and DURATION are mutually exclusive on a VEVENT (RFC 5545
+    // section 3.6.1). Leaving the old DURATION next to a new DTEND is a file
+    // other clients are entitled to reject, and the two disagree about how
+    // long the event is.
+    const withDuration = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:d1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260105T100000Z',
+      'DURATION:PT60M',
+      'RRULE:FREQ=DAILY;COUNT=3',
+      'SUMMARY:R',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const out = patchSeriesIcs(withDuration, 'd1', {
+      title: 'R',
+      start: new Date(2026, 0, 5),
+      end: new Date(2026, 0, 6),
+      allDay: true
+    })
+
+    expect(lines(out, /^DURATION/)).toEqual([])
+    expect(lines(out, /^DTSTART/)).toEqual(['DTSTART;VALUE=DATE:20260105'])
+    expect(lines(out, /^DTEND/)).toEqual(['DTEND;VALUE=DATE:20260106'])
+  })
+
   it('never writes a UTC value under a TZID', () => {
     const moved = { start: new Date('2026-02-02T10:00:00Z'), end: new Date('2026-02-02T11:00:00Z') }
     const out = patchSeriesIcs(SERIES, 's1', { title: 'x', ...moved, allDay: false }, occ.start)
@@ -371,6 +480,70 @@ describe('excludeOccurrenceIcs', () => {
     expect(s).not.toContain('2026-01-19T15:00:00.000Z') // the moved one is gone
     expect(s).not.toContain('2026-01-12T09:00:00.000Z') // the earlier deletion still holds
     expect(s).toHaveLength(4)
+  })
+})
+
+describe('excludeOccurrenceIcs and the neighbours in the object', () => {
+  const stranger = [
+    'BEGIN:VEVENT',
+    'UID:other',
+    'DTSTAMP:20260101T000000Z',
+    'RECURRENCE-ID;TZID=Europe/Madrid:20260119T100000',
+    'DTSTART;TZID=Europe/Madrid:20260119T180000',
+    'DTEND;TZID=Europe/Madrid:20260119T190000',
+    'SUMMARY:De otro',
+    'END:VEVENT',
+    ''
+  ].join('\r\n')
+
+  it('leaves the override of another event alone, even at the same instant', () => {
+    // Two UIDs can share one calendar object, and two series can have an
+    // exception at the same moment. Deleting an occurrence of one must not
+    // delete the other's edited occurrence: that event was never touched, and
+    // nothing in the app would show it had been removed.
+    const ics = SERIES.replace('END:VCALENDAR', `${stranger}END:VCALENDAR`)
+
+    const out = excludeOccurrenceIcs(ics, 's1', new Date('2026-01-19T09:00:00Z'), false)
+
+    expect(lines(out, /^SUMMARY/)).toEqual(['SUMMARY:Reunion', 'SUMMARY:De otro'])
+    expect(lines(out, /^RECURRENCE-ID/)).toEqual([
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260119T100000'
+    ])
+  })
+
+  it('matches an all-day occurrence by its date, whatever time its override carries', () => {
+    // An all-day occurrence moved by another client can come back with a timed
+    // RECURRENCE-ID. Compared as an instant it never equals the midnight the
+    // app asks about, so the override survives the deletion and the occurrence
+    // stays visible while its EXDATE says it is gone.
+    const allDay = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260105',
+      'DTEND;VALUE=DATE:20260106',
+      'RRULE:FREQ=DAILY;COUNT=4',
+      'SUMMARY:Dia',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'RECURRENCE-ID:20260106T080000Z',
+      'DTSTART;VALUE=DATE:20260106',
+      'DTEND;VALUE=DATE:20260107',
+      'SUMMARY:Ese dia otra cosa',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const out = excludeOccurrenceIcs(allDay, 'a1', new Date(2026, 0, 6), true)
+
+    expect(lines(out, /^RECURRENCE-ID/)).toEqual([])
+    expect(lines(out, /^EXDATE/)).toEqual(['EXDATE;VALUE=DATE:20260106'])
   })
 })
 
@@ -404,6 +577,32 @@ describe('truncateSeriesIcs', () => {
     const rdates = lines(out, /^RDATE/)
     expect(rdates).toEqual(['RDATE;TZID=Europe/Madrid:20260115T100000'])
     expect(starts(out)).toContain('2026-01-15T09:00:00.000Z')
+  })
+
+  it('keeps the override of another event in the object, whenever it falls', () => {
+    // Cutting this series short says nothing about a neighbour sharing the
+    // file. Dropping its exceptions because they fall after the cut edits an
+    // event the user did not ask about, and the edit to that occurrence is
+    // gone for good.
+    const stranger = [
+      'BEGIN:VEVENT',
+      'UID:other',
+      'DTSTAMP:20260101T000000Z',
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260202T100000',
+      'DTSTART;TZID=Europe/Madrid:20260202T180000',
+      'DTEND;TZID=Europe/Madrid:20260202T190000',
+      'SUMMARY:De otro',
+      'END:VEVENT',
+      ''
+    ].join('\r\n')
+    const ics = SERIES.replace('END:VCALENDAR', `${stranger}END:VCALENDAR`)
+
+    const out = truncateSeriesIcs(ics, 's1', rid)
+
+    expect(lines(out!, /^RECURRENCE-ID/)).toEqual([
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260202T100000'
+    ])
+    expect(lines(out!, /^SUMMARY/)).toEqual(['SUMMARY:Reunion', 'SUMMARY:De otro'])
   })
 
   it('returns null when the cut is the first instance', () => {
@@ -501,6 +700,134 @@ describe('overrideInstanceIcs', () => {
     expect(occurrences).toHaveLength(5)
     expect(occurrences.filter((e) => e.title === 'Reunion')).toHaveLength(3)
     expect(lines(out, /TZID=[^:]+:\d{8}T\d{6}Z$/)).toEqual([])
+  })
+
+  it('writes a DATE RECURRENCE-ID for an all-day series, and matches by date', () => {
+    // The RECURRENCE-ID has to be of the same kind as the series' DTSTART
+    // (RFC 5545 section 3.8.4.4), or it names no instance of the rule at all.
+    // The match that finds a previous override has the same problem from the
+    // other side: an all-day instance arrives as a local midnight, so comparing
+    // it as an instant against a DATE never matches and the file ends up with
+    // two overrides of the same day.
+    //
+    // Only a DATE RECURRENCE-ID is matched here, unlike excludeOccurrenceIcs,
+    // which also accepts a timed one for an all-day series. Measured (#218):
+    // under this stricter rule an off-spec timed override is left in the file
+    // as an orphan that no client attaches to anything - invisible rather than
+    // duplicated - so the asymmetry costs nothing today.
+    const allDay = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260105',
+      'DTEND;VALUE=DATE:20260106',
+      'RRULE:FREQ=DAILY;COUNT=4',
+      'SUMMARY:Dia',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'RECURRENCE-ID;VALUE=DATE:20260106',
+      'DTSTART;VALUE=DATE:20260106',
+      'DTEND;VALUE=DATE:20260107',
+      'SUMMARY:Lo de antes',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const out = overrideInstanceIcs(allDay, 'a1', new Date(2026, 0, 6), {
+      title: 'Solo ese dia',
+      start: new Date(2026, 0, 6),
+      end: new Date(2026, 0, 7),
+      allDay: true
+    })
+
+    expect(lines(out, /^RECURRENCE-ID/)).toEqual(['RECURRENCE-ID;VALUE=DATE:20260106'])
+    expect(lines(out, /^SUMMARY/)).toEqual(['SUMMARY:Dia', 'SUMMARY:Solo ese dia'])
+  })
+
+  it('does not delete the event it is editing when the object is all overrides', () => {
+    // A calendar object can hold only detached instances - what is left after
+    // every occurrence of a series has been edited one by one. The event
+    // chosen to edit then carries a RECURRENCE-ID itself, and without the
+    // identity check it matches its own slot and is removed from the file
+    // before the new override is written.
+    const onlyOverrides = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:o1',
+      'DTSTAMP:20260101T000000Z',
+      'RECURRENCE-ID:20260105T090000Z',
+      'DTSTART:20260105T100000Z',
+      'DTEND:20260105T110000Z',
+      'SUMMARY:Suelta',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const out = overrideInstanceIcs(onlyOverrides, 'o1', new Date('2026-01-05T09:00:00Z'), {
+      title: 'Editada',
+      start: new Date('2026-01-05T12:00:00Z'),
+      end: new Date('2026-01-05T13:00:00Z'),
+      allDay: false
+    })
+
+    expect(lines(out, /^SUMMARY/)).toEqual(['SUMMARY:Suelta', 'SUMMARY:Editada'])
+  })
+
+  it('adds the VTIMEZONE the override needs to a file that has none', () => {
+    // A series written in UTC carries no VTIMEZONE. Overriding one instance
+    // writes it in the device zone, and a TZID nothing in the file defines is
+    // a time no reader can resolve: the server may refuse the write, and a
+    // client that accepts it has to guess.
+    const utcSeries = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:u1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260105T100000Z',
+      'DTEND:20260105T110000Z',
+      'RRULE:FREQ=DAILY;COUNT=4',
+      'SUMMARY:R',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const out = overrideInstanceIcs(utcSeries, 'u1', new Date('2026-01-06T10:00:00Z'), {
+      title: 'Solo esa',
+      start: new Date('2026-01-06T12:00:00Z'),
+      end: new Date('2026-01-06T13:00:00Z'),
+      allDay: false
+    })
+
+    expect(lines(out, /^TZID:/)).toEqual(['TZID:Europe/Berlin'])
+    expect(lines(out, /^DTSTART;TZID/)).toEqual(['DTSTART;TZID=Europe/Berlin:20260106T130000'])
+  })
+
+  it('takes the UID of the master in the file, not the one it was asked about', () => {
+    // `editableEvent` falls back to the first master when no VEVENT carries the
+    // UID asked for, which is what happens when the href and the UID inside the
+    // object disagree. The override has to belong to the event that is actually
+    // there: written with the UID of a series the file does not contain, it is
+    // an orphan no client will ever attach to anything.
+    const out = overrideInstanceIcs(SERIES, 'not-in-this-file', new Date('2026-02-02T09:00:00Z'), {
+      title: 'Solo esa',
+      start: new Date('2026-02-02T12:00:00Z'),
+      end: new Date('2026-02-02T13:00:00Z'),
+      allDay: false
+    })
+
+    expect(lines(out, /^UID/)).toEqual(['UID:s1', 'UID:s1', 'UID:s1'])
   })
 
   it('replaces the override that already existed for that event', () => {
