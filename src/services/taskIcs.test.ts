@@ -253,6 +253,105 @@ describe('mergeTaskIcs', () => {
     expect(vtodo.getFirstPropertyValue('summary')).toBe('New title')
   })
 
+  it('writes the fields the dialog edits, once each', () => {
+    // Issue #256: every merge test cleared these - the `else` arms had five
+    // executions between them and the `if` arms none - so what was pinned was
+    // the removal and never the write. They are the three fields the task
+    // dialog edits. `getAllProperties` rather than the value alone because an
+    // append instead of an update reads back fine from the first property and
+    // gives the server two of them.
+    const due = new Date(2026, 6, 14)
+    const merged = mergeTaskIcs(
+      STORED,
+      baseTask({ description: 'Set on the laptop', priority: 2, due })
+    )
+    const vtodo = new ICAL.Component(ICAL.parse(merged)).getFirstSubcomponent('vtodo')!
+
+    expect(vtodo.getAllProperties('description')).toHaveLength(1)
+    expect(vtodo.getFirstPropertyValue('description')).toBe('Set on the laptop')
+    expect(vtodo.getAllProperties('priority')).toHaveLength(1)
+    expect(vtodo.getFirstPropertyValue('priority')).toBe(2)
+    expect(vtodo.getAllProperties('due')).toHaveLength(1)
+    expect(String(vtodo.getFirstPropertyValue('due'))).toBe(localParts(due))
+
+    // Read back through the parser, which is what every other client does.
+    const [task] = parseTasks(merged, href)
+    expect([task.description, task.priority]).toEqual(['Set on the laptop', 2])
+    expect(task.due?.getTime()).toBe(due.getTime())
+  })
+
+  it('keeps a task that is in progress at the percentage it reports', () => {
+    // Issue #256: the ternary that lets a status through had only ever been
+    // given COMPLETED or something it turned into NEEDS-ACTION, so a task in
+    // progress had never been written at all - it would come back as not
+    // started, losing the percentage with it.
+    const merged = mergeTaskIcs(STORED, baseTask({ status: 'IN-PROCESS', percentComplete: 40 }))
+    const [task] = parseTasks(merged, href)
+    expect([task.status, task.percentComplete]).toEqual(['IN-PROCESS', 40])
+    expect(merged).not.toContain('COMPLETED:')
+  })
+
+  it('keeps a cancelled task cancelled', () => {
+    const merged = mergeTaskIcs(STORED, baseTask({ status: 'CANCELLED' }))
+    expect(parseTasks(merged, href)[0].status).toBe('CANCELLED')
+  })
+
+  it('patches the stored VTODO even when it carries another UID', () => {
+    // A server is allowed to store a body whose UID is not the one we asked
+    // by - an import, or a client that rewrote it. Without the fallback the
+    // edit would be thrown away and replaced by a fresh object, losing the
+    // alarm and the foreign properties this function exists to keep (#256).
+    const renamed = STORED.replace('UID:task-1', 'UID:imported-7')
+    const merged = mergeTaskIcs(renamed, baseTask({ title: 'New title' }))
+
+    expect(merged).toContain('BEGIN:VALARM')
+    expect(merged).toContain('X-CUSTOM-FLAG:yes')
+    const vtodo = new ICAL.Component(ICAL.parse(merged)).getFirstSubcomponent('vtodo')!
+    expect(vtodo.getFirstPropertyValue('summary')).toBe('New title')
+    // The UID that is on the server stays: it is what the href is bound to.
+    expect(vtodo.getFirstPropertyValue('uid')).toBe('imported-7')
+  })
+
+  it('builds a fresh task when the stored body holds no VTODO', () => {
+    // Parses, but there is nothing to patch: an event-only resource, or a
+    // calendar emptied by another client. The guard is the difference between
+    // writing a new task and throwing on a null (#256).
+    const eventOnly = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//test//EN',
+      'BEGIN:VEVENT',
+      'UID:task-1',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:Not a task',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    )
+    const merged = mergeTaskIcs(eventOnly, baseTask({ title: 'Write report' }))
+
+    expect(merged).toContain('BEGIN:VTODO')
+    expect(merged).not.toContain('BEGIN:VEVENT')
+    expect(parseTasks(merged, href)[0].title).toBe('Write report')
+  })
+
+  it('stamps the completion time itself when the caller did not give one', () => {
+    // Issue #256: RFC 5545 requires a COMPLETED date-time on a completed task,
+    // and ticking one off does not always carry a timestamp. Without the
+    // fallback the property is written from `undefined`.
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    try {
+      const merged = mergeTaskIcs(
+        STORED,
+        baseTask({ status: 'COMPLETED', percentComplete: 100, completedAt: undefined })
+      )
+      expect(merged).toContain('COMPLETED:20261220T100000Z')
+      expect(parseTasks(merged, href)[0].completedAt).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('removes only the optional properties the model cleared', () => {
     const merged = mergeTaskIcs(
       STORED,
