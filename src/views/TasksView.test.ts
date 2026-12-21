@@ -144,11 +144,67 @@ describe('which calendars it offers', () => {
   })
 })
 
+describe('the task lists in the sidebar', () => {
+  const rows = (w: ReturnType<typeof mountWithGettext>) => w.findAll('.calendar-list li')
+
+  it('selects the list a click landed on, which is where a new task goes', async () => {
+    // Issue #253: neither thing a row does was executed by any test. This one
+    // decides which collection `+ New` files into, so wired wrong every task
+    // lands in whichever list the app defaulted to, whatever the user picked.
+    const w = mountWithGettext(TasksView, undefined)
+    expect(rows(w)[0].classes()).toContain('active')
+
+    await rows(w)[1].trigger('click')
+    await nextTick()
+
+    expect(activeTaskCalendarHref.value).toBe(OTHER)
+    expect(rows(w)[1].classes()).toContain('active')
+    expect(rows(w)[0].classes()).not.toContain('active')
+  })
+
+  it('hides a list from the checkbox without selecting it', async () => {
+    // Two things at once, and the second is what `@click.stop` is for: the
+    // checkbox sits inside the row, so without it hiding a list also makes it
+    // the list new tasks are filed into.
+    const w = mountWithGettext(TasksView, undefined)
+
+    await rows(w)[1].find('input[type=checkbox]').trigger('click')
+    await nextTick()
+
+    expect(calls.toggleCalendar).toHaveBeenCalledWith(OTHER)
+    expect(activeTaskCalendarHref.value).toBe(TODOS)
+  })
+
+  it('shows a list as ticked while it is visible and unticked once hidden', async () => {
+    hiddenCalendars.value = new Set([OTHER])
+    const w = mountWithGettext(TasksView, undefined)
+    await nextTick()
+
+    expect(
+      rows(w).map((r) => (r.find('input[type=checkbox]').element as HTMLInputElement).checked)
+    ).toEqual([true, false])
+  })
+})
+
 describe('the order of the list', () => {
   it('puts what is still to do before what is done', async () => {
     tasks.value = [
       aTask({ uid: 'a', title: 'Done thing', status: 'COMPLETED', percentComplete: 100 }),
       aTask({ uid: 'b', title: 'Open thing' })
+    ]
+    const w = mountWithGettext(TasksView, undefined)
+    await nextTick()
+    expect(textsOf(w, '.task-title')).toEqual(['Open thing', 'Done thing'])
+  })
+
+  it('puts them in that order whichever way round the server sent them', async () => {
+    // Issue #253: the test above sends the finished task first, and a two-item
+    // sort only calls the comparator one way round - so the arm that pushes a
+    // finished task *down* was taken and the one that keeps an open task *up*
+    // was not. Inverted, ticking a task off would float it to the top.
+    tasks.value = [
+      aTask({ uid: 'b', title: 'Open thing' }),
+      aTask({ uid: 'a', title: 'Done thing', status: 'COMPLETED', percentComplete: 100 })
     ]
     const w = mountWithGettext(TasksView, undefined)
     await nextTick()
