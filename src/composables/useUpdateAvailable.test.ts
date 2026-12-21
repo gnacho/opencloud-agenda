@@ -117,6 +117,49 @@ describe('the URL it asks for when nobody passes one', () => {
 })
 
 describe('readSignature - what the server is serving', () => {
+  it("uses the host's own fetch when nothing is injected", async () => {
+    // Issue #280: `options.fetchImpl ?? globalThis.fetch`, and the second arm
+    // had never run - 53 calls on the injected side and none on the other -
+    // even though it is the one the browser takes. Injection exists for these
+    // tests; production passes no options at all.
+    const hostFetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(v('2.14.3', 'js/remoteEntry-DlmhBFzi.mjs'))
+      } as unknown as Response)
+    )
+    vi.stubGlobal('fetch', hostFetch)
+    try {
+      expect(await readSignature({ manifestUrl: MANIFEST })).toBe(
+        '2.14.3|js/remoteEntry-DlmhBFzi.mjs'
+      )
+      // Same request as the injected path, cache bypass included: the fallback
+      // is which function is called, not a second code path.
+      expect(hostFetch).toHaveBeenCalledWith(
+        MANIFEST,
+        expect.objectContaining({ cache: 'no-store' })
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('says nothing when the host has no fetch at all', async () => {
+    // The guard beside it, whose branch had no hits either. Measured: removing
+    // the guard keeps this green, because calling `undefined` throws inside the
+    // try and the catch answers the same null - which is what #178 wrote down
+    // when it was added. What this does pin is that the answer is null rather
+    // than a rejected promise: with the guard changed to throw, the test fails.
+    // An update check that rejects would surface as an unhandled rejection on
+    // every interval, for ever.
+    vi.stubGlobal('fetch', undefined)
+    try {
+      expect(await readSignature({ manifestUrl: MANIFEST })).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('asks the browser not to answer from its own cache', async () => {
     const fetchImpl = manifest(v('2.14.3', 'js/remoteEntry-DlmhBFzi.mjs'))
     await readSignature({ manifestUrl: MANIFEST, fetchImpl })
