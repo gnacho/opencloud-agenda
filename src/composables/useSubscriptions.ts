@@ -89,6 +89,11 @@ function saveToStorage(userId: string, subs: IcsSubscription[]): boolean {
 // carry their secret in the path - and localStorage outlives the login, so
 // the cache must not. See flushAndForget() for the unsynced case.
 function forgetCache(userId: string) {
+  // Unreachable today, measured for #259 like the pair in #204: the only caller
+  // is flushAndForget, which returns on an empty uid before getting here, and
+  // its own two callers check as well. Kept because what it guards is a
+  // `removeItem` on the key of the empty user, which is the cache of whoever
+  // last ran a build that wrote one.
   if (!userId) return
   try {
     localStorage.removeItem(STORAGE_KEY_PREFIX + userId)
@@ -130,6 +135,8 @@ function markUnsynced(userId: string) {
 }
 
 function clearUnsynced(userId: string) {
+  // Same classification as forgetCache above (#259): every caller - load(),
+  // the debounced write, flushAndForget - has already established a uid.
   if (!userId) return
   try {
     localStorage.removeItem(dirtyKey(userId))
@@ -688,6 +695,10 @@ export function useSubscriptions(
   // without any bearer at all is the cache still kept; there is nothing else
   // that could carry the change.
   function flushAndForget(uid: string, bearer: string) {
+    // Measured unreachable (#259): the watcher calls this twice, once inside
+    // `if (oldUid)` and once on a path where `uid` is already truthy. It is the
+    // outermost of the three guards on this chain and the one that keeps a
+    // logout with no user from writing to the empty user's key.
     if (!uid) return
     if (writeTimer !== null) {
       clearTimeout(writeTimer)
@@ -708,6 +719,10 @@ export function useSubscriptions(
   watch(
     [userId, accessToken],
     async ([uid, token], old) => {
+      // The `??` is an equivalent, measured rather than assumed (#259): on the
+      // first, immediate call Vue passes `[]` and not `undefined`, so the
+      // default is never reached - and destructuring `[]` yields `undefined`
+      // for both names anyway. Kept as the thing that makes that readable.
       const [oldUid, oldToken] = old ?? [undefined, undefined]
       if (!uid) {
         session++ // invalidate all in-flight requests for the previous user

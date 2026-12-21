@@ -678,7 +678,7 @@ describe('useSubscriptions - logout cleanup', () => {
 
 describe('useSubscriptions - feed content validation', () => {
   // Seeds one enabled subscription and runs fetchOne() against the given feed response.
-  async function fetchFeed(body: string, contentType: string) {
+  async function fetchFeed(body: string, contentType: string | null) {
     const onError = vi.fn()
     vi.stubGlobal(
       'fetch',
@@ -730,6 +730,49 @@ describe('useSubscriptions - feed content validation', () => {
     const { subscriptionErrors } = await fetchFeed('not a calendar at all', 'text/plain')
 
     expect(subscriptionErrors.value['sub-v']).toMatch(/BEGIN:VCALENDAR missing/)
+  })
+
+  it('names the problem even when the answer carries no content type', async () => {
+    // Issue #259: the `?? ''` arm. A server is free to answer without a
+    // Content-Type, and the header is only read to tell an HTML error page from
+    // some other non-iCal body - so what must not happen is the check itself
+    // failing and leaving the feed looking healthy with no events in it.
+    const { subscriptionErrors, onError } = await fetchFeed('not a calendar at all', null)
+
+    expect(subscriptionErrors.value['sub-v']).toMatch(/BEGIN:VCALENDAR missing/)
+    expect(subscriptionErrors.value['sub-v']).not.toMatch(/ICS proxy/)
+    expect(onError).toHaveBeenCalled()
+  })
+
+  it('reports a fetch that rejects with something that is not an Error', async () => {
+    // Issue #259: the `String(e)` arm had never run, so nothing pinned what the
+    // feed row says when the failure is not an exception object - a rejection
+    // from a library, or a `throw 'string'` underneath. '[object Object]' or an
+    // empty row is the alternative, on the one line the user has to work from.
+    const onError = vi.fn()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('ics-proxy')) throw 'Network is unreachable'
+        return { ok: false } as Response
+      })
+    )
+    const userId = ref('user-R')
+    const accessToken = ref('tok')
+    const subs = useSubscriptions(
+      () => userId.value,
+      () => accessToken.value,
+      onError
+    )
+    await flush()
+    subs.subscriptions.value = [
+      { id: 'sub-r', url: 'http://r.ics', name: 'R', color: '#0f0', enabled: true }
+    ]
+    await subs.fetchAll()
+    await flush()
+
+    expect(subs.subscriptionErrors.value['sub-r']).toBe('Network is unreachable')
+    expect(onError).toHaveBeenCalledWith('R', 'Network is unreachable', 'http://r.ics')
   })
 
   it('accepts a valid feed and records no error', async () => {
