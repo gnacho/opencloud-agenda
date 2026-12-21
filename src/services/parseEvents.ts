@@ -62,13 +62,30 @@ function stepsBefore(vevent: ICAL.Component, from: ICAL.Time): number | null {
   if (!rule?.freq || (rule.parts && Object.keys(rule.parts).length > 0)) return null
 
   const seconds = LONGEST_STEP_SECONDS[rule.freq]
+  // Unreachable, measured for #268: ical.js refuses the body outright for any
+  // FREQ outside the seven the table lists - 'invalid frequency "FORTNIGHTLY"
+  // expected: SECONDLY, MINUTELY, ...' - and our parse is inside a catch that
+  // returns [], so a rule with a frequency this table lacks never gets here. A
+  // rule with no FREQ at all is stopped by the check above. Kept because the
+  // table is a local constant and the next frequency added to the RFC would
+  // reach this before anyone remembered to extend it.
   if (!seconds) return null
 
   const dtstart = vevent.getFirstPropertyValue('dtstart')
+  // Reachable until #268 and no longer: a `DTSTART;VALUE=DURATION:PT1H` does
+  // parse, into an ICAL.Duration, and used to arrive here and be answered with
+  // `null` - which meant walk, and walking it cost the whole step cap for
+  // nothing. The caller now skips such a series before asking, so this is the
+  // only guard of the three in this function that something really did take.
   if (!(dtstart instanceof ICAL.Time)) return null
 
   const gap = from.toUnixTime() - dtstart.toUnixTime()
   if (gap <= 0) return 0
+  // The `|| 1` and the `Math.max` are both unreachable, measured rather than
+  // argued (#268): ical.js answers `interval = 1` for a rule that states none
+  // *and* for `INTERVAL=0`, so the value is always 1 or more. They stay as the
+  // arithmetic's own precondition - dividing by zero here would make every
+  // series look infinitely far away and silently vanish from the grid.
   return Math.floor(gap / (seconds * Math.max(1, rule.interval || 1)))
 }
 
@@ -165,6 +182,14 @@ export function parseEvents(
       const color = safeColor(vevent.getFirstPropertyValue('color'))
 
       if (ev.isRecurring()) {
+        // A series whose DTSTART is not a time at all cannot be expanded, and
+        // walking it is pure cost: measured for #268, a
+        // `DTSTART;VALUE=DURATION:PT1H` with an RRULE spent the whole 50,000
+        // step cap and 5.1 seconds of it before returning nothing, which is the
+        // #109 defect by another route - that work comes out of a budget shared
+        // with every other calendar of the fetch. Not reported as truncated:
+        // there are no occurrences to be missing, the body simply says nothing.
+        if (!(vevent.getFirstPropertyValue('dtstart') instanceof ICAL.Time)) continue
         const rangeStart = ICAL.Time.fromJSDate(window.from, true)
         const rangeEnd = ICAL.Time.fromJSDate(window.to, true)
         // Without a focus the whole window is wanted equally, and nothing counts
@@ -186,6 +211,10 @@ export function parseEvents(
           // An edited occurrence keeps its own SUMMARY, DESCRIPTION and
           // LOCATION, so read them from the occurrence details rather than
           // from the series master.
+          // The fallback is unreachable, measured for #268: ical.js fills
+          // `item` with the series Event itself when the occurrence has no
+          // override of its own, so it is never nullish. Kept because reading
+          // the fields off `ev` is exactly what it would mean.
           const item = occurrence.item ?? ev
           return {
             uid: `${ev.uid}_${time.toUnixTime()}`,
@@ -238,6 +267,10 @@ export function parseEvents(
           const instant = masterTime.toUnixTime()
           const inWindow = masterTime.compare(rangeStart) >= 0 && masterTime.compare(rangeEnd) <= 0
           if (inWindow && !excluded.has(instant)) {
+            // Unreachable, measured for #268: the loop over the VEVENTs breaks on an
+            // empty result budget before an event is entered, and nothing inside the
+            // event runs before this seed, so the budget is always positive here. Kept
+            // as the same shape of check the listed dates below have.
             if (budget.results <= 0) {
               budget.truncated = true
             } else {
