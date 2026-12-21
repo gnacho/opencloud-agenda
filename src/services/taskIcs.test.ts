@@ -165,6 +165,69 @@ describe('parseTasks', () => {
   })
 })
 
+describe('a VTODO another client wrote', () => {
+  it('reads a task with no UID and no SUMMARY without losing the row', () => {
+    // Issue #256: both fallbacks were taken by no test. An imported task can
+    // arrive without either - the title is the only thing the list shows, and
+    // `undefined` there renders an empty row that cannot be told from the
+    // next one.
+    const raw = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Another//EN',
+      'BEGIN:VTODO',
+      'DTSTAMP:20260101T000000Z',
+      'END:VTODO',
+      'END:VCALENDAR'
+    )
+    const [task] = parseTasks(raw, href)
+    expect([task.uid, task.title]).toEqual(['', '(no title)'])
+  })
+
+  it('reads a task whose SUMMARY is there but empty as untitled too', () => {
+    // The fixture above has no SUMMARY at all, which `??` would handle as well
+    // as `||` - measured: the mutant survived it. An empty SUMMARY is a
+    // different value (ical.js returns `''`, not null) and only `||` catches
+    // it, which is the difference between '(no title)' and a blank row.
+    const raw = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Another//EN',
+      'BEGIN:VTODO',
+      'UID:task-1',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:',
+      'END:VTODO',
+      'END:VCALENDAR'
+    )
+    expect(parseTasks(raw, href)[0].title).toBe('(no title)')
+  })
+
+  it('does not turn a percentage that is not a number into NaN', () => {
+    // This pins ical.js, not this app: it coerces a non-numeric
+    // PERCENT-COMPLETE to 0 itself (measured), which is why the guard in
+    // `normalizePercent` is documented there as a defence nothing reaches. If
+    // an upgrade stops coercing, NaN would travel - it compares false against
+    // everything, so the task sorts unpredictably and shows 'NaN%' - and this
+    // test is what says the guard's note has gone stale.
+    const raw = ics(
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Another//EN',
+      'BEGIN:VTODO',
+      'UID:task-1',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:Write report',
+      'PERCENT-COMPLETE:half',
+      'END:VTODO',
+      'END:VCALENDAR'
+    )
+    const [task] = parseTasks(raw, href)
+    expect(task.percentComplete).toBe(0)
+    expect(Number.isNaN(task.percentComplete)).toBe(false)
+  })
+})
+
 describe('buildTaskIcs', () => {
   function lines(task: Omit<CalendarTask, 'calendarHref' | 'etag'>): string[] {
     return buildTaskIcs(task).split('\r\n').filter(Boolean)
@@ -207,6 +270,36 @@ describe('buildTaskIcs', () => {
     expect(out).toContain('STATUS:COMPLETED')
     expect(out).toContain('PERCENT-COMPLETE:100')
     expect(out).toContain('COMPLETED:20261220T100000Z')
+  })
+
+  it('stamps the completion time itself when the caller did not give one', () => {
+    // Issue #256: RFC 5545 §3.6.2 requires a COMPLETED date-time on a completed
+    // task, and ticking one off does not always carry a timestamp. Without the
+    // fallback the property is written from `undefined` and the task reads back
+    // as done with no date, which clients disagree about.
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    try {
+      const out = lines(baseTask({ status: 'COMPLETED', percentComplete: 100 }))
+      expect(out).toContain('COMPLETED:20261220T100000Z')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a task that has been started but not advanced in progress', () => {
+    // The guard that omits PERCENT-COMPLETE at zero is a **measured
+    // equivalent**: an absent property and `PERCENT-COMPLETE:0` both read back
+    // as 0 through `Number(null)`, so nothing can tell the two bodies apart.
+    // What this test pins is the half that is not equivalent - the status of a
+    // task started and still at zero survives being written, rather than coming
+    // back as one nobody has touched.
+    const out = lines(baseTask({ status: 'IN-PROCESS', percentComplete: 0 }))
+    expect(out).toContain('STATUS:IN-PROCESS')
+    expect(out.some((l) => l.startsWith('PERCENT-COMPLETE'))).toBe(false)
+    expect(parseTasks(buildTaskIcs(baseTask({ status: 'IN-PROCESS' })), href)[0].status).toBe(
+      'IN-PROCESS'
+    )
   })
 
   it('writes an in-progress status with its percent, without COMPLETED', () => {

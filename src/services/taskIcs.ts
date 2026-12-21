@@ -27,7 +27,17 @@ function normalizePriority(value: unknown): number | undefined {
   return typeof value === 'number' && value >= 1 && value <= 9 ? value : undefined
 }
 
-/** PERCENT-COMPLETE clamped to 0..100; anything unparsable reads as 0. */
+/**
+ * PERCENT-COMPLETE clamped to 0..100; anything unparsable reads as 0.
+ *
+ * The `Number.isFinite` guard is a defence no caller reaches today, measured
+ * rather than assumed (#256): ical.js types PERCENT-COMPLETE as an integer and
+ * coerces `PERCENT-COMPLETE:half` to `0` before this sees it, and the only
+ * other caller passes the literal 0 or 100. Kept because it is the one place a
+ * NaN could enter the model - it compares false against everything, so a task
+ * carrying it sorts unpredictably and renders as 'NaN%' - and the coercion it
+ * relies on belongs to a dependency, pinned by a test in taskIcs.test.ts.
+ */
 function normalizePercent(value: unknown): number {
   const n = typeof value === 'number' ? value : Number(value)
   if (!Number.isFinite(n)) return 0
