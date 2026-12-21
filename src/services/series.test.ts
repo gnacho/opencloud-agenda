@@ -889,6 +889,59 @@ describe('splitSeriesIcs', () => {
     expect(lines(created!, /^TZID:/)).toEqual(['TZID:Europe/Madrid', 'TZID:America/New_York'])
   })
 
+  it('splits an all-day series into dates, not into midnights', () => {
+    // Issue #262: fifteen splits had been tested and every one of them was a
+    // timed series, so the arm that writes a DATE had never run. "Change this
+    // and all future events" on an all-day series is an ordinary request, and
+    // getting this wrong turns 'every Monday, all day' into an event at
+    // midnight in whichever zone the browser is reporting - the fault #216 was
+    // about, arriving by another road. The carried EXDATE and RDATE come with
+    // it: an all-day series has no TZID to copy onto them.
+    const ALL_DAY = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260105',
+      'DTEND;VALUE=DATE:20260106',
+      'RRULE:FREQ=WEEKLY;COUNT=6',
+      'EXDATE;VALUE=DATE:20260112',
+      'RDATE;VALUE=DATE:20260208',
+      'SUMMARY:Inventario',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const { created } = splitSeriesIcs(
+      ALL_DAY,
+      'a1',
+      new Date(2026, 0, 26),
+      {
+        title: 'Inventario',
+        start: new Date(2026, 0, 26),
+        end: new Date(2026, 0, 27),
+        allDay: true
+      },
+      'new-uid'
+    )
+
+    // A DATE, with no time and no zone attached to it.
+    expect(lines(created!, /^DTSTART/)).toEqual(['DTSTART;VALUE=DATE:20260126'])
+    expect(lines(created!, /^DTEND/)).toEqual(['DTEND;VALUE=DATE:20260127'])
+    expect(created!).not.toMatch(/DTSTART[^\r\n]*T\d{6}/)
+    // The RDATE after the cut travels, as a date and without a TZID; the
+    // EXDATE before it stays behind in the original object.
+    expect(lines(created!, /^RDATE/)).toEqual(['RDATE;VALUE=DATE:20260208'])
+    expect(lines(created!, /^EXDATE/)).toEqual([])
+    // Read back the way the grid reads it: still all-day occurrences.
+    const parsed = parseEvents(created!, 'h')
+    expect(parsed.length).toBeGreaterThan(0)
+    expect(parsed.every((e) => e.allDay)).toBe(true)
+  })
+
   it('pins both ends of the new series to the zone, not just its start', () => {
     // Every fixture here is written in Europe/Madrid and the suite runs in
     // Europe/Berlin, two zones that share an offset all year round, so a
