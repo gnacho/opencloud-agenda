@@ -240,7 +240,7 @@ Two details the app handles for you:
 
 ### 1. Put the files on the server
 
-The proxy lives in [`deploy/ics-proxy/`](deploy/ics-proxy/) - `server.js` (the whole proxy, no dependencies), `package.json` and a `compose.yaml` template. Copy them to the user that runs your OpenCloud Compose project (`dockeruser` in the setups this repo was written for):
+The proxy lives in [`deploy/ics-proxy/`](deploy/ics-proxy/) - `server.js` (the whole proxy, no dependencies), `package.json`, a `compose.yaml` template and an `ics-proxy.service` unit. Steps 1 to 3 below are the Compose path; if your OpenCloud runs as a service rather than as a Compose project, skip to [a host without Docker](#a-host-without-docker) instead. Copy them to the user that runs your OpenCloud Compose project (`dockeruser` in the setups this repo was written for):
 
 ```bash
 # on the server
@@ -277,6 +277,37 @@ curl -si https://cloud.example.org/ics-proxy/ | head -3
 
 If you get `HTTP/2 200` and an HTML body instead, the route is not reaching the container and the request is falling through to OpenCloud.
 
+### A host without Docker
+
+Where OpenCloud is a systemd service and nothing on the machine speaks Compose, `ics-proxy.service` is the same deployment in systemd's terms. It needs `node` and nothing else - there is no `npm install`, because `server.js` has no dependencies.
+
+```bash
+apt install nodejs                       # Debian 13 ships Node 20, which is enough
+install -d -m 0755 /usr/local/lib/ics-proxy /etc/ics-proxy
+install -m 0644 server.js package.json /usr/local/lib/ics-proxy/
+install -m 0644 ics-proxy.service /etc/systemd/system/
+printf 'PORT=8078\nOC_USER_URL=http://127.0.0.1:9200/ocs/v2.php/cloud/user\n' > /etc/ics-proxy/env
+systemctl daemon-reload && systemctl enable --now ics-proxy
+```
+
+`OC_USER_URL` is the one value that has to change: the default points at the Compose service name `opencloud`, which does not resolve outside that network. Pick a `PORT` nothing else is using - `ss -lntp` before, not after.
+
+The unit runs under `DynamicUser=yes`, so there is no account to create and nothing is written to disk. It carries the Compose template's limits in systemd's spelling, with one deliberate omission noted in the file: `MemoryDenyWriteExecute` kills Node on start, because the JIT needs writable executable pages.
+
+Then route `/ics-proxy/` to it in whatever sits in front. The requirement is the same as the Traefik `priority` label: this location has to be matched **before** the catch-all that sends everything else to OpenCloud, or the request is answered with the web SPA's `index.html`. In Nginx terms, a prefix `location` is enough, since it is more specific than the `/` the rest goes through:
+
+```nginx
+location /ics-proxy/ {
+  proxy_pass http://127.0.0.1:8078;
+  proxy_set_header Host $host;
+  proxy_set_header Authorization $http_authorization;
+}
+```
+
+`Authorization` is the load-bearing header: the proxy validates the caller's Bearer token against OpenCloud before fetching anything, so a front end that strips it turns every subscription into a 401.
+
+Verification is the same in both setups, and a status code alone does not settle it - see step 3.
+
 ### 4. Keeping it up to date
 
 Copy the two files from step 1 again and restart the container:
@@ -285,6 +316,8 @@ Copy the two files from step 1 again and restart the container:
 scp deploy/ics-proxy/server.js deploy/ics-proxy/package.json dockeruser@cloud.example.org:ics-proxy/app/
 ssh dockeruser@cloud.example.org 'cd ics-proxy && docker compose restart'
 ```
+
+On a systemd host, the same two files and `systemctl restart ics-proxy`.
 
 `compose.yaml` is yours and is not part of an update. Check the new version answers before you walk away - the proxy has no rollback, so a `server.js` with a syntax error in it leaves subscriptions broken until the file is fixed:
 
