@@ -971,6 +971,66 @@ describe('an event that belongs to a series', () => {
   })
 })
 
+// Issue #236: the organizer line, rendered by no test. It is read-only - the
+// server exposes no calendar-user-address for this app, so it cannot set one -
+// which makes it the one thing in the dialog that is only ever shown.
+
+describe('a dialog opened before the calendars are known', () => {
+  it('selects nothing and refuses to save until one is picked', async () => {
+    // The list arrives from a load that can still be in flight, and the dialog
+    // is opened on a grid that is already drawn. With nothing to select, the
+    // fallback chain ends in an empty href - and an event written to an empty
+    // href goes nowhere, so the save has to stop here rather than at the server.
+    const w = mountWithGettext(EventDialog, {
+      calendars: [],
+      activeCalendarHref: null,
+      event: event()
+    })
+    await fill(w, 'Title', 'Standup')
+
+    await save(w)
+
+    expect(fired(w)).toEqual([])
+    expect(w.text()).toContain('Please select a calendar.')
+  })
+})
+
+describe('who organised the event', () => {
+  it('shows the name and the address behind it', async () => {
+    // Both, because they answer different questions: the name is who it is, and
+    // the address is which of two people with the same name.
+    const w = dialog({
+      event: event({ organizer: { email: 'mailto:ana@example.org', cn: 'Ana Ruiz' } })
+    })
+
+    const line = w.find('.organizer')
+    expect(line.exists()).toBe(true)
+    expect(line.text()).toContain('Ana Ruiz')
+    expect(line.text()).toContain('<ana@example.org>')
+  })
+
+  it('shows the address alone when there is no name', async () => {
+    // Not every ICS carries a CN. Shown as an empty name, the line reads
+    // "Organizer:" and nothing else, which is worse than no line at all.
+    const w = dialog({ event: event({ organizer: { email: 'mailto:ana@example.org' } }) })
+
+    const line = w.find('.organizer')
+    expect(line.text()).toContain('ana@example.org')
+    // Without the scheme: mailto: is how CalDAV writes an address and not how
+    // anybody reads one. Asserted here rather than on the event with a name,
+    // where the name is what gets shown and this expression is never read.
+    expect(line.text()).not.toContain('mailto:')
+    // And no empty angle brackets where the address would have been repeated.
+    expect(line.text()).not.toContain('<')
+  })
+
+  it('leaves the line out when the event has no organizer', async () => {
+    const w = dialog({ event: event() })
+
+    expect(w.find('.organizer').exists()).toBe(false)
+  })
+})
+
 describe('guests', () => {
   /** The guest inputs, which live outside a <label>. */
   function guests(w: VueWrapper) {
@@ -1000,6 +1060,33 @@ describe('guests', () => {
     })
 
     expect(w.findAll('.attendee-badge').map((b) => b.text())).toEqual(['COMPLETED', 'X-WEIRD'])
+  })
+
+  it('marks a guest that is not a person', async () => {
+    // A room, a resource or a group is a guest the user cannot chase for an
+    // answer, and CUTYPE is the only thing that says so. Measured as never
+    // rendered (#236): without the badge a meeting room reads as somebody who
+    // has not replied yet.
+    const w = dialog({
+      event: event({
+        attendees: [{ email: 'mailto:room-3@example.org', cutype: 'ROOM' }]
+      })
+    })
+
+    expect(w.findAll('.attendee-badge').map((b) => b.text())).toEqual(['ROOM'])
+  })
+
+  it('says nothing extra about an ordinary guest', async () => {
+    // INDIVIDUAL is the default CUTYPE and every plain guest carries it, so a
+    // badge on it would put the word "INDIVIDUAL" next to every name in the
+    // list.
+    const w = dialog({
+      event: event({
+        attendees: [{ email: 'mailto:ada@example.org', cutype: 'INDIVIDUAL' }]
+      })
+    })
+
+    expect(w.findAll('.attendee-badge')).toHaveLength(0)
   })
 
   it('shows a stored address without the scheme, and writes it back with it', async () => {
