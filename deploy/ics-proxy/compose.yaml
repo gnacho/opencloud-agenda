@@ -1,4 +1,4 @@
-# Compose project for the ICS proxy — a template, not deployed automatically.
+# Compose project for the ICS proxy - a template, not deployed automatically.
 # Copy it next to app/ on the server once, then adjust Host(...) to your domain
 # and the two network names to your setup (`docker network ls`). Deploys only
 # ever replace app/server.js and app/package.json; this file stays yours.

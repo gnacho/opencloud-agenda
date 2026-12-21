@@ -22,7 +22,7 @@ const EXPAND_YEARS = 2
 // mergeIcs() patches only the properties the model owns and leaves the rest.
 
 // Limits for recurrence expansion. One ical.js iterator step costs roughly
-// 5–10 µs, so the per-event cap alone still let a feed with many
+// 5-10 µs, so the per-event cap alone still let a feed with many
 // FREQ=MINUTELY events from 1900 freeze the tab for minutes. The budget is
 // shared across everything parsed for one feed or one calendar fetch.
 const MAX_STEPS_PER_EVENT = 50_000

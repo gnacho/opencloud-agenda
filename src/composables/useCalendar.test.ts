@@ -456,10 +456,10 @@ describe('what a reload must not change', () => {
   })
 })
 
-describe('loadEvents — calendar colour must not touch the event', () => {
+describe('loadEvents - calendar colour must not touch the event', () => {
   // Regression: the calendar colour used to be copied onto every loaded event.
   // CalendarEvent.color is written out as a COLOR property by buildIcs, so the
-  // colour ended up inside the stored .ics — and an event moved from an orange
+  // colour ended up inside the stored .ics - and an event moved from an orange
   // calendar to a blue one stayed orange for good.
   it('leaves event.color untouched when loading from a coloured calendar', async () => {
     listCalendars.mockResolvedValue([MUTTER])
@@ -702,7 +702,7 @@ describe('stale-response guards (issue #5)', () => {
     listCalendars.mockResolvedValue([PERSONAL])
 
     const { loadCalendars, calendars } = useCalendar()
-    void loadCalendars() // call 2 — hangs on the deferred reply
+    void loadCalendars() // call 2 - hangs on the deferred reply
     await flush()
     expect(calendars.value).toEqual([])
 
@@ -726,7 +726,7 @@ describe('stale-response guards (issue #5)', () => {
     listCalendars.mockResolvedValue([PERSONAL])
 
     const { loadCalendars, calendars } = useCalendar()
-    void loadCalendars() // call 2 — hangs on the deferred 401
+    void loadCalendars() // call 2 - hangs on the deferred 401
     await flush()
 
     const refs = __instances[__instances.length - 1]

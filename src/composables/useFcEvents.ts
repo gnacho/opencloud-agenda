@@ -58,7 +58,7 @@ export function useFcEvents(deps: {
 
   // The colour is the user's choice and can be anything, including white. The
   // text follows it (black on light, white on dark), and a near-white chip gets
-  // the outline token as border so it does not dissolve into the day cell — the
+  // the outline token as border so it does not dissolve into the day cell - the
   // list view's dot and the time-grid block are drawn from borderColor too.
   function eventColors(color: string) {
     return {

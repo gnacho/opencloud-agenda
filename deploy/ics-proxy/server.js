@@ -1,4 +1,4 @@
-// ICS proxy for opencloud-agenda — fetches iCal feeds server-side so the
+// ICS proxy for opencloud-agenda - fetches iCal feeds server-side so the
 // browser is not blocked by CORS. Runs as its own container next to OpenCloud;
 // see README.md ("Optional: iCal Subscriptions") for the Traefik wiring and
 // deploy/server/SETUP.md for how deploys update it.
@@ -23,8 +23,8 @@ const TIMEOUT_MS = 10000
 const AUTH_CACHE_MS = process.env.AUTH_CACHE_MS !== undefined ? Number(process.env.AUTH_CACHE_MS) : 60 * 1000
 const AUTH_CACHE_MAX = 1000          // entries, before the cache is simply dropped
 
-// Errors with a message that is safe to show the client. Everything else —
-// ECONNREFUSED with the resolved address, DNS details, TLS failures — is logged
+// Errors with a message that is safe to show the client. Everything else -
+// ECONNREFUSED with the resolved address, DNS details, TLS failures - is logged
 // here and reported outside as "feed not reachable", so the proxy does not
 // describe its surroundings to whoever picks the URL.
 class UpstreamError extends Error {}
@@ -55,9 +55,9 @@ for (const [addr, prefix] of [
   // No ::ffff:0:0/96 rule here: BlockList also matches plain IPv4 addresses
   // against the v6 rules in mapped form, so that entry would block all of
   // IPv4. Mapped addresses are handled explicitly in isPrivateAddress().
-  ['64:ff9b::', 96],     // NAT64 — the embedded v4 may be private
-  ['2001::', 32],        // Teredo — tunnels to an arbitrary v4 host
-  ['2002::', 16],        // 6to4 — can wrap a private v4
+  ['64:ff9b::', 96],     // NAT64 - the embedded v4 may be private
+  ['2001::', 32],        // Teredo - tunnels to an arbitrary v4 host
+  ['2002::', 16],        // 6to4 - can wrap a private v4
   ['fc00::', 7],         // unique-local
   ['fe80::', 10],        // link-local
   ['fec0::', 10],        // site-local (deprecated, still routed by some stacks)
@@ -90,7 +90,7 @@ export function isPrivateAddress(ip) {
 // (DNS rebinding). Hooking the lookup the socket itself performs closes that gap:
 // whatever address passes here is the address the socket connects to.
 //
-// All answers are inspected, not just the first — a host returning one public
+// All answers are inspected, not just the first - a host returning one public
 // and one internal address must not slip through on the ordering.
 //
 // `lookup` and `isPrivate` are parameters only so the tests can run against a
@@ -247,8 +247,8 @@ function clientMessage(err) {
   return 'feed not reachable'
 }
 
-// Feed URLs often carry their secret in the path — Google's and Outlook's
-// private feeds do — and container logs are not a secret store. The log gets
+// Feed URLs often carry their secret in the path - Google's and Outlook's
+// private feeds do - and container logs are not a secret store. The log gets
 // the host plus a short hash of the full URL to tell feeds apart, nothing more.
 function logName(targetUrl) {
   const hash = createHash('sha256').update(targetUrl).digest('hex').slice(0, 8)
@@ -261,7 +261,7 @@ export { createProxyServer, makeAuthenticator }
 
 function createProxyServer({ ocUserUrl = OC_USER_URL, lookup, isPrivate = isPrivateAddress } = {}) {
   // Own connection pools, not the process-global agent. A pooled keep-alive
-  // socket is reused by host:port without a new lookup — correct here, since
+  // socket is reused by host:port without a new lookup - correct here, since
   // every socket in these pools was opened through guardedLookup, but a shared
   // agent could hand us a socket that something else in the process opened.
   const agents = {
@@ -285,7 +285,7 @@ function createProxyServer({ ocUserUrl = OC_USER_URL, lookup, isPrivate = isPriv
         return
       }
 
-      // decodeURIComponent throws URIError on malformed input such as "%ZZ" —
+      // decodeURIComponent throws URIError on malformed input such as "%ZZ" -
       // uncaught this takes the whole process down.
       let targetUrl
       try {

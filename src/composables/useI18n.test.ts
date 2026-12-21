@@ -33,7 +33,7 @@ function withGettext(language: string) {
 describe('language detection', () => {
   // Regression: OpenCloud sets documentElement.lang only after the extension is
   // mounted. Anything that captured the language in a setup-level constant kept
-  // the pre-mount value forever — which is how the event tooltip ended up
+  // the pre-mount value forever - which is how the event tooltip ended up
   // formatting dates as "Sat, Aug 15, 2026, 02:00 PM" in a German UI.
   it('picks up a language set after module import', () => {
     document.documentElement.lang = ''

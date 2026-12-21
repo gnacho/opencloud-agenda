@@ -16,7 +16,7 @@ describe('luminance', () => {
     expect(luminance('rgba(0, 0, 0, 0.5)')).toBeCloseTo(0, 5)
   })
 
-  it('tolerates surrounding whitespace — custom properties keep it', () => {
+  it('tolerates surrounding whitespace - custom properties keep it', () => {
     expect(luminance('  #ffffff  ')).toBeCloseTo(1, 5)
   })
 

@@ -46,7 +46,7 @@ function purgeLegacyTokens() {
   try {
     for (const key of tokenKeys(localStorage)) localStorage.removeItem(key)
   } catch {
-    // storage unavailable — nothing to purge
+    // storage unavailable - nothing to purge
   }
 }
 
@@ -68,7 +68,7 @@ function saveToken(userPathId: string, token: string) {
   try {
     sessionStorage.setItem(storageKey(userPathId), JSON.stringify(stored))
   } catch {
-    // storage unavailable — the token is simply requested again next time
+    // storage unavailable - the token is simply requested again next time
   }
 }
 
@@ -137,7 +137,7 @@ export function registerTokenRevocationOnLogout() {
   )
 }
 
-// In-flight token requests keyed by userPathId — prevents concurrent POSTs
+// In-flight token requests keyed by userPathId - prevents concurrent POSTs
 // for the same user while allowing independent requests for different users.
 const tokenRequestsInFlight = new Map<string, Promise<string>>()
 
@@ -165,7 +165,7 @@ export function useAuth() {
     if (inflight) return await inflight
 
     const promise = (async () => {
-      // Only delete expired tokens of this app — avoids revoking valid tokens
+      // Only delete expired tokens of this app - avoids revoking valid tokens
       // from other tabs or devices running the same app concurrently.
       try {
         const listRes = await fetch('/auth-app/tokens', {
@@ -193,7 +193,7 @@ export function useAuth() {
           )
         }
       } catch {
-        // Cleanup failure is non-fatal — proceed to create a new token.
+        // Cleanup failure is non-fatal - proceed to create a new token.
       }
 
       const res = await fetch(`/auth-app/tokens?expiry=${EXPIRY}&label=${TOKEN_LABEL}`, {

@@ -1,5 +1,5 @@
 // Clipboard access needs a secure context and a user gesture. Both hold when a
-// button in the app is clicked over HTTPS, but neither is guaranteed — a
+// button in the app is clicked over HTTPS, but neither is guaranteed - a
 // self-hosted instance reached over plain HTTP has no navigator.clipboard at
 // all. Callers get a boolean so they can fall back to "select the text
 // yourself" instead of silently doing nothing.

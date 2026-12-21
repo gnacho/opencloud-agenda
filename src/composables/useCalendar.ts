@@ -42,7 +42,7 @@ export function useCalendar() {
 
   // Incremented on every logout or user-switch. Each load captures the value
   // at start and bails silently before ANY state write if it has changed by
-  // the time a response arrives — same pattern as useSubscriptions, so a slow
+  // the time a response arrives - same pattern as useSubscriptions, so a slow
   // reply from the previous user can never leak into the current session.
   let session = 0
   // Monotonic ids per load kind. Two loads started in the same millisecond tie
@@ -155,10 +155,10 @@ export function useCalendar() {
         calendars.value = list
       } catch (e: unknown) {
         if (!is401(e)) throw e
-        // Superseded while the 401 arrived: do NOT refreshClient() — it would
+        // Superseded while the 401 arrived: do NOT refreshClient() - it would
         // revoke the app token an in-flight newer load is already using.
         if (mySession !== session || id !== calendarsLoadId) return
-        // Token was deleted on the server — get a fresh one and retry once.
+        // Token was deleted on the server - get a fresh one and retry once.
         c = await refreshClient()
         const list = await c.listCalendars(signal)
         if (mySession !== session || id !== calendarsLoadId) return
@@ -204,7 +204,7 @@ export function useCalendar() {
         if (cal.supportsEvents === false) continue
         // The calendar colour is deliberately NOT copied onto the event here.
         // CalendarEvent.color is persisted as a COLOR property by buildIcs, so
-        // baking it in wrote the calendar's colour into the stored .ics file —
+        // baking it in wrote the calendar's colour into the stored .ics file -
         // after which the event kept that colour even when moved to a calendar
         // of a different colour. The view derives the colour from calendarHref.
         // Coverage is measured against the VISIBLE range, not the padded one:
@@ -317,7 +317,7 @@ export function useCalendar() {
     const original = events.value.find((e) => e.uid === event.uid)
 
     if (original && original.calendarHref !== event.calendarHref) {
-      // Calendar changed — move: read the old object, write the merged body to
+      // Calendar changed - move: read the old object, write the merged body to
       // the new location, then DELETE the old one.
       const c = await getMutatingClient(event.calendarHref)
       invalidateEvents(original.calendarHref)
@@ -327,7 +327,7 @@ export function useCalendar() {
         e.uid === event.uid ? { ...event, etag: newEtag ?? event.etag } : e
       )
     } else if (event.seriesUid) {
-      // Recurring event occurrence — patch the master ICS, preserving properties we don't touch.
+      // Recurring event occurrence - patch the master ICS, preserving properties we don't touch.
       const c = await getMutatingClient(event.calendarHref)
       // The occurrence as loaded tells patchRecurringEvent how far it moved,
       // so the whole series moves by that much (not to the occurrence's date).
@@ -364,7 +364,7 @@ export function useCalendar() {
           : e
       )
     } else {
-      // Plain edit — GET + merge + PUT so alarms, attendees and any other
+      // Plain edit - GET + merge + PUT so alarms, attendees and any other
       // property set by another client are not dropped by the rewrite.
       const c = await getMutatingClient(event.calendarHref)
       const newEtag = await c.updateEvent(event.calendarHref, event)
@@ -494,7 +494,7 @@ export function useCalendar() {
     const c = await getMutatingClient(event.calendarHref)
     await c.deleteEvent(event)
     if (event.seriesUid) {
-      // Deletes the master ICS — remove all occurrences of this series
+      // Deletes the master ICS - remove all occurrences of this series
       events.value = events.value.filter((e) => e.seriesUid !== event.seriesUid)
     } else {
       events.value = events.value.filter((e) => e.uid !== event.uid)

@@ -96,7 +96,7 @@
         </p>
       </div>
 
-      <!-- Repeat — always editable; note shown when editing a recurring series -->
+      <!-- Repeat - always editable; note shown when editing a recurring series -->
       <p v-if="event?.seriesUid" class="series-note">
         {{ t('This event repeats. Saving asks which events the change applies to.') }}
       </p>
@@ -627,7 +627,7 @@ function foreignAlarmValue(): boolean | undefined {
 
 function buildUpdatedEvent(start: Date, end: Date): CalendarEvent | null {
   // Compute the target calendarHref: if the user picked a different calendar,
-  // build a new .ics URL in that collection. The file name is a fresh UUID —
+  // build a new .ics URL in that collection. The file name is a fresh UUID -
   // the UID comes from the stored ICS and must not end up in the path.
   const currentCal = findCalendarByHref(props.calendars, props.event!.calendarHref)
   const calendarChanged = form.calendarHref !== currentCal?.href
@@ -790,7 +790,7 @@ textarea:focus {
 }
 
 /* color-scheme is inherited from .calendar-view, where it is derived from the
-   OpenCloud theme — `light dark` here would hand the choice back to the OS. */
+   OpenCloud theme - `light dark` here would hand the choice back to the OS. */
 
 textarea {
   resize: vertical;

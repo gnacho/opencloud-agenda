@@ -9,8 +9,8 @@ import { schemeForBackground } from '@/utils/theme'
  * to the element whose `color-scheme` should follow the theme.
  */
 export function useColorScheme() {
-  // OpenCloud has no theme class to key on, so `color-scheme` — which native date
-  // pickers and selects obey — is derived from the theme's own surface colour.
+  // OpenCloud has no theme class to key on, so `color-scheme` - which native date
+  // pickers and selects obey - is derived from the theme's own surface colour.
   // Left at the CSS default it follows the operating system, which is how a dark
   // picker ended up inside a light dialog.
 
