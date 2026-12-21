@@ -78,6 +78,13 @@
             :style="{ backgroundColor: cal.color ?? DEFAULT_CALENDAR_COLOR }"
             aria-hidden="true"
           />
+          <!-- The bare @click.stop below is a measured equivalent (#223): no
+               ancestor of this field has a click handler today, so stopping
+               here changes nothing that can be observed. Kept because every
+               other control in this row stops as well, and the day the row
+               itself becomes clickable - selecting a calendar by clicking
+               anywhere in it is the obvious next request - a click inside the
+               rename field would select the calendar it is renaming. -->
           <input
             v-if="renamingHref === cal.href"
             ref="renameInputRef"
@@ -478,6 +485,9 @@ async function handleCreateCalendar(name: string, color: string) {
 
 async function handleSaveCalendar(name: string, color: string) {
   const cal = editingCalendar.value
+  // Unreachable for the same reason as the delete below, measured (#223): the
+  // dialog emits `save` only when it was given a calendar, and `create`
+  // otherwise. Kept as narrowing rather than a non-null assertion.
   if (!cal) return
   saving.value = true
   calendarDialogError.value = null
