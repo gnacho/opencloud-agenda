@@ -1,6 +1,12 @@
 <template>
   <div class="task-dialog-overlay" @click.self="$emit('close')">
-    <div class="task-dialog">
+    <div
+      ref="dialogEl"
+      class="task-dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="isNew ? t('New Task') : t('Edit Task')"
+    >
       <h2>{{ isNew ? t('New Task') : t('Edit Task') }}</h2>
 
       <label>
@@ -60,6 +66,7 @@
 import { reactive, ref, computed } from 'vue'
 import type { Calendar, CalendarTask } from '@/services/caldav'
 import { useI18n } from '@/composables/useI18n'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 
 const { t } = useI18n()
 
@@ -150,6 +157,11 @@ function handleSave() {
   }
   emit('update', { ...props.task!, ...fields })
 }
+
+// Escape, focus trap and focus restore: markup alone cannot express them, and
+// this dialog was the only one of the six without them (#245).
+const dialogEl = ref<HTMLElement | null>(null)
+useDialogA11y(dialogEl, () => emit('close'))
 
 function handleDelete() {
   if (props.task) emit('delete', props.task)

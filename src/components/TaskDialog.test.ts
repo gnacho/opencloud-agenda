@@ -266,3 +266,63 @@ describe('while the parent is writing', () => {
     expect((w.find('button.primary').element as HTMLButtonElement).disabled).toBe(true)
   })
 })
+
+// Issue #244: both ways out of this dialog, executed by no test - the same hole
+// the event dialog turned out to have (#236). A dialog that could not be closed
+// would have passed the suite.
+describe('closing without saving', () => {
+  it('closes when the user clicks the backdrop', async () => {
+    const w = dialog({ task: BASE })
+
+    await w.find('.task-dialog-overlay').trigger('click')
+
+    expect(fired(w)).toEqual(['close'])
+  })
+
+  it('stays open when the click lands inside the dialog', async () => {
+    // What `@click.self` is for. Without it every click on a label, a field or
+    // the Save button bubbles to the overlay and closes the dialog mid-edit.
+    const w = dialog({ task: BASE })
+
+    await w.find('.task-dialog').trigger('click')
+
+    expect(fired(w)).toEqual([])
+  })
+
+  it('closes on Cancel and writes nothing', async () => {
+    // Asserted on the whole list of events rather than on `close` alone: a
+    // Cancel that saves first is the one failure the user cannot undo.
+    const w = dialog({ task: BASE })
+    await fill(w, 'Title', 'Renamed')
+
+    await button(w, 'Cancel').trigger('click')
+
+    expect(fired(w)).toEqual(['close'])
+  })
+
+  it('announces itself as a modal dialog named after what it is doing', async () => {
+    // Issue #245: this was the only dialog of the six without any of it, so a
+    // screen reader read it as a group of form fields that appeared in the
+    // middle of the page. The name follows the heading because "New Task" and
+    // "Edit Task" are different answers to "what is this asking me".
+    const card = dialog({ task: BASE }).find('.task-dialog')
+    expect(card.attributes('role')).toBe('dialog')
+    expect(card.attributes('aria-modal')).toBe('true')
+    expect(card.attributes('aria-label')).toBe('Edit Task')
+
+    expect(dialog().find('.task-dialog').attributes('aria-label')).toBe('New Task')
+  })
+
+  it('closes on Escape', async () => {
+    // The key handling lives in useDialogA11y and has its own tests. What those
+    // cannot see is the callback this dialog hands it: wired to nothing, or to
+    // the wrong event, Escape leaves the dialog on screen or closes it without
+    // telling the view, and the composable's tests stay green either way.
+    const w = dialog({ task: BASE })
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await w.vm.$nextTick()
+
+    expect(fired(w)).toEqual(['close'])
+  })
+})
