@@ -147,11 +147,29 @@ describe('what the help actually says', () => {
     )
   })
 
-  it('opens the one external link without handing over the page', () => {
-    // target=_blank without rel=noopener lets the opened page navigate this one.
-    const links = openHelp().findAll('a[target="_blank"]')
+  it('sends the reader nowhere, and would not hand over the page if it did', () => {
+    // Issue #282: the one external link used to be a credit for the site this
+    // fork started from, which an installation has no business advertising to
+    // its own users. The panel now links nowhere at all.
+    //
+    // The rel check outlives the link it was written for on purpose: a help
+    // panel is where a link gets added next, and target=_blank without
+    // rel=noopener lets the opened page navigate this one.
+    const wrapper = openHelp()
 
-    expect(links.length).toBeGreaterThan(0)
-    expect(links.every((a) => (a.attributes('rel') ?? '').includes('noopener'))).toBe(true)
+    expect(wrapper.findAll('a')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('linux-nerds')
+    expect(wrapper.text()).not.toContain('©')
+    expect(
+      wrapper
+        .findAll('a[target="_blank"]')
+        .every((a) => (a.attributes('rel') ?? '').includes('noopener'))
+    ).toBe(true)
+  })
+
+  it('still says which version is running', () => {
+    // What the footer is for, and the reason the line was trimmed rather than
+    // deleted: the first thing anyone needs when reporting a problem.
+    expect(openHelp().find('.help-footer').text()).toBe(`Calendar v${version}`)
   })
 })
