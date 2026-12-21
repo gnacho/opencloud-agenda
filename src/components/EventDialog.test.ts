@@ -738,6 +738,40 @@ describe('the ways out of the dialog', () => {
   })
 })
 
+// Issue #236: leaving the dialog without writing anything. Both ways out were
+// executed by no test, which is how a dialog that cannot be closed would pass.
+
+describe('closing without saving', () => {
+  it('closes when the user clicks the backdrop', async () => {
+    const w = dialog({ event: event() })
+
+    await w.find('.event-dialog-overlay').trigger('click')
+
+    expect(fired(w)).toEqual(['close'])
+  })
+
+  it('stays open when the click lands inside the dialog', async () => {
+    // What `@click.self` is for. Without it, every click on a label, a field or
+    // the Save button bubbles to the overlay and closes the dialog mid-edit.
+    const w = dialog({ event: event() })
+
+    await w.find('.event-dialog').trigger('click')
+
+    expect(fired(w)).toEqual([])
+  })
+
+  it('closes on Cancel and writes nothing', async () => {
+    // Asserted on the whole list of events rather than on `close` alone: a
+    // Cancel that saves first is the one failure the user cannot undo.
+    const w = dialog({ event: event() })
+    await fill(w, 'Title', 'Renamed')
+
+    await button(w, 'Cancel').trigger('click')
+
+    expect(fired(w)).toEqual(['close'])
+  })
+})
+
 describe('an event that belongs to a series', () => {
   // Writing one occurrence, the rest of the series, or all of it are three
   // different operations on the server. The dialog must not guess which.
@@ -804,6 +838,23 @@ describe('an event that belongs to a series', () => {
     await save(w)
 
     expect(w.findComponent({ name: 'ScopeDialog' }).exists()).toBe(false)
+    expect(fired(w)).toEqual([])
+    expect(w.text()).toContain('Title is required.')
+  })
+
+  it('writes nothing when the form stopped being valid behind the question', async () => {
+    // Measured as never taken (#236): validation runs again when the answer
+    // comes back, not only before the question. The focus trap means a user
+    // cannot reach the fields while the question is up, so this is a second
+    // line - but it is the line that decides what happens if anything ever gets
+    // between the two, and an invalid form reaching the ICS builder is #83.
+    const w = dialog({ event: SERIES() })
+    await fill(w, 'Title', 'Renamed')
+    await save(w)
+    await fill(w, 'Title', '   ')
+
+    await scope(w).vm.$emit('confirm', 'all')
+
     expect(fired(w)).toEqual([])
     expect(w.text()).toContain('Title is required.')
   })
