@@ -19,17 +19,26 @@ vi.mock('@/services/caldav', async (importOriginal) => ({
 // ── localStorage stub ─────────────────────────────────────────────────────────
 
 const localStorageData: Record<string, string> = {}
-vi.stubGlobal('localStorage', {
-  getItem: (k: string) => localStorageData[k] ?? null,
-  setItem: (k: string, v: string) => {
-    localStorageData[k] = v
-  },
-  removeItem: (k: string) => {
-    delete localStorageData[k]
-  }
-})
+
+// Re-applied before every test rather than installed once: a test that stubs
+// fetch and calls vi.unstubAllGlobals() afterwards takes this stub down with
+// it, and every later test in the file would then be writing to the real
+// localStorage of the test environment.
+function stubLocalStorage() {
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => localStorageData[k] ?? null,
+    setItem: (k: string, v: string) => {
+      localStorageData[k] = v
+    },
+    removeItem: (k: string) => {
+      delete localStorageData[k]
+    }
+  })
+}
+stubLocalStorage()
 
 beforeEach(() => {
+  stubLocalStorage()
   Object.keys(localStorageData).forEach((k) => delete localStorageData[k])
   vi.useFakeTimers()
 })
@@ -1759,5 +1768,172 @@ describe('what the subscriptions file is allowed to contain', () => {
 
     expect(subscriptions.value.map((s) => s.id)).toEqual(['paint', 'ok'])
     expect(subscriptions.value.map((s) => s.color)).toEqual(['#e67e22', '#112233'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #204: the two URLs the store builds, and what it does with a read that
+// did not go well. Both ends of the same trip: where the request goes, and
+// which answers are allowed to become the user's subscription list.
+// ---------------------------------------------------------------------------
+
+describe('the requests the subscription store sends, and the answers it trusts', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const cached = [
+    {
+      id: 'cached',
+      url: 'https://cached.example/f.ics',
+      name: 'Cached',
+      color: '#f00',
+      enabled: true
+    }
+  ]
+
+  // Each test gets its own user id. The composable is created once per test and
+  // the one before it is never torn down - its watcher and its in-flight feed
+  // fetches outlive the test - so two tests sharing a user id share a cache key
+  // and tread on each other.
+  const cache = (uid: string) =>
+    (localStorageData[`calendar_subscriptions_${uid}`] = JSON.stringify(cached))
+
+  type Reply = { status?: number; body?: unknown; etag?: string | null; throws?: boolean }
+  type Call = { method: string; url: string; ifMatch?: string; auth?: string }
+
+  /**
+   * Answers each request by what it is for: `main` is subscriptions.json under
+   * the current app id, `legacy` the copy a pre-rename build left in
+   * `.agenda/`, `put` any write. Returns the calls as they were made.
+   */
+  function stubServer(replies: { main?: Reply; legacy?: Reply; put?: Reply }) {
+    const calls: Call[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        const headers = (init.headers ?? {}) as Record<string, string>
+        calls.push({
+          method,
+          url: String(url),
+          ifMatch: headers['If-Match'],
+          auth: headers.Authorization
+        })
+        const which =
+          method !== 'GET'
+            ? replies.put
+            : String(url).includes('.agenda/')
+              ? replies.legacy
+              : replies.main
+        const reply: Reply = which ?? { status: 404 }
+        if (reply.throws) throw new TypeError('Failed to fetch')
+        const status = reply.status ?? 200
+        return {
+          ok: status >= 200 && status < 300,
+          status,
+          json: async () => {
+            if (reply.body === undefined) throw new SyntaxError('Unexpected token < in JSON')
+            return reply.body
+          },
+          headers: { get: () => reply.etag ?? null }
+        } as unknown as Response
+      })
+    )
+    return calls
+  }
+
+  /** The subscriptions.json requests out of a recorded run, in order. */
+  const fileCalls = (calls: Call[]) => calls.filter((c) => !c.url.includes('ics-proxy'))
+
+  it('escapes the user id it puts in the WebDAV path', async () => {
+    // A user id is not a path segment: OpenCloud ids can carry spaces, and a
+    // slash in one would end the segment and send the request to a different
+    // file in a different directory.
+    const calls = stubServer({ main: { body: [] } })
+    makeSubs('ana lópez/x', 'tok')
+    await flush()
+
+    expect(calls[0].url).toBe(
+      '/remote.php/dav/files/ana%20l%C3%B3pez%2Fx/.calendar/subscriptions.json'
+    )
+  })
+
+  it('escapes the feed URL it hands to the ICS proxy', async () => {
+    // The feed URL is one path segment of the proxy's URL, not a URL joined to
+    // it. Unescaped, its query string becomes the proxy's own query and its
+    // fragment never leaves the browser, so a feed whose address carries a
+    // token - the usual shape of a private calendar export - stops resolving.
+    const calls = stubServer({ main: { body: [] } })
+    const { addSubscription } = makeSubs('uproxy', 'tok')
+    await flush()
+    addSubscription('https://a.example/f.ics?token=s3cret#frag', 'A', '#f00')
+    await flush()
+
+    expect(calls.find((c) => c.url.includes('ics-proxy'))?.url).toBe(
+      '/ics-proxy/https%3A%2F%2Fa.example%2Ff.ics%3Ftoken%3Ds3cret%23frag'
+    )
+  })
+
+  it('does not read the body of a response that failed', async () => {
+    // A 500 can carry a perfectly parseable body - an error document, or a
+    // proxy's own JSON. Read as the subscription list it replaces the user's
+    // feeds with whatever the error happened to say.
+    cache('u500')
+    stubServer({
+      main: { status: 500, body: [{ id: 'ghost', url: 'https://g.example/f.ics', name: 'Ghost' }] }
+    })
+
+    const { subscriptions } = makeSubs('u500', 'tok')
+    await flush()
+
+    expect(subscriptions.value.map((s) => s.id)).toEqual(['cached'])
+  })
+
+  it('keeps the cached feeds when the server cannot be reached at all', async () => {
+    // "Could not read" and "there is nothing there" are different answers, and
+    // only the second one may empty the sidebar. Treating a dead network as an
+    // empty list also makes the next write push that emptiness to the server.
+    cache('unet')
+    stubServer({ main: { throws: true } })
+
+    const { subscriptions } = makeSubs('unet', 'tok')
+    await flush()
+
+    expect(subscriptions.value.map((s) => s.id)).toEqual(['cached'])
+  })
+
+  it('does not copy the old file onto the new one when reading it failed', async () => {
+    // The legacy read is the one place in here that writes what it just read,
+    // so an unchecked response is worse than junk on screen: the body of a 500
+    // ends up stored as the user's subscriptions under the current app id.
+    cache('ulegacy')
+    const calls = stubServer({
+      main: { status: 404 },
+      legacy: {
+        status: 500,
+        body: [{ id: 'ghost', url: 'https://g.example/f.ics', name: 'Ghost' }]
+      }
+    })
+
+    const { subscriptions } = makeSubs('ulegacy', 'tok')
+    await flush()
+
+    expect(fileCalls(calls).map((c) => c.method)).toEqual(['GET', 'GET'])
+    expect(subscriptions.value.map((s) => s.id)).toEqual(['cached'])
+  })
+
+  it('asks for nothing until it knows whose subscriptions to ask for', async () => {
+    // The composable is created while the user store is still empty. Loading
+    // then would request `/remote.php/dav/files//.calendar/subscriptions.json`
+    // and cache the answer under the empty user. Two guards stand in the way -
+    // the watcher's and load()'s - and either one alone is enough, so this
+    // asserts the behaviour rather than one of them.
+    const calls = stubServer({ main: { body: [] } })
+    const { userId } = makeSubs('', 'tok')
+    await flush()
+    expect(calls).toHaveLength(0)
+
+    userId.value = 'ulate'
+    await flush()
+    expect(calls.length).toBeGreaterThan(0)
   })
 })

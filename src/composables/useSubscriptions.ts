@@ -219,6 +219,12 @@ async function adoptLegacyFile(userId: string, accessToken: string): Promise<Ser
   // A failed copy still returns the subscriptions, so the user sees their feeds
   // rather than an empty sidebar; etag null keeps the next write unconditional,
   // since an ETag from the old file says nothing about the new one.
+  //
+  // `write.ok ?` is the second half of the redundant pair saveToServer
+  // describes: it already returns etag null on anything but a success, so
+  // dropping this arm is an equivalent mutant (measured for #204). Kept for the
+  // same reason as the other half - a precondition for a write that never
+  // happened is only safe for as long as nobody reads it.
   return { subs, etag: write.ok ? write.etag : null }
 }
 
@@ -417,6 +423,12 @@ export function useSubscriptions(
   async function load() {
     const uid = userId()
     const token = accessToken()
+    // Redundant with the watcher, which is load()'s only caller and returns on
+    // an empty uid before reaching this. Measured for #204: either guard alone
+    // can go without changing anything, both cannot - without them the store
+    // requests `/remote.php/dav/files//.calendar/subscriptions.json` and caches
+    // the answer under the empty user. Kept as the half that is local to the
+    // function that would do the damage.
     if (!uid) return
 
     const mySession = session
