@@ -48,6 +48,9 @@ export function ensureVTimeZone(comp: ICAL.Component, zone: string): void {
     .some((tz) => tz.getFirstPropertyValue('tzid') === zone)
   if (defined) return
   const lines = buildVTimeZone(zone)
+  // A measured equivalent (#211): parsing an empty VCALENDAR neither throws nor
+  // yields a subcomponent, so without this the loop below simply adds nothing.
+  // Kept as the cheaper way to say that an unknown zone is not an error.
   if (lines.length === 0) return
   const wrapper = ICAL.parse(['BEGIN:VCALENDAR', ...lines, 'END:VCALENDAR'].join('\r\n'))
   for (const tz of new ICAL.Component(wrapper).getAllSubcomponents('vtimezone')) {
