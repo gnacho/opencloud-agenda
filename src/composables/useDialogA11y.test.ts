@@ -12,8 +12,10 @@ let app: App | null = null
 let host: HTMLElement | null = null
 const onClose = vi.fn()
 
-function mountDialog(options: { buttons?: number; withAutofocus?: boolean; empty?: boolean } = {}) {
-  const { buttons = 3, withAutofocus = false, empty = false } = options
+function mountDialog(
+  options: { buttons?: number; withAutofocus?: boolean; empty?: boolean; rootless?: boolean } = {}
+) {
+  const { buttons = 3, withAutofocus = false, empty = false, rootless = false } = options
   host = document.createElement('div')
   document.body.appendChild(host)
 
@@ -21,6 +23,9 @@ function mountDialog(options: { buttons?: number; withAutofocus?: boolean; empty
     setup() {
       const dialogEl = ref<HTMLElement | null>(null)
       useDialogA11y(dialogEl, () => onClose())
+      // What a `v-if="open"` leaves behind: the composable is live and the ref
+      // it was given is never filled.
+      if (rootless) return () => h('p', 'the dialog is closed')
       return () =>
         h('div', { ref: dialogEl, role: 'dialog', 'aria-modal': 'true' }, [
           ...(empty
@@ -42,6 +47,23 @@ function mountDialog(options: { buttons?: number; withAutofocus?: boolean; empty
   app = createApp(Dialog)
   app.mount(host)
   return host
+}
+
+/**
+ * Give an element the `offsetParent` a browser would give something it is not
+ * displaying.
+ *
+ * Measured for #274: happy-dom does not implement the property at all - every
+ * element answers `undefined`, in or out of the document, inside a
+ * `display:none` parent or not - and `undefined !== null` is true, so the
+ * filter in `focusableIn` passes everything here. Nor is a computed style any
+ * better: a button inside a hidden div still reports `display: inline-block`.
+ * What a test can hold the code to is `offsetParent` itself, whose contract is
+ * defined per element, which is exactly what is defined here.
+ */
+function hide(el: HTMLElement) {
+  el.style.display = 'none'
+  Object.defineProperty(el, 'offsetParent', { get: () => null, configurable: true })
 }
 
 function pressTab(shiftKey = false) {
@@ -146,6 +168,83 @@ describe('useDialogA11y', () => {
     app?.unmount()
     app = null
     expect(document.activeElement?.id).toBe('opener')
+  })
+
+  it('keeps Tab inside a dialog that has nothing to focus', () => {
+    // Issue #274: nothing to move to, and Tab must still not leave. A dialog
+    // that is only text while it loads is a real state, and the key that would
+    // walk out of it is the one being held.
+    const el = mountDialog({ empty: true })
+    const dialog = el.querySelector('[role="dialog"]') as HTMLElement
+    expect(document.activeElement).toBe(dialog)
+
+    const e = pressTab()
+
+    expect(e.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(dialog)
+  })
+
+  it('leaves a control the browser is not displaying out of the cycle', () => {
+    // Issue #274: `el.offsetParent !== null`, the arm that keeps a dialog's
+    // hidden branches - a confirmation step, a collapsed section - out of the
+    // tab order. The last control is the hidden one, so that Tab from the last
+    // *visible* one is the thing being asked: with the filter it wraps round,
+    // without it the key walks out of the dialog into the page behind.
+    const el = mountDialog({ buttons: 3 })
+    hide(el.querySelector('#b2') as HTMLElement)
+    const b1 = el.querySelector('#b1') as HTMLElement
+    b1.focus()
+
+    const e = pressTab()
+
+    expect(e.defaultPrevented).toBe(true)
+    expect(document.activeElement?.id).toBe('b0')
+  })
+
+  it('still counts the control holding focus after it is hidden', () => {
+    // Issue #274: the `|| el === document.activeElement` arm, which had never
+    // run. A section can be collapsed while the focus is still inside it, and
+    // dropping that element from the list breaks the trap at the worst moment:
+    // the focused control is then in no list, matches neither end, and Tab
+    // leaves the dialog.
+    const el = mountDialog({ buttons: 2 })
+    const b1 = el.querySelector('#b1') as HTMLElement
+    b1.focus()
+    hide(b1)
+
+    const e = pressTab()
+
+    expect(e.defaultPrevented).toBe(true)
+    expect(document.activeElement?.id).toBe('b0')
+  })
+
+  it('does nothing at all when there is no dialog element to guard', () => {
+    // Issue #274: `dialogRef` is filled by the template, so a dialog whose root
+    // sits behind a v-if has a null ref - on mount, and for every keydown that
+    // arrives while it is closed, since the listener is on `document` and lives
+    // until unmount. Both guards are for that, and a keystroke aimed at the page
+    // behind must not be answered, or thrown on.
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    outside.focus()
+
+    mountDialog({ rootless: true })
+
+    // Focus was not taken from the page: there was nothing to give it to.
+    expect(document.activeElement).toBe(outside)
+
+    const esc = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true
+    })
+    expect(() => document.dispatchEvent(esc)).not.toThrow()
+    const tab = pressTab()
+
+    expect(onClose).not.toHaveBeenCalled()
+    expect(esc.defaultPrevented).toBe(false)
+    expect(tab.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(outside)
   })
 
   it('stops listening once unmounted', () => {
