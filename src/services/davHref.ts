@@ -4,7 +4,15 @@
 
 // URL of a new event resource inside a calendar collection. The name is
 // percent-encoded so it always stays a single path segment of the collection.
-/** The collection a resource belongs to: its href without the last segment. */
+/**
+ * The collection a resource belongs to: its href without the last segment.
+ *
+ * The trailing slash it keeps is a measured equivalent (#211): the only caller
+ * hands the result to newEventHref, which strips a trailing slash itself, so
+ * dropping it here changes no URL this app ever builds. Kept because the name
+ * says collection, and a collection href ends in a slash - which is also what
+ * canonicalCalendarHref relies on when it matches an event to its calendar.
+ */
 export function collectionOf(href: string): string {
   return href.replace(/[^/]*$/, '')
 }

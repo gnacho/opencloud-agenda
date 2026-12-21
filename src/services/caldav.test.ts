@@ -463,6 +463,14 @@ describe('resolveHref', () => {
     '/caldav/u1/personal/x%2F..%2Fy.ics',
     '/remote.php/dav/files/u1/x.ics'
   ])('rejects %s', (href) => expect(resolveHref(href, scope, scope)).toBeNull())
+
+  it('drops the fragment', () => {
+    // An href is not only a request target: findCalendarByHref matches an event
+    // to its calendar by prefix. A collection href kept with a fragment matches
+    // no event at all, so every event in that calendar loses its calendar -
+    // its colour, its name, and the right to be edited.
+    expect(resolveHref(`${scope}a.ics#frag`, scope, scope)).toBe(`${scope}a.ics`)
+  })
 })
 
 describe('every request the client makes', () => {
@@ -791,6 +799,21 @@ describe('paddedRange', () => {
     const { from, to } = paddedRange(new Date(Date.UTC(2026, 0, 1)), new Date(Date.UTC(2026, 1, 1)))
     expect(from.toISOString()).toBe('2025-12-01T00:00:00.000Z')
     expect(to.toISOString()).toBe('2026-03-01T00:00:00.000Z')
+  })
+
+  it('pads around the UTC month, which for a local midnight is the month before', () => {
+    // FullCalendar hands over local midnights, and east of UTC a local midnight
+    // is the previous day in UTC - so a view that starts on the 1st is padded
+    // from one month further back than the doc above says. Harmless, and on
+    // purpose: the window is only ever a superset to ask the server for, the
+    // focus carries the range actually asked for, and the alternative - local
+    // getters feeding Date.UTC - would mix the two calendars in one expression.
+    // Measured here with the view of June 2026, a month that starts on a Monday
+    // and so begins exactly on the 1st.
+    const { from, to } = paddedRange(new Date(2026, 5, 1), new Date(2026, 6, 13))
+
+    expect(from.toISOString()).toBe('2026-04-01T00:00:00.000Z')
+    expect(to.toISOString()).toBe('2026-08-01T00:00:00.000Z')
   })
 
   it('carries the range it was asked for as the focus', () => {
