@@ -58,6 +58,11 @@ export function splitCalendarObjects(ics: string): SplitResult {
   try {
     root = new ICAL.Component(ICAL.parse(ics))
   } catch (e) {
+    // The `String(e)` arm is unreachable, measured for #272: everything ical.js
+    // throws derives from Error - its parser raises ParserError, and the only
+    // other classes it ever constructs for a throw are Error, TypeError and
+    // InvalidRecurrenceRuleError. Kept because the alternative is a message
+    // reading "[object Object]" to whoever ships the next version of it.
     throw new Error(`Not a valid iCalendar file: ${e instanceof Error ? e.message : String(e)}`)
   }
   if (root.name !== 'vcalendar') throw new Error('Not a valid iCalendar file: no VCALENDAR found')
@@ -68,8 +73,9 @@ export function splitCalendarObjects(ics: string): SplitResult {
     // A VTIMEZONE with no TZID is legal input, and indexing it under an empty
     // key would change nothing: `tzidsUsedBy` only ever returns truthy ids, so
     // the empty key is never looked up and the component is dropped either way.
-    // Measured as an equivalent in #163; the check stays because a zone that
-    // cannot be named cannot be asked for.
+    // Measured as an equivalent in #163 and again in #272 - the branch is now
+    // taken by a test, and removing the check still fails nothing. The check
+    // stays because a zone that cannot be named cannot be asked for.
     if (typeof tzid === 'string' && tzid) timezones.set(tzid, vtz)
   }
 
@@ -146,6 +152,15 @@ export function joinCalendarObjects(icsList: string[]): string {
     for (const sub of comp.getAllSubcomponents()) {
       if (sub.name === 'vtimezone') {
         const tzid = sub.getFirstPropertyValue('tzid')
+        // A zone with no TZID cannot be compared to another: two of them may
+        // describe different offsets, so each is copied through rather than
+        // merged, and an export that loses a block is worse than one that
+        // repeats it. The empty key and the two guards reading it are one
+        // decision, not three - measured for #272, each guard alone survives
+        // being removed and the two together do not, because `''` is falsy on
+        // the way in and on the way out alike. What a test can break is the
+        // fallback itself: naming anonymous zones anything constant merges
+        // them, and that is the mutant this is pinned by.
         const key = typeof tzid === 'string' ? tzid : ''
         if (key && seenTzids.has(key)) continue
         if (key) seenTzids.add(key)
