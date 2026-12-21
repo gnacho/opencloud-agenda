@@ -292,6 +292,57 @@ describe('a series that cannot reach the window', () => {
 // used to be spent from the oldest end of that: a series of more than about four
 // events a day filled all 500 inside the padding and put none at all on the days
 // being looked at (#122). Naming the focus is what lets the padding be given up.
+describe('the interval of a rule, which decides whether it is walked', () => {
+  // Issue #268: the shortcut counts how many steps a series needs to reach the
+  // window - `gap / (seconds * interval)` - and had only ever been measured
+  // with an interval of 1. Dividing by the wrong figure either walks a series
+  // that did not need it or, worse, declares one unreachable when it has
+  // occurrences the user is looking at.
+  const view = {
+    from: new Date(Date.now() - 15 * 86_400_000),
+    to: new Date(Date.now() + 15 * 86_400_000)
+  }
+
+  it('reaches a series only an interval makes reachable', () => {
+    // Every four hours since 3000 days ago: 72,000 hours of gap, which is
+    // 18,000 steps at this interval and above the 50,000 cap without it. The
+    // figures are chosen so the two answers fall on opposite sides of the cap:
+    // counted properly the series is walked and drawn, counted as if the
+    // interval were 1 it is skipped and reported as truncated.
+    const budget = newExpansionBudget()
+    const events = parseEvents(
+      calendar(vevent('every4h', stamp(daysAgo(3000)), 'RRULE:FREQ=HOURLY;INTERVAL=4\r\n')),
+      href,
+      undefined,
+      budget,
+      view
+    )
+
+    expect(events.length).toBeGreaterThan(0)
+    expect(budget.truncated).toBe(false)
+    // Four hours apart, as asked, rather than every hour.
+    const when = events.map((e) => e.start.getTime()).sort((a, b) => a - b)
+    expect(when[1] - when[0]).toBe(4 * 3_600_000)
+  })
+
+  it('still skips the same series when the interval does not save it', () => {
+    // The control on the other side of the cap: hourly from the same start is
+    // 72,000 steps however it is counted, so it is skipped and said to be.
+    const budget = newExpansionBudget()
+    const events = parseEvents(
+      calendar(vevent('hourly', stamp(daysAgo(3000)), 'RRULE:FREQ=HOURLY\r\n')),
+      href,
+      undefined,
+      budget,
+      view
+    )
+
+    expect(events).toEqual([])
+    expect(budget.truncated).toBe(true)
+    expect(budget.steps).toBe(newExpansionBudget().steps)
+  })
+})
+
 describe('which part of the window the cap is spent on', () => {
   // The grid a December month view reports, and the range actually fetched for
   // it: a month either side.
@@ -637,6 +688,48 @@ describe('saying that something was dropped', () => {
     expect(budget.truncated).toBe(true)
   })
 
+  it('reports the cap running out on a hand-listed date', () => {
+    // Issue #268: the listed dates are emitted before the walk is considered,
+    // and the arm that gives up on one had never run. A date typed into the
+    // file is the kind a user remembers putting there, so the notice is the
+    // only sign that it is missing.
+    //
+    // Five measurements shaped this fixture, each of them killing a version of
+    // the test that passed against a mutant silencing the arm:
+    //
+    // - the budget has to run out *inside* the event, since an empty one on
+    //   arrival breaks the loop over the VEVENTs before this is read;
+    // - the DTSTART has to be outside the window, or the occurrence seeded from
+    //   it takes the last result before any listed date is reached;
+    // - and the dates have to be periods. Plain RDATEs are merged into ical.js's
+    //   iterator, so the one this arm could not emit is found again by the walk,
+    //   which reports the same truncation from its own arm - instrumented with
+    //   both present, L262 and L309 each fired once. VALUE=PERIOD dates are not
+    //   in the iterator, which leaves this arm as the only thing that can speak.
+    //
+    // Reaching it at all is therefore narrow, and the reason to keep the arm is
+    // that narrowness: it is the only report for a shape of date that nothing
+    // else walks.
+    const budget = { steps: 100_000, results: 1, truncated: false }
+    const events = parseEvents(
+      calendar(
+        vevent(
+          'listed',
+          stamp(at(60)),
+          `RDATE;VALUE=PERIOD:${stamp(at(3))}/PT1H\r\nRDATE;VALUE=PERIOD:${stamp(at(1))}/PT1H\r\n`
+        )
+      ),
+      href,
+      undefined,
+      budget,
+      view
+    )
+
+    expect(events).toHaveLength(1)
+    expect(budget.results).toBe(0)
+    expect(budget.truncated).toBe(true)
+  })
+
   it('reports events it never even read', () => {
     // The result budget runs out mid-file and the remaining VEVENTs are not
     // looked at: the loudest case of all, since whole events are missing.
@@ -651,6 +744,39 @@ describe('saying that something was dropped', () => {
 
     expect(events).toHaveLength(1)
     expect(budget.truncated).toBe(true)
+  })
+})
+
+describe('an occurrence with nothing written in its SUMMARY', () => {
+  // Issue #268: `item.summary || '(no title)'`. Feeds do carry events with no
+  // summary, and a recurring one draws a row per occurrence - all of them blank
+  // and unclickable-looking without the fallback.
+  const view = {
+    from: new Date(Date.now() - 15 * 86_400_000),
+    to: new Date(Date.now() + 15 * 86_400_000)
+  }
+
+  function titles(extra: string) {
+    const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:n\r\nDTSTART:${stamp(
+      daysAgo(3)
+    )}\r\nDTEND:${stamp(daysAgo(3))}\r\n${extra}END:VEVENT\r\nEND:VCALENDAR\r\n`
+    return [
+      ...new Set(parseEvents(ics, href, undefined, newExpansionBudget(), view).map((e) => e.title))
+    ]
+  }
+
+  it('calls every occurrence of a series with no SUMMARY untitled', () => {
+    expect(titles('RRULE:FREQ=DAILY\r\n')).toEqual(['(no title)'])
+  })
+
+  it('does the same for a SUMMARY that is present but empty', () => {
+    // Not the same input: the property exists and its value is the empty
+    // string, which is what `||` catches and `??` would not.
+    expect(titles('SUMMARY:\r\nRRULE:FREQ=DAILY\r\n')).toEqual(['(no title)'])
+  })
+
+  it('leaves a series that does have one alone', () => {
+    expect(titles('SUMMARY:Revision\r\nRRULE:FREQ=DAILY\r\n')).toEqual(['Revision'])
   })
 })
 
