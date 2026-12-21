@@ -171,3 +171,20 @@ describe('while the answer is being applied', () => {
     expect((w.find('button.primary').element as HTMLButtonElement).disabled).toBe(false)
   })
 })
+
+describe('backing out of the question', () => {
+  it('cancels on Escape, rather than confirming anything', async () => {
+    // Issue #244: the callback this dialog hands useDialogA11y was executed by
+    // nothing, and here the two events are not interchangeable. This question
+    // decides between one occurrence and a whole series, so an Escape that
+    // confirmed instead of cancelling would answer it with whatever the radio
+    // happens to be on.
+    const w = ask()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await w.vm.$nextTick()
+
+    expect(w.emitted('cancel')!.length).toBe(1)
+    expect(w.emitted('confirm')).toBeFalsy()
+  })
+})
