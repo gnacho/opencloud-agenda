@@ -34,6 +34,32 @@ describe('adding a feed', () => {
     expect(w.emitted('close')!.length).toBe(1)
   })
 
+  it('reports the colour the user picked, not the one it opened on', async () => {
+    // Issue #244: the colour input was operated by no test, and the assertion
+    // above accepts the default it opens on - so a picker whose value never
+    // reaches the emit passed. Colour is how a subscribed calendar is told
+    // apart from the others in the grid, which is most of what this dialog is
+    // for after the URL.
+    const w = dialog()
+    await fill(w, 'Name', 'Team')
+    await fill(w, 'iCal URL', 'https://example.org/team.ics')
+
+    await w.find('input[type=color]').setValue('#1a73e8')
+    await add(w).trigger('click')
+
+    expect(w.emitted('add')![0]).toEqual(['https://example.org/team.ics', 'Team', '#1a73e8'])
+  })
+
+  it('closes on Escape', async () => {
+    // Issue #244: the callback handed to useDialogA11y, executed by nothing.
+    const w = dialog()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await w.vm.$nextTick()
+
+    expect(w.emitted('close')!.length).toBe(1)
+  })
+
   it('normalises the url before handing it over', async () => {
     const w = dialog()
     await fill(w, 'Name', 'Team')

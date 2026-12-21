@@ -164,6 +164,19 @@ describe('priority, which is nine values shown as three', () => {
 })
 
 describe('editing an existing task', () => {
+  it('sends the description the user typed', async () => {
+    // Issue #244: the only multi-line field in this dialog and nothing had ever
+    // typed into it. The test below proves a stored description survives a save
+    // that did not touch it, which is the opposite direction and passes even if
+    // what the user writes never leaves the form.
+    const w = dialog()
+    await fill(w, 'Title', 'Pay rent')
+    await w.find('textarea').setValue('Bring the receipt')
+    await save(w)
+
+    expect(payload(w, 'save').description).toBe('Bring the receipt')
+  })
+
   it('keeps a description it was not asked to change', async () => {
     // Not inert on the way out: `handleSave` sends `description: form.description
     // || undefined` and taskIcs calls `removeProperty('description')` for that,

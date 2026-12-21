@@ -239,6 +239,20 @@ describe('closing', () => {
     expect(w.emitted('close')!.length).toBe(2)
   })
 
+  it('closes on Escape', async () => {
+    // Issue #244: the callback this dialog hands useDialogA11y was executed by
+    // nothing. The composable's own tests cover the key; what they cannot see
+    // is which event the dialog emits when it fires - wired to nothing, Escape
+    // leaves the dialog on screen, and wired to the wrong one it closes
+    // without telling the view.
+    const w = dialog()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await w.vm.$nextTick()
+
+    expect(w.emitted('close')!.length).toBe(1)
+  })
+
   it('names itself for a screen reader after what it is doing', () => {
     expect(dialog().find('.cal-dialog').attributes('aria-label')).toBe('New Calendar')
     expect(dialog({ calendar: aCalendar() }).find('.cal-dialog').attributes('aria-label')).toBe(
