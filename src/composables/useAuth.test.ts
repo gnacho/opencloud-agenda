@@ -297,6 +297,41 @@ describe('revoking the app token', () => {
     expect(sessionStorage.getItem(KEY)).toBeNull()
   })
 
+  it('survives a revocation the server refuses', async () => {
+    // Issue #250: the `.catch` on that fetch was executed by no test. The DELETE
+    // is sent with `keepalive` while the page is already navigating to the
+    // identity provider's logout endpoint, so there is nothing left to handle a
+    // rejection - offline, a 401, the server gone - and an unhandled rejection
+    // is what the user would get instead of a logout.
+    sessionStorage.setItem(KEY, JSON.stringify({ token: 'doomed', expiresAt: Date.now() + 60_000 }))
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') throw new TypeError('Failed to fetch')
+      return new Response(null, { status: 204 })
+    })
+
+    useAuth().clearAppToken()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    // The local entry goes regardless, which is the half the user depends on:
+    // the token expires on its own server-side anyway.
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+
+    // The `.catch` itself is a deliberate survivor, measured rather than
+    // assumed: this test executes it, but removing it changes nothing any
+    // assertion here can see. Under this runner an unhandled rejection out of a
+    // fire-and-forget call is not surfaced at all - instrumented with the
+    // rejection in flight, with and without the `.catch`:
+    //
+    //     with     node=0 window=0
+    //     without  node=0 window=0
+    //
+    // where `node` counts `process.on('unhandledRejection')` and `window` the
+    // `unhandledrejection` events, both with a macrotask to drain the queue. It
+    // stays in the code because a real browser does surface it, in a page that
+    // is already navigating to the logout endpoint with nothing left to handle
+    // it.
+  })
+
   it('drops the local entry even when there is no bearer to revoke with', async () => {
     // A DELETE with no Authorization is a 401, so it is not attempted - but the
     // cached credential has to go regardless (#172).
