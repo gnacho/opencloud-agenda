@@ -690,6 +690,11 @@ function handleSave() {
     return
   }
   const updated = buildUpdatedEvent(dates.start, dates.end)
+  // The null arm cannot be reached from here, measured (#236): buildUpdatedEvent
+  // returns null only for a calendar change on a series, and a series never gets
+  // this far - isSeriesEvent sends it to the scope question above. Instrumented
+  // across the whole suite: 0 hits in 1,417 tests. Kept because the function is
+  // typed `| null` and saveWithScope, which can reach it, needs the same check.
   if (updated) emit('update', updated)
 }
 
@@ -705,6 +710,11 @@ function saveWithScope(scope: 'this' | 'following' | 'all') {
   else if (scope === 'all') emit('update', updated)
 }
 
+// The three guards below are unreachable and measured as such (#236, 0 hits in
+// 1,417 tests): every button that calls them lives behind v-if="!isNew", and
+// isNew is `!props.event`. They stay because the prop is optional, so each emit
+// needs a non-null event to hand over - the same shape as handleDeleteCalendar
+// in the sidebar (#186).
 function handleDelete() {
   if (props.event) emit('delete', props.event)
 }
