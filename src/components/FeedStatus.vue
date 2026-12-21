@@ -46,6 +46,17 @@ const { t } = useI18n()
 
 // Both the tooltip and the accessible name, since a pointer user hovers the
 // marker and a screen reader user cannot.
+//
+// The `?? ''` is unreachable today and measured as such (#280): the only thing
+// that reads `description` is the span above, behind `v-else-if="error"`, and a
+// computed is lazy, so it is never evaluated with the prop absent. Removing it
+// compiles and breaks no test - the type does not require it either, since t()
+// takes unknown values.
+//
+// It stays because what it prevents is literally the string "undefined" in an
+// accessible name, which is the kind of thing a screen reader reads out loud
+// and nobody sees in review. The day this component grows a second consumer of
+// `description`, that is what the alternative looks like.
 const description = computed(() =>
   t('“%{name}” could not be refreshed: %{message}', {
     name: props.name,

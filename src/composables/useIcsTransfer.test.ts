@@ -293,6 +293,19 @@ describe('exporting', () => {
     click.mockRestore()
   })
 
+  it('says something when the export throws a value that is not an Error', async () => {
+    // Issue #280: the import side had this covered and the export side did not,
+    // so `String(err)` here had never run. The message slot is the only report
+    // there is - it stays on screen until the next action - so a bare string
+    // thrown by an interceptor or a proxy shim has to reach it rather than
+    // leaving the panel claiming "Exporting…" for ever.
+    const t = transfer({ exportThrows: 'the proxy refused it' })
+    await t.handleExport()
+
+    expect(t.transferMessage.value).toBe('the proxy refused it')
+    expect(t.transferBusy.value).toBe(false)
+  })
+
   it('counts what it actually exported, not what was on screen', async () => {
     const t = transfer()
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})

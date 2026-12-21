@@ -121,6 +121,19 @@ function transitionInMonth(
   let hi = nextMonthStart
   while (hi - lo > MINUTE_MS) {
     const mid = Math.floor((lo + (hi - lo) / 2) / MINUTE_MS) * MINUTE_MS
+    // Unreachable from the only caller, measured (#280): a probe over twelve
+    // zones and the years 1970-2040 logged 18,025 iterations of this loop, zero
+    // of them taking the break, every `lo` and `hi` minute-aligned and the
+    // smallest `hi - lo` exactly 120,000 ms. That follows from the arithmetic -
+    // `zoneTransitions` starts at `Date.UTC(year, 0, 1)` and steps whole
+    // months, so both ends stay minute-aligned, the loop condition demands more
+    // than one minute between them and therefore at least two, which puts `mid`
+    // a minute above `lo` at the least.
+    //
+    // It stays because without it an unaligned caller does not get a wrong
+    // answer, it gets no answer: `mid === lo` assigns `lo = mid` for ever and
+    // the tab stops. That is the failure #109 exists to prevent, and a break is
+    // a cheap way not to reintroduce it one refactor from now.
     if (mid <= lo) break
     if (zoneOffsetMs(zone, mid) === fromOffsetMs) lo = mid
     else hi = mid

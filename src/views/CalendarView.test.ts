@@ -1238,6 +1238,29 @@ describe('renaming a calendar', () => {
     expect(calls.renameCalendar).toHaveBeenCalledWith(PERSONAL, 'Renamed')
   })
 
+  it('stays in the rename field when it is clicked', async () => {
+    // Issue #280: the last function in the app no test executed - the handler
+    // `@click.stop` generates on the rename input. It cannot fail today and
+    // that was measured in #223: no ancestor of the field has a click handler,
+    // so stopping changes nothing observable. It is written down because the
+    // obvious next request is selecting a calendar by clicking anywhere in its
+    // row, and on that day putting the caret in the middle of a name would also
+    // switch calendars and reload the grid.
+    const wrapper = mountView()
+    activeCalendarHref.value = WORK
+    await nextTick()
+    await nameOf(wrapper).trigger('dblclick')
+    await nextTick()
+
+    await wrapper.find('.cal-rename-input').trigger('click')
+    await nextTick()
+
+    // Still renaming, and the click did not pick the calendar underneath.
+    expect(wrapper.find('.cal-rename-input').exists()).toBe(true)
+    expect(activeCalendarHref.value).toBe(WORK)
+    expect(calls.renameCalendar).not.toHaveBeenCalled()
+  })
+
   // Issue #82: the name was never selected, and every rename threw a
   // TypeError, because a template ref inside a v-for holds an array.
   it('comes up with the current name selected, so typing replaces it', async () => {

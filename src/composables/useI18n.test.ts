@@ -60,13 +60,49 @@ describe('language detection', () => {
     }
   })
 
-  it('formats English as en-US and falls back to it without a language', () => {
+  it('formats English as en-US', () => {
     for (const lang of ['en', 'en-GB']) {
       document.documentElement.lang = lang
       expect(localeTag()).toBe('en-US')
     }
+  })
+
+  it('falls back to en-US when nothing reports a language', () => {
+    // Issue #280: emptying documentElement.lang is not enough to reach the
+    // fallback and this test used to claim it was. Measured: with the attribute
+    // empty, `currentLanguage()` still answers "en-us" from navigator.language,
+    // so what ran was the `startsWith('en')` arm above and `if (!lang)` had
+    // never been taken at all.
+    //
+    // The branch is load-bearing rather than tidy. Every Intl formatter in the
+    // app is built from this tag, and the empty string is not a valid one:
+    // `new Intl.DateTimeFormat('')` throws `RangeError: Invalid language tag`.
+    // So the difference it makes is an English date versus a view that does not
+    // render.
     document.documentElement.lang = ''
-    expect(localeTag()).toBe('en-US')
+    const descriptor = Object.getOwnPropertyDescriptor(Navigator.prototype, 'language')!
+    const speaks = (language: string) =>
+      Object.defineProperty(Navigator.prototype, 'language', {
+        get: () => language,
+        configurable: true
+      })
+    try {
+      // The middle source first: with no attribute, the browser's own language
+      // is what the app follows. Nothing asserted that either - removing
+      // `navigator.language` from the chain broke no test, because every other
+      // test in this file sets the attribute.
+      speaks('de-DE')
+      expect(currentLanguage()).toBe('de-de')
+      expect(isGerman()).toBe(true)
+
+      speaks('')
+      expect(currentLanguage()).toBe('')
+      expect(localeTag()).toBe('en-US')
+      expect(() => new Intl.DateTimeFormat(localeTag())).not.toThrow()
+      expect(() => new Intl.DateTimeFormat(currentLanguage())).toThrow(RangeError)
+    } finally {
+      Object.defineProperty(Navigator.prototype, 'language', descriptor)
+    }
   })
 })
 

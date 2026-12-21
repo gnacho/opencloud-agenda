@@ -52,6 +52,17 @@ describe('FeedStatus', () => {
 
   // A feed being retried is described as loading: the warning returns on its
   // own if the retry fails, and two markers in one slot would just fight.
+  it('shows nothing for an error that is an empty string', () => {
+    // The adjacent case to the fallback measured in #280: `subscriptionErrors`
+    // is indexed by id, so a row can be handed '' as easily as undefined, and
+    // either way there is nothing to report. A `v-if="error !== undefined"`
+    // would have put an empty warning on a healthy feed.
+    const wrapper = mountWithGettext(FeedStatus, { name: 'Festivos', error: '' })
+
+    expect(wrapper.find('.sub-error').exists()).toBe(false)
+    expect(wrapper.text()).toBe('')
+  })
+
   it('prefers the spinner while a failed feed is being retried', () => {
     const wrapper = mountWithGettext(FeedStatus, {
       name: 'Holidays',
