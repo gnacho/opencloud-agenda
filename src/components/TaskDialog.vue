@@ -164,6 +164,11 @@ const dialogEl = ref<HTMLElement | null>(null)
 useDialogA11y(dialogEl, () => emit('close'))
 
 function handleDelete() {
+  // The false arm is unreachable: the button that calls this is `v-if="!isNew"`,
+  // and `isNew` is `!props.task`. Measured (#244) and kept because the type
+  // requires it - `emit('delete', props.task)` with the optional prop is
+  // `error TS2769: No overload matches this call`, since the event is declared
+  // as taking a CalendarTask and not an undefined.
   if (props.task) emit('delete', props.task)
 }
 </script>
