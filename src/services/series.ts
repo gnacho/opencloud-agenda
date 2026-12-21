@@ -422,7 +422,9 @@ export function splitSeriesIcs(
         : ICAL.Time.fromJSDate(cutoff, true)
     const newStart = shiftTime(slot, delta)
     setDateProperty(next, 'dtstart', newStart, tzid)
-    setDateProperty(next, 'dtend', shiftTime(newStart, duration))
+    // Both ends carry the zone, or the end is floating: a DTSTART pinned to a
+    // zone next to a floating DTEND is not a duration, it is two clocks (#216).
+    setDateProperty(next, 'dtend', shiftTime(newStart, duration), tzid)
   }
 
   const masterRule = master.getFirstProperty('rrule')?.getFirstValue() as ICAL.Recur | undefined

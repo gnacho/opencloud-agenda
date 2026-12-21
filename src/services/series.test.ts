@@ -342,6 +342,59 @@ describe('splitSeriesIcs', () => {
     expect(lines(created!, /^TZID:/)).toEqual(['TZID:Europe/Madrid', 'TZID:America/New_York'])
   })
 
+  it('pins both ends of the new series to the zone, not just its start', () => {
+    // Every fixture here is written in Europe/Madrid and the suite runs in
+    // Europe/Berlin, two zones that share an offset all year round, so a
+    // floating DTEND reads back exactly like a Madrid one and a missing TZID
+    // is invisible by construction (#216). New York is four hours off, which
+    // is what makes the hole visible: read back, the events of the new series
+    // ended four hours before they started.
+    const NY_TZ = [
+      'BEGIN:VTIMEZONE',
+      'TZID:America/New_York',
+      'BEGIN:STANDARD',
+      'DTSTART:19701101T020000',
+      'TZOFFSETFROM:-0400',
+      'TZOFFSETTO:-0500',
+      'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU',
+      'END:STANDARD',
+      'END:VTIMEZONE'
+    ]
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      ...NY_TZ,
+      'BEGIN:VEVENT',
+      'UID:ny',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;TZID=America/New_York:20260105T100000',
+      'DTEND;TZID=America/New_York:20260105T110000',
+      'RRULE:FREQ=WEEKLY;COUNT=6',
+      'SUMMARY:Reunion',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const { created } = splitSeriesIcs(
+      ics,
+      'ny',
+      new Date('2026-01-26T15:00:00Z'),
+      {
+        title: 'Desde aqui',
+        start: new Date('2026-01-26T15:00:00Z'),
+        end: new Date('2026-01-26T16:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
+
+    expect(lines(created!, /^DTEND/)).toEqual(['DTEND;TZID=America/New_York:20260126T110000'])
+    const [first] = parseEvents(created!, 'h')
+    expect(first.end.getTime() - first.start.getTime()).toBe(3_600_000)
+  })
+
   it('keeps the past in the original object and starts a new series at the edit', () => {
     const { truncated, created } = splitSeriesIcs(
       SERIES,
