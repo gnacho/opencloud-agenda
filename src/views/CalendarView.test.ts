@@ -1069,6 +1069,41 @@ describe('renaming a calendar', () => {
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'Personal'.length])
   })
 
+  it('starts a rename from the keyboard with F2', async () => {
+    // A double click is not something a keyboard can produce, so F2 is the only
+    // way in without a mouse - and it was the only way in that nothing checked
+    // (#223). The handler is on the button rather than the list, which is why
+    // the shortcut has to be asserted where the focus actually is.
+    const wrapper = mountView()
+    await nextTick()
+
+    await nameOf(wrapper).trigger('keydown', { key: 'F2' })
+    await nextTick()
+
+    const input = wrapper.find('.cal-rename-input')
+    expect(input.exists()).toBe(true)
+    expect((input.element as HTMLInputElement).value).toBe('Personal')
+  })
+
+  it('abandons a rename on Escape without writing anything', async () => {
+    // Escape is how every rename in every file manager is called off. Writing
+    // on the way out - the blur the disappearing field causes is the obvious way
+    // for that to happen - renames the calendar to whatever was half typed.
+    const wrapper = mountView()
+    await nextTick()
+    await nameOf(wrapper).trigger('dblclick')
+    await nextTick()
+    const input = wrapper.find('.cal-rename-input')
+    await input.setValue('Half typ')
+
+    await input.trigger('keydown.escape')
+    await nextTick()
+
+    expect(calls.renameCalendar).not.toHaveBeenCalled()
+    expect(wrapper.find('.cal-rename-input').exists()).toBe(false)
+    expect(wrapper.findAll('.cal-name').map((el: any) => el.text())).toContain('Personal')
+  })
+
   it('refuses to rename a calendar to nothing', async () => {
     const wrapper = mountView()
     await nextTick()
@@ -1115,6 +1150,101 @@ describe('renaming a calendar', () => {
 // --- what the sidebar shows and says ----------------------------------------
 // The view's tests all go through the FullCalendar seam, which is right for the
 // grid and reaches nothing around it (#186).
+
+// Everything the user presses outside the grid: measured as never executed by
+// any test (#223), because the suite drives the view through the FullCalendar
+// seam and that seam does not have a toolbar.
+
+describe('the controls around the grid', () => {
+  it('opens a blank dialog from the New button', async () => {
+    // The only way to create an event without dragging a slot first, which is
+    // the only way at all on a touch screen. Opened with the last event still
+    // set, Save would edit that event instead of creating anything.
+    const wrapper = mountView()
+    await nextTick()
+    fc().eventClick({
+      event: { extendedProps: { readonly: false, event: anEvent({ title: 'Retro' }) } }
+    } as any)
+    await nextTick()
+    wrapper.findComponent(EventDialog).vm.$emit('close')
+    await nextTick()
+
+    await wrapper.find('.btn-new-event').trigger('click')
+    await nextTick()
+
+    const dialog = wrapper.findComponent(EventDialog)
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.props('event')).toBeNull()
+  })
+
+  it('hides the calendar whose box was unticked, and no other', async () => {
+    // Two calendars, one list, one handler: the href comes from the row. Taken
+    // from anywhere else - the active calendar, the first of the list - the box
+    // the user ticked stays as it was and a different calendar disappears.
+    const wrapper = mountView()
+    await nextTick()
+
+    await wrapper.findAll('.calendar-list input[type="checkbox"]')[1].trigger('click')
+    await nextTick()
+
+    expect(calls.toggleCalendar).toHaveBeenCalledWith(WORK)
+    expect(calls.toggleCalendar).toHaveBeenCalledTimes(1)
+  })
+
+  it('makes the calendar that was clicked the one new events go to', async () => {
+    // The active calendar is the destination of everything created afterwards,
+    // and the sidebar is the only place to change it.
+    const wrapper = mountView()
+    await nextTick()
+
+    await wrapper.findAll('.cal-name')[1].trigger('click')
+    await nextTick()
+
+    expect(wrapper.findAll('.cal-name')[1].attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.cal-name')[0].attributes('aria-pressed')).toBe('false')
+  })
+
+  it('opens and closes the help', async () => {
+    const wrapper = mountView()
+    await nextTick()
+
+    await wrapper.find('.help-link').trigger('click')
+    await nextTick()
+    expect(wrapper.find('.help-view').exists()).toBe(true)
+
+    // Closed from the dialog's own button, which is what the handler is wired to.
+    await wrapper.find('.help-view .close-btn').trigger('click')
+    await nextTick()
+    expect(wrapper.find('.help-view').exists()).toBe(false)
+  })
+
+  it('lets a failure be dismissed', async () => {
+    // The notice sits above the grid and stays until it is dismissed, which is
+    // right for something the user has to read and wrong if the only way to get
+    // rid of it is a reload.
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      calls.updateEvent.mockRejectedValueOnce(new Error('403'))
+      const wrapper = mountView()
+      await nextTick()
+      fc().eventClick({
+        event: { extendedProps: { readonly: false, event: anEvent() } }
+      } as any)
+      await nextTick()
+      wrapper.findComponent(EventDialog).vm.$emit('update', anEvent())
+      await nextTick()
+      await nextTick()
+      expect(wrapper.find('.failure-notice').exists()).toBe(true)
+
+      await wrapper.find('.failure-dismiss').trigger('click')
+      await nextTick()
+
+      expect(wrapper.find('.failure-notice').exists()).toBe(false)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
 
 describe('the progress bar', () => {
   const bar = (wrapper: any) => wrapper.find('[role="progressbar"]')
