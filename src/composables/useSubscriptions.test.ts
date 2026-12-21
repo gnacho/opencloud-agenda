@@ -5,7 +5,12 @@ import { nextTick, ref } from 'vue'
 async function flush() {
   for (let i = 0; i < 10; i++) await Promise.resolve()
 }
-import { useSubscriptions, mergeSubscriptions, sanitizeSubscriptions } from './useSubscriptions'
+import {
+  useSubscriptions,
+  mergeSubscriptions,
+  sanitizeSubscriptions,
+  type IcsSubscription
+} from './useSubscriptions'
 import { parseEvents, type ExpansionBudget, type ExpansionWindow } from '@/services/caldav'
 
 // A vi.fn rather than a plain stub: most tests here only need it to stay out of
@@ -1935,5 +1940,356 @@ describe('the requests the subscription store sends, and the answers it trusts',
     userId.value = 'ulate'
     await flush()
     expect(calls.length).toBeGreaterThan(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #204: the writes, and the marker that outlives the tab.
+//
+// Every change replaces the whole file, so each write carries the ETag of the
+// copy it is based on and a marker in localStorage says "this tab holds a
+// change the server has not confirmed". The marker is set before the write and
+// cleared only by a success, which is what makes a closed tab, a failed write
+// and a second client resolvable rather than silently lost.
+// ---------------------------------------------------------------------------
+
+describe('the writes the subscription store sends, and what it remembers of them', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const marker = (uid: string) => localStorageData[`calendar_subscriptions_${uid}_unsynced`]
+
+  type Put = { status?: number; etag?: string | null; throws?: boolean }
+  type Call = { method: string; url: string; ifMatch?: string; body: string }
+
+  /**
+   * A server with a file in it. `gets` are the bodies to answer successive
+   * reads with, `puts` the answers to successive writes; the last entry of
+   * either is reused once the list runs out. Feed fetches are answered with an
+   * empty calendar so adding a subscription does not need its own stub.
+   */
+  function stubServer(opts: { gets?: { body: unknown; etag?: string }[]; puts?: Put[] }) {
+    const calls: Call[] = []
+    let read = 0
+    let written = 0
+    const at = <T>(list: T[] | undefined, i: number): T | undefined =>
+      list?.[Math.min(i, list.length - 1)]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        if (String(url).includes('ics-proxy')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+            headers: { get: () => 'text/calendar' }
+          } as unknown as Response
+        }
+        const headers = (init.headers ?? {}) as Record<string, string>
+        calls.push({
+          method,
+          url: String(url),
+          ifMatch: headers['If-Match'],
+          body: String(init.body ?? '')
+        })
+        if (method === 'GET') {
+          const reply = at(opts.gets, read++) ?? { body: [], etag: undefined }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => reply.body,
+            headers: { get: () => reply.etag ?? null }
+          } as unknown as Response
+        }
+        const reply = at(opts.puts, written++) ?? { status: 204 }
+        if (reply.throws) throw new TypeError('Failed to fetch')
+        const status = reply.status ?? 204
+        return {
+          ok: status >= 200 && status < 300,
+          status,
+          headers: { get: () => reply.etag ?? null }
+        } as unknown as Response
+      })
+    )
+    return { calls, writes: () => calls.filter((c) => c.method === 'PUT') }
+  }
+
+  it('bases each write on the ETag the previous one came back with', async () => {
+    // Without it the second write carries the ETag of the copy the first one
+    // replaced: the server refuses it with a 412 and the store goes through
+    // conflict resolution to produce the list it already had.
+    const { writes } = stubServer({
+      gets: [{ body: [], etag: '"srv-1"' }],
+      puts: [{ etag: '"srv-2"' }, { etag: '"srv-3"' }]
+    })
+    const { addSubscription } = makeSubs('uetag', 'tok')
+    await flush()
+
+    addSubscription('https://a.example/f.ics', 'A', '#f00')
+    await vi.advanceTimersByTimeAsync(400)
+    await flush()
+    addSubscription('https://b.example/f.ics', 'B', '#0f0')
+    await vi.advanceTimersByTimeAsync(400)
+    await flush()
+
+    expect(writes().map((c) => c.ifMatch)).toEqual(['"srv-1"', '"srv-2"'])
+  })
+
+  it('keeps the unsynced marker when the write never reached the server', async () => {
+    // The marker is the whole retry mechanism: cleared on a write that failed,
+    // the next load replaces the local list with the older server copy and the
+    // change is gone with nothing said.
+    const onSyncError = vi.fn()
+    stubServer({ puts: [{ throws: true }] })
+    const userId = ref('udead')
+    const accessToken = ref('tok')
+    const { addSubscription } = useSubscriptions(
+      () => userId.value,
+      () => accessToken.value,
+      undefined,
+      onSyncError
+    )
+    await flush()
+
+    addSubscription('https://a.example/f.ics', 'A', '#f00')
+    await vi.advanceTimersByTimeAsync(400)
+    await flush()
+
+    expect(marker('udead')).toBe('1')
+    expect(onSyncError).toHaveBeenCalled()
+  })
+
+  /** A fetch whose writes hang until the returned `release` is called. */
+  function stubHeldWrites(stored: IcsSubscription[] = []) {
+    let release: () => void = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        if (String(url).includes('ics-proxy'))
+          return {
+            ok: true,
+            status: 200,
+            text: async () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+            headers: { get: () => 'text/calendar' }
+          } as unknown as Response
+        if (method === 'GET')
+          return {
+            ok: true,
+            status: 200,
+            json: async () => stored,
+            headers: { get: () => '"srv-1"' }
+          } as unknown as Response
+        await held
+        return { ok: true, status: 204, headers: { get: () => '"srv-2"' } } as unknown as Response
+      })
+    )
+    return () => release()
+  }
+
+  it('does not clear the marker on a write that confirms an older list', async () => {
+    // The token can lapse while a write is in flight - OpenCloud renews it -
+    // and a change made in that gap gets no write of its own, only the marker.
+    // Clearing it when the older write confirms makes the next load replace
+    // that change with the server copy that predates it.
+    //
+    // A plain object rather than a ref on purpose: a reactive token going
+    // empty is logout, which flushes and clears on its own. This is the token
+    // simply not being there for a moment.
+    const box = { token: 'tok' }
+    const release = stubHeldWrites()
+    const { addSubscription } = useSubscriptions(
+      () => 'ulapse',
+      () => box.token
+    )
+    await flush()
+
+    addSubscription('https://a.example/f.ics', 'A', '#f00')
+    await vi.advanceTimersByTimeAsync(400)
+    await flush()
+
+    box.token = ''
+    addSubscription('https://b.example/f.ics', 'B', '#0f0')
+    await flush()
+
+    release()
+    await flush()
+
+    expect(marker('ulapse')).toBe('1')
+  })
+
+  it('does not clear the marker while another write is still queued', async () => {
+    // A change made inside the debounce window of nothing, with a write already
+    // in flight, gets its own timer - and for the 300 ms until it fires the
+    // only record that it exists outside this tab is the marker. Nothing runs
+    // on unload, so a tab closed in that window loses the change: the next load
+    // sees no marker and replaces the list with the server copy.
+    const release = stubHeldWrites()
+    const { addSubscription } = makeSubs('uqueued', 'tok')
+    await flush()
+
+    addSubscription('https://a.example/f.ics', 'A', '#f00')
+    await vi.advanceTimersByTimeAsync(400)
+    await flush()
+    addSubscription('https://b.example/f.ics', 'B', '#0f0')
+    await flush()
+
+    release()
+    await flush()
+
+    expect(marker('uqueued')).toBe('1')
+  })
+
+  it('does not clear the marker on the write a merge sends either', async () => {
+    // The same decision, on the other write in here: the one `load()` sends
+    // after merging a local change with the server copy. Reached only when the
+    // marker is already set - a tab that was closed before its write landed -
+    // which is exactly when losing it twice over would hurt.
+    localStorageData['calendar_subscriptions_umerge'] = JSON.stringify([
+      { id: 'a', url: 'https://a.example/f.ics', name: 'A', color: '#f00', enabled: true }
+    ])
+    localStorageData['calendar_subscriptions_umerge_unsynced'] = '1'
+    const release = stubHeldWrites([
+      { id: 'b', url: 'https://b.example/f.ics', name: 'B', color: '#0f0', enabled: true }
+    ])
+    const { subscriptions, addSubscription } = makeSubs('umerge', 'tok')
+    await flush()
+    // The merge happened and its write is hanging.
+    expect(subscriptions.value.map((s) => s.id)).toEqual(['b', 'a'])
+
+    addSubscription('https://c.example/f.ics', 'C', '#00f')
+    await flush()
+
+    release()
+    await flush()
+
+    expect(marker('umerge')).toBe('1')
+  })
+
+  it('sends one write for a burst of changes', async () => {
+    // Each change replaces the whole file, so writing per change is both
+    // pointless and a way to have two writes in flight against one ETag.
+    const { writes } = stubServer({})
+    const { addSubscription } = makeSubs('uburst', 'tok')
+    await flush()
+
+    addSubscription('https://a.example/f.ics', 'A', '#f00')
+    await vi.advanceTimersByTimeAsync(100)
+    addSubscription('https://b.example/f.ics', 'B', '#0f0')
+    await vi.advanceTimersByTimeAsync(100)
+    addSubscription('https://c.example/f.ics', 'C', '#00f')
+    await vi.advanceTimersByTimeAsync(1000)
+    await flush()
+
+    expect(writes()).toHaveLength(1)
+    expect(JSON.parse(writes()[0].body).map((s: IcsSubscription) => s.name)).toEqual([
+      'A',
+      'B',
+      'C'
+    ])
+  })
+
+  it('shows the list the server ended up with after a conflict', async () => {
+    // Another client wrote between the read and the write, so the 412 sends
+    // the store back for a fresh copy and the write that lands holds the union
+    // of both. The screen has to end up showing that union: the tab keeping
+    // its own half means the feed the other client added is invisible here
+    // until something else reloads.
+    localStorageData['calendar_subscriptions_uconflict'] = JSON.stringify([
+      { id: 'a', url: 'https://a.example/f.ics', name: 'A', color: '#f00', enabled: true }
+    ])
+    localStorageData['calendar_subscriptions_uconflict_unsynced'] = '1'
+    stubServer({
+      gets: [
+        { body: [{ id: 'b', url: 'https://b.example/f.ics', name: 'B' }], etag: '"srv-1"' },
+        {
+          body: [
+            { id: 'b', url: 'https://b.example/f.ics', name: 'B' },
+            { id: 'c', url: 'https://c.example/f.ics', name: 'C' }
+          ],
+          etag: '"srv-2"'
+        }
+      ],
+      puts: [{ status: 412 }, { status: 204, etag: '"srv-3"' }]
+    })
+
+    const { subscriptions } = makeSubs('uconflict', 'tok')
+    await flush()
+
+    expect(subscriptions.value.map((s) => s.id).sort()).toEqual(['a', 'b', 'c'])
+  })
+
+  it('holds the marker when an older write confirms after a newer one failed', async () => {
+    // Two writes can be in the air at once: the debounce cancels a queued
+    // timer, not a request already sent. If the one that failed leaves no
+    // trace, the one that succeeds clears the marker on its way out and the
+    // change that failed is dropped at the next load - silently, which is the
+    // regression the error message was added for.
+    const onSyncError = vi.fn()
+    let release: () => void = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    let written = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        if (String(url).includes('ics-proxy'))
+          return {
+            ok: true,
+            status: 200,
+            text: async () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+            headers: { get: () => 'text/calendar' }
+          } as unknown as Response
+        if (method === 'GET')
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [],
+            headers: { get: () => '"srv-1"' }
+          } as unknown as Response
+        if (written++ === 0) {
+          await held
+          return { ok: true, status: 204, headers: { get: () => '"srv-2"' } } as unknown as Response
+        }
+        throw new TypeError('Failed to fetch')
+      })
+    )
+    const userId = ref('ustale')
+    const accessToken = ref('tok')
+    const { addSubscription } = useSubscriptions(
+      () => userId.value,
+      () => accessToken.value,
+      undefined,
+      onSyncError
+    )
+    await flush()
+
+    addSubscription('https://a.example/f.ics', 'A', '#f00')
+    await vi.advanceTimersByTimeAsync(400)
+    await flush()
+    addSubscription('https://b.example/f.ics', 'B', '#0f0')
+    await vi.advanceTimersByTimeAsync(400)
+    await flush()
+    expect(onSyncError).toHaveBeenCalled()
+
+    release()
+    await flush()
+
+    expect(marker('ustale')).toBe('1')
+  })
+
+  it('does not leave a marker behind for a user that is not there', async () => {
+    // A key under the empty user is a key no load will ever read: nothing
+    // clears it either, so it sits in the profile for good.
+    stubServer({})
+    const { addSubscription } = makeSubs('', 'tok')
+    await flush()
+
+    addSubscription('https://a.example/f.ics', 'A', '#f00')
+    await vi.advanceTimersByTimeAsync(400)
+    await flush()
+
+    expect(marker('')).toBeUndefined()
   })
 })
