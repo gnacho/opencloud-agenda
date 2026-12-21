@@ -2293,3 +2293,273 @@ describe('the writes the subscription store sends, and what it remembers of them
     expect(marker('')).toBeUndefined()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #204: what ends up on the calendar, and what happens on the way out.
+//
+// A feed's occurrences are not the feed: they are produced from its text and
+// carry its colour, and they have to disappear with it. On logout there is the
+// opposite problem - a change that was never written, requests still in flight,
+// and a cache full of feed URLs that are often capability URLs.
+// ---------------------------------------------------------------------------
+
+describe('what the subscription store puts on the calendar, and what it does on the way out', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.mocked(parseEvents).mockReturnValue([])
+  })
+
+  /** One occurrence per feed, with a colour of its own so its source shows. */
+  const expandTo = (uid: string, color = '#123456') =>
+    vi.mocked(parseEvents).mockReturnValue([
+      {
+        uid,
+        title: 'Occurrence',
+        start: new Date('2026-03-02T09:00:00Z'),
+        end: new Date('2026-03-02T09:30:00Z'),
+        allDay: false,
+        color,
+        calendarHref: 'placeholder'
+      }
+    ])
+
+  type Call = { method: string; url: string; body: string; signal?: AbortSignal }
+
+  /**
+   * A server that answers reads with `stored` and feed fetches with a calendar,
+   * holding those fetches until `release` is called when `hold` is set.
+   */
+  function stubServer({ stored = [], hold = false }: { stored?: unknown; hold?: boolean } = {}) {
+    const calls: Call[] = []
+    let release: () => void = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        calls.push({
+          method,
+          url: String(url),
+          body: String(init.body ?? ''),
+          signal: init.signal ?? undefined
+        })
+        if (String(url).includes('ics-proxy')) {
+          if (hold) await held
+          return {
+            ok: true,
+            status: 200,
+            text: async () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+            headers: { get: () => 'text/calendar' }
+          } as unknown as Response
+        }
+        if (method === 'GET')
+          return {
+            ok: true,
+            status: 200,
+            json: async () => stored,
+            headers: { get: () => '"srv-1"' }
+          } as unknown as Response
+        return { ok: true, status: 204, headers: { get: () => '"srv-2"' } } as unknown as Response
+      })
+    )
+    return {
+      calls,
+      release: () => release(),
+      writes: () => calls.filter((c) => c.method === 'PUT')
+    }
+  }
+
+  const FEED = [
+    { id: 'f1', url: 'https://f1.example/f.ics', name: 'F1', color: '#abcdef', enabled: true }
+  ]
+
+  it('paints an occurrence in the colour of the subscription it came from', async () => {
+    // The colour in the file is the user's choice for the whole feed, and the
+    // one the sidebar swatch shows. Whatever colour the ICS happens to carry
+    // would leave the calendar disagreeing with the sidebar.
+    expandTo('e1')
+    stubServer({ stored: FEED })
+    const { subscriptionEvents } = makeSubs('ucolour', 'tok')
+    await flush()
+
+    expect(subscriptionEvents.value.map((e) => e.color)).toEqual(['#abcdef'])
+  })
+
+  it('takes the occurrences of a subscription off the calendar with it', async () => {
+    // Removing a feed is one click and no confirmation: if its days stay on the
+    // calendar, nothing puts them right until a navigation re-expands the
+    // feeds, and the user is left clicking events of a feed that is gone.
+    expandTo('e1')
+    stubServer({ stored: FEED })
+    const { subscriptionEvents, removeSubscription } = makeSubs('udel', 'tok')
+    await flush()
+    expect(subscriptionEvents.value).toHaveLength(1)
+
+    removeSubscription('f1')
+
+    expect(subscriptionEvents.value).toEqual([])
+  })
+
+  it('does not draw a feed that was removed while it was downloading', async () => {
+    // Feeds come through the proxy from third-party servers and can take
+    // seconds. The user deleting one in that time is not unusual, and the
+    // answer arriving afterwards would put a deleted feed back on the calendar
+    // with nothing in the sidebar to remove it again.
+    expandTo('e1')
+    const { release } = stubServer({ stored: FEED, hold: true })
+    const { subscriptionEvents, removeSubscription } = makeSubs('uremoved', 'tok')
+    await flush()
+
+    removeSubscription('f1')
+    release()
+    await flush()
+
+    expect(subscriptionEvents.value).toEqual([])
+  })
+
+  it('does not draw a feed downloaded for the user who just left', async () => {
+    // The same race across a user switch: user A's feed answering after user B
+    // is on screen puts A's days on B's calendar.
+    expandTo('e1')
+    const { release } = stubServer({ stored: FEED, hold: true })
+    const { subscriptionEvents, userId } = makeSubs('uleaves', 'tok')
+    await flush()
+
+    userId.value = ''
+    await flush()
+    release()
+    await flush()
+
+    expect(subscriptionEvents.value).toEqual([])
+  })
+
+  it('does not draw a download from before the token arrived', async () => {
+    // The usual order on startup: the user id arrives first, the feeds are
+    // expanded out of the cache, and the token turns up a moment later - which
+    // reloads and re-downloads everything. The subscription is still there with
+    // the same id all along, so the guard that drops a feed that went away does
+    // not apply: only the session counter stops the first download, answering
+    // last, from putting back what the second one replaced.
+    localStorageData['calendar_subscriptions_useq'] = JSON.stringify(FEED)
+    let release: () => void = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    let feedFetches = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        if (String(url).includes('ics-proxy')) {
+          if (feedFetches++ === 0) await held
+          return {
+            ok: true,
+            status: 200,
+            text: async () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+            headers: { get: () => 'text/calendar' }
+          } as unknown as Response
+        }
+        if ((init.method ?? 'GET') === 'GET')
+          return {
+            ok: true,
+            status: 200,
+            json: async () => FEED,
+            headers: { get: () => '"srv-1"' }
+          } as unknown as Response
+        return { ok: true, status: 204, headers: { get: () => null } } as unknown as Response
+      })
+    )
+    // Which occurrence each expansion produces, in the order they run: the
+    // reload's first, the stale download's afterwards.
+    let expansion = 0
+    vi.mocked(parseEvents).mockImplementation(() => [
+      {
+        uid: expansion++ === 0 ? 'fresh' : 'stale',
+        title: 'Occurrence',
+        start: new Date('2026-03-02T09:00:00Z'),
+        end: new Date('2026-03-02T09:30:00Z'),
+        allDay: false,
+        color: '#000000',
+        calendarHref: 'placeholder'
+      }
+    ])
+
+    const { subscriptionEvents, accessToken } = makeSubs('useq', '')
+    await flush()
+    accessToken.value = 'tok'
+    await flush()
+    release()
+    await flush()
+
+    expect(subscriptionEvents.value.map((e) => e.uid)).toEqual(['sub_f1_fresh'])
+  })
+
+  it('cancels the feeds it is downloading when the user leaves', async () => {
+    // The session counter already stops a late answer being drawn, but the
+    // request itself keeps running against a token that is being thrown away.
+    // The abort is what stops it.
+    const { calls } = stubServer({ stored: FEED, hold: true })
+    const { userId } = makeSubs('uabort', 'tok')
+    await flush()
+    const feed = calls.find((c) => c.url.includes('ics-proxy'))
+
+    userId.value = ''
+    await flush()
+
+    expect(feed?.signal?.aborted).toBe(true)
+  })
+
+  it('writes the cached list on the way out, not the one it just cleared', async () => {
+    // The watcher empties the in-memory list before handing over to the logout
+    // write, so the cache is not a fallback here - it is the only copy left.
+    // Reading the ref instead writes an empty file over the user's feeds as the
+    // last thing the session does.
+    localStorageData['calendar_subscriptions_uout'] = JSON.stringify(FEED)
+    localStorageData['calendar_subscriptions_uout_unsynced'] = '1'
+    // The read fails, so the load leaves the marker alone and the write on the
+    // way out is the only one: a successful load would resolve the marker
+    // itself and there would be nothing left to flush.
+    const calls: { method: string; body: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        calls.push({ method, body: String(init.body ?? '') })
+        if (String(url).includes('ics-proxy'))
+          return {
+            ok: true,
+            status: 200,
+            text: async () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+            headers: { get: () => 'text/calendar' }
+          } as unknown as Response
+        if (method === 'GET')
+          return { ok: false, status: 500, json: async () => [] } as unknown as Response
+        return { ok: true, status: 204, headers: { get: () => null } } as unknown as Response
+      })
+    )
+    const writes = () => calls.filter((c) => c.method === 'PUT')
+    const { userId } = makeSubs('uout', 'tok')
+    await flush()
+
+    userId.value = ''
+    await flush()
+
+    expect(writes()).toHaveLength(1)
+    expect(JSON.parse(writes()[0].body).map((s: IcsSubscription) => s.id)).toEqual(['f1'])
+  })
+
+  it('does not send a second write after the one it makes on the way out', async () => {
+    // A change inside the debounce window when the user logs out is written by
+    // flushAndForget, with the bearer that is still valid at that moment. The
+    // timer it came from has to go with it, or it fires afterwards and writes
+    // again - against a list the store has already cleared.
+    const { writes } = stubServer({ stored: [] })
+    const { userId, addSubscription } = makeSubs('utwice', 'tok')
+    await flush()
+
+    addSubscription('https://a.example/f.ics', 'A', '#f00')
+    userId.value = ''
+    await flush()
+    await vi.advanceTimersByTimeAsync(400)
+    await flush()
+
+    expect(writes()).toHaveLength(1)
+  })
+})
