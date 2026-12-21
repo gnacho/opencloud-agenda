@@ -97,6 +97,11 @@ const subscriptionsTruncated = ref<boolean>(false)
 const expandFeedsFor = vi.fn()
 const fetchingSubscriptions = ref<Set<string>>(new Set())
 
+// Hoisted out of the mock factory so a test can drive it: inline it was a new
+// ref per `useCalendar()` call and the sidebar's error line was unreachable
+// from here, which is why nothing had ever asserted it (#253).
+const viewError = ref<string | null>(null)
+
 const calls = {
   updateEvent: vi.fn(),
   createEvent: vi.fn(),
@@ -122,7 +127,7 @@ const calls = {
 vi.mock('@/composables/useCalendar', () => ({
   useCalendar: () => ({
     loading,
-    error: ref<string | null>(null),
+    error: viewError,
     eventsTruncated,
     calendars,
     events,
@@ -204,6 +209,7 @@ beforeEach(() => {
     { href: WORK, displayName: 'Work', color: '#e67e22', supportsEvents: true }
   ]
   events.value = []
+  viewError.value = null
   subscriptionEvents.value = []
   hiddenCalendars.value = new Set()
   activeCalendarHref.value = PERSONAL
@@ -433,6 +439,44 @@ describe('opening the dialog from the grid', () => {
 
 // --- the window the grid asks for -------------------------------------------
 
+describe('what the sidebar shows about the calendars themselves', () => {
+  it('shows a failure to load the calendar list where the list would be', async () => {
+    // Issue #253: `v-if="error"` had never been true in a test, and this line
+    // is the only place a failure to list the calendars is shown at all - the
+    // grid just stays empty, which reads as "no events" rather than "not
+    // loaded".
+    viewError.value = 'Could not reach the server'
+    const wrapper = mountView()
+    await nextTick()
+
+    expect(wrapper.find('aside .error-msg').text()).toBe('Could not reach the server')
+  })
+
+  it('says nothing where the error would be when there is none', async () => {
+    const wrapper = mountView()
+    await nextTick()
+
+    expect(wrapper.find('aside .error-msg').exists()).toBe(false)
+  })
+
+  it('gives a calendar the server left uncoloured the app default', async () => {
+    // Issue #253: the `??` arm. The server only sends a colour if someone set
+    // one, and the dot is the only thing telling the calendars apart at a
+    // glance - without a background it is not a dot at all.
+    calendars.value = [
+      { href: PERSONAL, displayName: 'Personal', color: '#3498db', supportsEvents: true },
+      { href: WORK, displayName: 'Work', supportsEvents: true }
+    ]
+    const wrapper = mountView()
+    await nextTick()
+
+    expect(wrapper.findAll('.calendar-list .cal-dot').map((d) => d.attributes('style'))).toEqual([
+      'background-color: #3498db;',
+      'background-color: #0082c9;'
+    ])
+  })
+})
+
 describe('fetching for the visible range', () => {
   it('loads the range FullCalendar reports', async () => {
     mountView()
@@ -441,6 +485,24 @@ describe('fetching for the visible range', () => {
     const end = new Date(2026, 3, 6)
     fc().datesSet({ start, end } as any)
     expect(calls.loadEvents).toHaveBeenCalledWith(start, end)
+  })
+
+  it('reloads when the calendar list arrives, and asks for nothing when it empties', async () => {
+    // Issue #253: the empty arm of the guard on that watch. The list emptying
+    // is a real state - the last calendar deleted, or a reload that failed -
+    // and a REPORT for no collections is a request that can only come back
+    // empty, sent at the moment the view has least to say.
+    mountView()
+    await nextTick()
+    calls.loadEvents.mockClear()
+
+    calendars.value = [{ href: WORK, displayName: 'Work', supportsEvents: true }]
+    await nextTick()
+    expect(calls.loadEvents).toHaveBeenCalledTimes(1)
+
+    calendars.value = []
+    await nextTick()
+    expect(calls.loadEvents).toHaveBeenCalledTimes(1)
   })
 
   it('re-expands the feeds for the range it just moved to', async () => {
@@ -1924,6 +1986,57 @@ describe('the calendar dialog', () => {
     await nextTick()
 
     expect(wrapper.find('.cal-dialog').text()).toContain('Quota exceeded')
+  })
+
+  it('shows what went wrong when a rename is refused, as text if it is not an Error', async () => {
+    // Issue #253: the non-Error arm was covered for creating a calendar and not
+    // for editing one, which is a different handler with its own catch. A
+    // library that rejects with a bare value leaves the dialog open reporting
+    // nothing, so the user retries a write the server already refused.
+    calls.renameCalendar.mockRejectedValueOnce('Quota exceeded')
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await nameField(wrapper).setValue('Renamed')
+    await submit(wrapper).trigger('click')
+    await nextTick()
+    await nextTick()
+
+    expect(wrapper.find('.cal-dialog').exists()).toBe(true)
+    expect(wrapper.find('.cal-dialog').text()).toContain('Quota exceeded')
+  })
+
+  it('keeps the dialog open and says why when the delete is refused', async () => {
+    // Issue #253: this catch had never run. A delete can be refused for a
+    // reason the user can act on - a shared collection they do not own answers
+    // 403 - and the dialog closing on a delete that did not happen tells them
+    // the calendar is gone when it is still there.
+    calls.deleteCalendar.mockRejectedValueOnce(new Error('Forbidden'))
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await wrapper.find('.cal-dialog .actions .danger').trigger('click')
+    await nextTick()
+    await wrapper.find('.cal-dialog .actions .danger.primary').trigger('click')
+    await nextTick()
+    await nextTick()
+
+    expect(wrapper.find('.cal-dialog').exists()).toBe(true)
+    expect(wrapper.find('.cal-dialog').text()).toContain('Forbidden')
+  })
+
+  it('shows a delete rejection that is not an Error as text', async () => {
+    calls.deleteCalendar.mockRejectedValueOnce('Collection in use')
+    const wrapper = mountView()
+    await nextTick()
+    await openEdit(wrapper)
+    await wrapper.find('.cal-dialog .actions .danger').trigger('click')
+    await nextTick()
+    await wrapper.find('.cal-dialog .actions .danger.primary').trigger('click')
+    await nextTick()
+    await nextTick()
+
+    expect(wrapper.find('.cal-dialog').text()).toContain('Collection in use')
   })
 
   it('writes a new name and leaves the colour alone', async () => {
