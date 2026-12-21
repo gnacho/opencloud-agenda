@@ -794,6 +794,30 @@ describe('what it refuses to turn into an event', () => {
     expect(parseEvents('   ', href)).toEqual([])
   })
 
+  it('keeps the rest of the file when a series has a DTSTART that is not a time', () => {
+    // Issue #268: `if (!(dtstart instanceof ICAL.Time)) return null` in the
+    // shortcut that decides whether to walk. Measured, since the question was
+    // whether a real body can produce it: ical.js throws on an invalid FREQ
+    // before we ever see the rule, but a `DTSTART;VALUE=DURATION:PT1H` parses
+    // into an ICAL.Duration quite happily. Another client wrote it; what must
+    // not happen is the whole calendar coming back empty because of it.
+    const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:w\r\nDTSTART;VALUE=DURATION:PT1H\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Rota\r\nEND:VEVENT\r\n${vevent(
+      'ok',
+      stamp(daysAgo(2))
+    )}\r\nEND:VCALENDAR\r\n`
+
+    const budget = newExpansionBudget()
+    const started = performance.now()
+    const events = parseEvents(ics, href, undefined, budget)
+
+    expect(events.map((e) => e.title)).toEqual(['ok'])
+    // And it costs nothing. Measured before the fix: the walk took the whole
+    // 50,000 step cap and 5.1 seconds to return nothing at all, out of a budget
+    // shared with every other calendar of the fetch - #109 by another route.
+    expect(budget.steps).toBe(newExpansionBudget().steps)
+    expect(performance.now() - started).toBeLessThan(200)
+  })
+
   it('skips a VEVENT it cannot read and keeps the rest of the file', () => {
     // Measured: a VEVENT with no DTSTART throws inside ICAL.Event, so the catch
     // in the loop is load-bearing - without it this file returns nothing at all
