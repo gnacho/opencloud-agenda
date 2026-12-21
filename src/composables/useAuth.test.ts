@@ -2,10 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { reactive, nextTick } from 'vue'
 
 const authStore = reactive({ accessToken: 'bearer-1' })
+// Both fields optional, which is what the composable's fallbacks are for: a
+// provider can return an id without an account name, or the other way round,
+// and the app is mounted before either exists (#250).
 const userStore = reactive({
   user: { id: 'p1', onPremisesSamAccountName: 'alice' } as {
-    id: string
-    onPremisesSamAccountName: string
+    id?: string
+    onPremisesSamAccountName?: string
   } | null
 })
 
@@ -56,6 +59,7 @@ beforeEach(() => {
   })
   vi.stubGlobal('fetch', fetchMock)
   authStore.accessToken = 'bearer-1'
+  userStore.user = { id: 'p1', onPremisesSamAccountName: 'alice' }
 })
 
 describe('app token storage', () => {
@@ -152,6 +156,41 @@ describe('app token storage', () => {
     // Basic username is the human-readable name.
     const { userId, userPathId } = useAuth()
     expect([userId.value, userPathId.value]).toEqual(['alice', 'p1'])
+  })
+
+  it('falls back to the id as the Basic username when there is no account name', async () => {
+    // Issue #250: the fallback the test above cannot see, because a user with
+    // both fields cannot tell a preference from a fallback. An identity
+    // provider that returns only a uuid leaves the app with no username, and
+    // Basic auth with an empty one is a 401 against every calendar.
+    userStore.user = { id: 'p1' }
+    const { userId, userPathId } = useAuth()
+    expect([userId.value, userPathId.value]).toEqual(['p1', 'p1'])
+  })
+
+  it('falls back to the account name as the collection path when there is no id', async () => {
+    // The mirror image, and the reason userPathId ends in `|| userId` rather
+    // than in an empty string: a path of '' asks the server for the root
+    // collection instead of this user's.
+    userStore.user = { onPremisesSamAccountName: 'alice' }
+    const { userId, userPathId } = useAuth()
+    expect([userId.value, userPathId.value]).toEqual(['alice', 'alice'])
+  })
+
+  it('has no identity at all while the user is still loading', async () => {
+    // Both end up as '' rather than undefined: they are the arguments of
+    // `new CalDavClient(serverUrl, userPathId, userId, token)`, which takes
+    // strings, and `undefined` would be built into a request URL verbatim.
+    userStore.user = null
+    const { userId, userPathId } = useAuth()
+    expect([userId.value, userPathId.value]).toEqual(['', ''])
+  })
+
+  it('reads the server to talk to from the config store', async () => {
+    // Never read by a test before (#250). It is the first argument of the same
+    // constructor, so wired to another field of that store the app would ask
+    // the wrong host for every calendar it has.
+    expect(useAuth().serverUrl.value).toBe('https://cloud.example')
   })
 
   it('clearAppToken drops the cached token and revokes it on the server', async () => {
