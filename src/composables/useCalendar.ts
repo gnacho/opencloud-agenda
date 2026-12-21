@@ -299,8 +299,9 @@ export function useCalendar() {
 
   async function saveEvent(event: CalendarEvent): Promise<CalendarEvent> {
     const c = await getMutatingClient(event.calendarHref)
-    const newEtag = await c.saveEvent(event)
-    return { ...event, etag: newEtag ?? event.etag }
+    // No fallback to the event's own etag: the only caller is createEvent, whose
+    // argument is typed without one, so there is never an etag to fall back to.
+    return { ...event, etag: await c.saveEvent(event) }
   }
 
   async function createEvent(
@@ -534,8 +535,8 @@ export function useCalendar() {
 
   async function saveTask(task: CalendarTask): Promise<CalendarTask> {
     const c = await getClient()
-    const newEtag = await c.saveTask(task)
-    return { ...task, etag: newEtag ?? task.etag }
+    // Same as saveEvent: createTask is the only caller and it has no etag yet.
+    return { ...task, etag: await c.saveTask(task) }
   }
 
   async function createTask(

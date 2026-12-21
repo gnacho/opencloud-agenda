@@ -1450,6 +1450,27 @@ describe('deleting part of a series', () => {
 
     expect(c.events.value.map((e) => e.uid)).toEqual(['o1'])
   })
+
+  it('clears the etags of what survives the cut and nothing else', async () => {
+    // The same reasoning as one deletion - the master ICS changed, so the etag
+    // the surviving occurrences are holding is stale - applied to the other
+    // half of the decision, measured as never taken (#228). An event from
+    // somewhere else has no reason to lose its etag: cleared, the next edit of
+    // it writes with no If-Match and overwrites whatever another client did.
+    const c = await withThree()
+    deleteSeriesFromFn.mockResolvedValue(undefined)
+    c.events.value = [
+      ...c.events.value,
+      { ...makeEvent(TAGGED.href), uid: 'z1', calendarHref: `${TAGGED.href}z.ics`, etag: '"z"' }
+    ]
+
+    await c.deleteSeriesFrom({ ...c.events.value[1] })
+
+    expect(c.events.value.map((e) => [e.uid, e.etag ?? null])).toEqual([
+      ['o1', null],
+      ['z1', '"z"']
+    ])
+  })
 })
 
 describe('a token the server no longer knows', () => {
@@ -1819,6 +1840,560 @@ function file(...uids: string[]): string {
     'END:VCALENDAR'
   ].join('\r\n')
 }
+
+// Issue #228: the branches left once every function in this file runs. An etag
+// is how CalDAV refuses a write that would overwrite a change this client never
+// saw, and every write in here keeps one. The half that was never taken is the
+// one where the server answers without an etag at all, which is what a bare 204
+// is - normal, and the moment the app has to decide what to hold on to.
+
+describe('a server that answers a write without an etag', () => {
+  /** One event in the list, with an etag from the load it arrived in. */
+  async function withEvent() {
+    const c = await loadedWithCalendar(TAGGED)
+    c.events.value = [
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'x1',
+        etag: '"from-the-load"',
+        calendarHref: `${TAGGED.href}x1.ics`
+      },
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'other',
+        etag: '"untouched"',
+        calendarHref: `${TAGGED.href}other.ics`
+      }
+    ]
+    return c
+  }
+
+  const edited = {
+    ...makeEvent(TAGGED.href),
+    uid: 'x1',
+    title: 'Hinfahrt, später',
+    etag: '"from-the-load"',
+    calendarHref: `${TAGGED.href}x1.ics`
+  }
+
+  it('keeps the etag it already had after a plain edit', async () => {
+    // Thrown away, the next edit of the same event has no If-Match to send: the
+    // write either goes through blind, overwriting whatever another client did
+    // in between, or comes back 412 with nothing to retry from.
+    const c = await withEvent()
+    updateEventFn.mockResolvedValue(undefined)
+
+    await c.updateEvent(edited)
+
+    expect(c.events.value.find((e) => e.uid === 'x1')!.etag).toBe('"from-the-load"')
+  })
+
+  it('keeps the etag it already had after a move to another calendar', async () => {
+    const c = await withEvent()
+    updateEventFn.mockResolvedValue(undefined)
+    deleteEventFn.mockResolvedValue(undefined)
+
+    // The move is recognised by comparing against the copy in the list, which
+    // still has the old calendar on it.
+    await c.updateEvent({ ...edited, calendarHref: `${MUTTER.href}x1.ics` })
+
+    expect(c.events.value.find((e) => e.uid === 'x1')!.etag).toBe('"from-the-load"')
+  })
+
+  it('keeps the etag of each occurrence after a series edit', async () => {
+    // One object, many rows: the etag belongs to the object, so every occurrence
+    // in the list carries the same one and each row keeps its own if the server
+    // sent nothing back.
+    const c = await loadedWithCalendar(TAGGED)
+    c.events.value = [
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o1',
+        seriesUid: 's1',
+        etag: '"series-etag"',
+        calendarHref: `${TAGGED.href}s.ics`
+      },
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o2',
+        seriesUid: 's1',
+        etag: '"series-etag"',
+        calendarHref: `${TAGGED.href}s.ics`
+      }
+    ]
+    patchRecurringEvent.mockResolvedValue(undefined)
+
+    await c.updateEvent({
+      ...makeEvent(TAGGED.href),
+      uid: 'o1',
+      seriesUid: 's1',
+      title: 'Standup, kürzer',
+      etag: '"series-etag"',
+      calendarHref: `${TAGGED.href}s.ics`
+    })
+
+    expect(c.events.value.map((e) => e.etag)).toEqual(['"series-etag"', '"series-etag"'])
+  })
+
+  it('keeps the etag it already had after creating an event', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    saveEventFn.mockResolvedValue(undefined)
+
+    const made = await c.createEvent({
+      title: 'Neu',
+      start: new Date(2026, 2, 6, 9, 0),
+      end: new Date(2026, 2, 6, 10, 0),
+      allDay: false
+    })
+
+    // Nothing to keep on a brand new object, which is the point: undefined, not
+    // the string "undefined" or a crash on the way to the list.
+    expect(made.etag).toBeUndefined()
+    expect(c.events.value.at(-1)!.etag).toBeUndefined()
+  })
+
+  it('keeps the etag it already had after editing a task', async () => {
+    const c = await loadedWithCalendar({ ...TAGGED, supportsTasks: true })
+    c.tasks.value = [{ ...makeTask(TAGGED.href), uid: 't1', etag: '"task-etag"' }]
+    updateTask.mockResolvedValue(undefined)
+
+    await c.updateTask({ ...makeTask(TAGGED.href), uid: 't1', etag: '"task-etag"' })
+
+    expect(c.tasks.value[0].etag).toBe('"task-etag"')
+  })
+
+  it('leaves every other row of the list alone', async () => {
+    // The repair rebuilds the list, so the rows it is not meant to touch are
+    // rebuilt too. Matched too widely, one edit writes the edited event over
+    // its neighbours.
+    const c = await withEvent()
+    updateEventFn.mockResolvedValue('"new-etag"')
+
+    await c.updateEvent(edited)
+
+    expect(c.events.value.find((e) => e.uid === 'other')).toEqual({
+      ...makeEvent(TAGGED.href),
+      uid: 'other',
+      etag: '"untouched"',
+      calendarHref: `${TAGGED.href}other.ics`
+    })
+  })
+})
+
+describe('deleting a calendar that is not the one being written to', () => {
+  it('leaves the active calendar where it is', async () => {
+    // Moved anyway, the next event the user creates is written into whichever
+    // calendar happens to be first in the list instead of the one they have
+    // selected - and nothing on screen says so.
+    // The selected calendar is deliberately not the first one left standing,
+    // or "keep it" and "fall back to the first" are the same answer and the
+    // test holds nothing.
+    listCalendars.mockResolvedValue([TAGGED, MUTTER, PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    const c = useCalendar()
+    await c.loadCalendars()
+    c.activeCalendarHref.value = PERSONAL.href
+    deleteCalendarFn.mockResolvedValue(undefined)
+
+    await c.deleteCalendar(TAGGED.href)
+
+    expect(c.activeCalendarHref.value).toBe(PERSONAL.href)
+    expect(c.calendars.value.map((cal) => cal.href)).toEqual([MUTTER.href, PERSONAL.href])
+  })
+})
+
+describe('what a write leaves standing in the lists', () => {
+  it('leaves an unrelated event where it is during a series edit', async () => {
+    // The series repair rebuilds every row of the list. Matched too widely -
+    // on the calendar, or on nothing at all - an edit to one series rewrites
+    // the times and the title of everything else on the grid.
+    const c = await loadedWithCalendar(TAGGED)
+    c.events.value = [
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o1',
+        seriesUid: 's1',
+        calendarHref: `${TAGGED.href}s.ics`,
+        start: new Date(2026, 7, 14, 8, 0),
+        end: new Date(2026, 7, 14, 9, 0)
+      },
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'solo',
+        title: 'Zahnarzt',
+        calendarHref: `${TAGGED.href}solo.ics`,
+        start: new Date(2026, 7, 15, 11, 0),
+        end: new Date(2026, 7, 15, 12, 0)
+      }
+    ]
+    patchRecurringEvent.mockResolvedValue('"etag-2"')
+
+    await c.updateEvent({
+      ...makeEvent(TAGGED.href),
+      uid: 'o1',
+      seriesUid: 's1',
+      title: 'Standup',
+      start: new Date(2026, 7, 14, 10, 0),
+      end: new Date(2026, 7, 14, 11, 0),
+      calendarHref: `${TAGGED.href}s.ics`
+    })
+
+    expect(c.events.value.find((e) => e.uid === 'solo')).toEqual({
+      ...makeEvent(TAGGED.href),
+      uid: 'solo',
+      title: 'Zahnarzt',
+      calendarHref: `${TAGGED.href}solo.ics`,
+      start: new Date(2026, 7, 15, 11, 0),
+      end: new Date(2026, 7, 15, 12, 0)
+    })
+  })
+
+  it('leaves an unrelated event alone when an occurrence is deleted', async () => {
+    // Deleting one occurrence clears the etag of the rest of that series,
+    // because the object they all come from has changed underneath them. An
+    // event from another series, or none, has no reason to lose its etag: the
+    // next edit of it would then write without an If-Match.
+    const c = await loadedWithCalendar(TAGGED)
+    c.events.value = [
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o2',
+        seriesUid: 's1',
+        etag: '"series-etag"',
+        calendarHref: `${TAGGED.href}s.ics`,
+        start: new Date(2026, 7, 21, 8, 0)
+      },
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'solo',
+        etag: '"solo-etag"',
+        calendarHref: `${TAGGED.href}solo.ics`,
+        start: new Date(2026, 7, 15, 11, 0)
+      }
+    ]
+    deleteOccurrenceFn.mockResolvedValue(undefined)
+
+    await c.deleteOccurrence({
+      ...makeEvent(TAGGED.href),
+      uid: 'o1',
+      seriesUid: 's1',
+      etag: '"series-etag"',
+      calendarHref: `${TAGGED.href}s.ics`,
+      start: new Date(2026, 7, 14, 8, 0)
+    })
+
+    expect(c.events.value.map((e) => [e.uid, e.etag])).toEqual([
+      ['o2', undefined],
+      ['solo', '"solo-etag"']
+    ])
+  })
+
+  it('keeps the etag the server answered a new task with', async () => {
+    // The mirror of the event case, and measured as missing: a task created and
+    // then edited without this sends no If-Match, so the edit overwrites blind.
+    const c = await loadedWithCalendar({ ...TAGGED, supportsTasks: true })
+    saveTaskFn.mockResolvedValue('"task-from-server"')
+
+    const made = await c.createTask({
+      title: 'Report',
+      status: 'NEEDS-ACTION',
+      percentComplete: 0
+    })
+
+    expect(made.etag).toBe('"task-from-server"')
+    expect(c.tasks.value.at(-1)!.etag).toBe('"task-from-server"')
+  })
+
+  it('keeps the etag of a task the server answered about without one', async () => {
+    const c = await loadedWithCalendar({ ...TAGGED, supportsTasks: true })
+    saveTaskFn.mockResolvedValue(undefined)
+
+    const made = await c.createTask({
+      title: 'Report',
+      status: 'NEEDS-ACTION',
+      percentComplete: 0
+    })
+
+    expect(made.etag).toBeUndefined()
+  })
+
+  it('leaves the other tasks alone when one is edited', async () => {
+    const c = await loadedWithCalendar({ ...TAGGED, supportsTasks: true })
+    c.tasks.value = [
+      { ...makeTask(TAGGED.href), uid: 't1', etag: '"one"' },
+      { ...makeTask(TAGGED.href), uid: 't2', title: 'Invoice', etag: '"two"' }
+    ]
+    updateTask.mockResolvedValue('"one-new"')
+
+    await c.updateTask({ ...makeTask(TAGGED.href), uid: 't1', title: 'Report, revised' })
+
+    expect(c.tasks.value.map((t) => [t.uid, t.title, t.etag])).toEqual([
+      ['t1', 'Report, revised', '"one-new"'],
+      ['t2', 'Invoice', '"two"']
+    ])
+  })
+
+  it('refuses to create a task when no calendar can hold one', async () => {
+    // Every calendar is an events-only collection. Writing the task anyway puts
+    // it at a href no collection answers to, and the task is lost with a success
+    // on screen.
+    const c = await loadedWithCalendar({ ...TAGGED, supportsTasks: false })
+
+    await expect(
+      c.createTask({ title: 'Report', status: 'NEEDS-ACTION', percentComplete: 0 })
+    ).rejects.toThrow('No task calendar available')
+    expect(saveTaskFn).not.toHaveBeenCalled()
+  })
+
+  it('asks for no tasks at all before any calendar is known', async () => {
+    const c = useCalendar()
+    fetchTasks.mockClear()
+
+    await c.loadTasks()
+
+    expect(fetchTasks).not.toHaveBeenCalled()
+  })
+})
+
+describe('a new token for the same user', () => {
+  it('keeps what is on the grid and reloads it', async () => {
+    // The access token is renewed while the app is open, and the watcher fires
+    // on it as well as on the user. Treated as a switch, every calendar and
+    // every event is thrown away and the grid blanks out for as long as the
+    // reload takes - on a token refresh the user never asked for and cannot
+    // see. The same user is still signed in: nothing has to be forgotten.
+    listCalendars.mockResolvedValue([TAGGED])
+    fetchEvents.mockResolvedValue([makeEvent(TAGGED.href)])
+    const c = useCalendar()
+    await flush()
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(c.events.value).toHaveLength(1)
+
+    const refs = __instances[__instances.length - 1]
+    refs.accessToken.value = 'tok-2'
+    await flush()
+
+    expect(c.calendars.value.map((cal) => cal.href)).toEqual([TAGGED.href])
+    expect(c.events.value).toHaveLength(1)
+    expect(c.activeCalendarHref.value).toBe(TAGGED.href)
+  })
+})
+
+describe('an answer that arrives after the user changed', () => {
+  // The app is an extension inside OpenCloud, so a user switch happens without a
+  // page load. A request already in flight belongs to whoever started it, and
+  // its answer must never be written into the state of whoever is signed in now:
+  // that is somebody else's calendar list, drawn in this user's sidebar.
+
+  it('drops a calendar list that was asked for by the user who left', async () => {
+    const stale = deferred<Calendar[]>()
+    listCalendars.mockReturnValueOnce(stale.promise)
+    listCalendars.mockResolvedValue([PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    const c = useCalendar()
+
+    const refs = __instances[__instances.length - 1]
+    refs.userId.value = 'u2'
+    await flush()
+    stale.resolve([MUTTER])
+    await flush()
+
+    expect(c.calendars.value.map((cal) => cal.href)).toEqual([PERSONAL.href])
+  })
+
+  it('keeps quiet about a failure the user who left ran into', async () => {
+    // An error message belongs to the request that produced it. Shown after the
+    // switch, the new user is told their calendars failed to load while they are
+    // looking at calendars that loaded perfectly well.
+    const stale = deferred<Calendar[]>()
+    listCalendars.mockReturnValueOnce(stale.promise)
+    listCalendars.mockResolvedValue([PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    const c = useCalendar()
+
+    const refs = __instances[__instances.length - 1]
+    refs.userId.value = 'u2'
+    await flush()
+    // Deliberately not a 401: that one has a retry path of its own, with its own
+    // guard, asserted below.
+    stale.reject(new Error('503 Service Unavailable'))
+    await flush()
+
+    expect(c.error.value).toBeNull()
+  })
+
+  it('drops the retry of a 401 that was answered after the switch', async () => {
+    // A 401 means the app token was revoked on the server, so the load asks for
+    // a new one and retries once. The retry belongs to the user who started it
+    // just as much as the first attempt did, and it finishes later still.
+    const retry = deferred<Calendar[]>()
+    listCalendars.mockRejectedValueOnce(new Error('401 Unauthorized'))
+    listCalendars.mockReturnValueOnce(retry.promise)
+    listCalendars.mockResolvedValue([PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    const c = useCalendar()
+    await flush()
+
+    const refs = __instances[__instances.length - 1]
+    refs.userId.value = 'u2'
+    await flush()
+    retry.resolve([MUTTER])
+    await flush()
+
+    expect(c.calendars.value.map((cal) => cal.href)).toEqual([PERSONAL.href])
+  })
+
+  it('drops a task list that was asked for by the user who left', async () => {
+    const stale = deferred<CalendarTask[]>()
+    listCalendars.mockResolvedValue([{ ...TAGGED, supportsTasks: true }])
+    fetchEvents.mockResolvedValue([])
+    fetchTasks.mockReturnValueOnce(stale.promise)
+    fetchTasks.mockResolvedValue([{ ...makeTask(TAGGED.href), uid: 'mine' }])
+    const c = useCalendar()
+    await flush()
+    const inFlight = c.loadTasks()
+
+    const refs = __instances[__instances.length - 1]
+    refs.userId.value = 'u2'
+    await flush()
+    stale.resolve([{ ...makeTask(TAGGED.href), uid: 'theirs' }])
+    await inFlight
+    await flush()
+
+    expect(c.tasks.value.map((t) => t.uid)).not.toContain('theirs')
+  })
+
+  it('keeps quiet about a task failure the user who left ran into', async () => {
+    const stale = deferred<CalendarTask[]>()
+    listCalendars.mockResolvedValue([{ ...TAGGED, supportsTasks: true }])
+    fetchEvents.mockResolvedValue([])
+    fetchTasks.mockReturnValueOnce(stale.promise)
+    fetchTasks.mockResolvedValue([])
+    const c = useCalendar()
+    await flush()
+    const inFlight = c.loadTasks()
+
+    const refs = __instances[__instances.length - 1]
+    refs.userId.value = 'u2'
+    await flush()
+    stale.reject(new Error('503 Service Unavailable'))
+    await inFlight
+    await flush()
+
+    expect(c.error.value).toBeNull()
+  })
+})
+
+describe('a rejection that is not an Error', () => {
+  // Everything this app throws is an Error, but a library underneath it, or a
+  // `throw` of a bare string, is not: shown as it is, the user gets
+  // "[object Object]" where the reason should be, and the app cannot tell a
+  // failed load from an empty one.
+  it.each([
+    { load: 'loadCalendars' as const, from: listCalendars },
+    { load: 'loadTasks' as const, from: fetchTasks }
+  ])('reports the string a rejected $load came back with', async ({ load, from }) => {
+    const c = await loadedWithCalendar({ ...TAGGED, supportsTasks: true })
+    from.mockReset()
+    from.mockRejectedValue('Service Unavailable')
+
+    await c[load]()
+
+    expect(c.error.value).toBe('Service Unavailable')
+  })
+
+  it('reports the message of a load that failed with an Error', async () => {
+    // The ordinary case, and the one the branch above is measured against: a
+    // 503 from the proxy arrives as an Error and the message is what it says.
+    const c = await loadedWithCalendar(TAGGED)
+    fetchEvents.mockReset()
+    fetchEvents.mockRejectedValue(new Error('503 Service Unavailable'))
+
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    expect(c.error.value).toBe('503 Service Unavailable')
+  })
+
+  it('reports the message of a task load that failed with an Error', async () => {
+    const c = await loadedWithCalendar({ ...TAGGED, supportsTasks: true })
+    fetchTasks.mockReset()
+    fetchTasks.mockRejectedValue(new Error('500 Internal Server Error'))
+
+    await c.loadTasks()
+
+    expect(c.error.value).toBe('500 Internal Server Error')
+  })
+
+  it('reports the string a rejected loadEvents came back with', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    fetchEvents.mockReset()
+    fetchEvents.mockRejectedValue('Gateway Timeout')
+
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    expect(c.error.value).toBe('Gateway Timeout')
+  })
+
+  it('names the object an import could not write', async () => {
+    const c = useCalendar()
+    putCalendarObject.mockRejectedValueOnce('disk full')
+
+    const res = await c.importIcs('/cal/personal/', file('a'))
+
+    expect(res.failed).toEqual([{ uid: 'a', reason: 'disk full' }])
+  })
+})
+
+describe('editing an occurrence the list does not hold', () => {
+  it('changes the fields of the series and moves nothing', async () => {
+    // How far the series moved is measured against the copy of the occurrence in
+    // the list, found by uid - and the dialog can be opened on an occurrence
+    // that is not in it: from a search result, or after a reload narrowed the
+    // range. With nothing to measure against the offset has to be zero, or every
+    // occurrence of the series slides by whatever the arithmetic produced out of
+    // a date that was never there.
+    const c = await loadedWithCalendar(TAGGED)
+    c.events.value = [
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o1',
+        seriesUid: 's1',
+        calendarHref: `${TAGGED.href}s.ics`,
+        start: new Date(2026, 7, 14, 8, 0),
+        end: new Date(2026, 7, 14, 9, 0)
+      },
+      {
+        ...makeEvent(TAGGED.href),
+        uid: 'o2',
+        seriesUid: 's1',
+        calendarHref: `${TAGGED.href}s.ics`,
+        start: new Date(2026, 7, 21, 8, 0),
+        end: new Date(2026, 7, 21, 9, 0)
+      }
+    ]
+    patchRecurringEvent.mockResolvedValue('"etag-2"')
+
+    await c.updateEvent({
+      ...makeEvent(TAGGED.href),
+      uid: 'o3',
+      seriesUid: 's1',
+      title: 'Standup',
+      location: 'Room 3',
+      start: new Date(2026, 7, 28, 10, 0),
+      end: new Date(2026, 7, 28, 11, 0),
+      calendarHref: `${TAGGED.href}s.ics`
+    })
+
+    // Nothing moved, and the new fields reached both rows.
+    expect(c.events.value.map((e) => e.start.getTime())).toEqual([
+      new Date(2026, 7, 14, 8, 0).getTime(),
+      new Date(2026, 7, 21, 8, 0).getTime()
+    ])
+    expect(c.events.value.map((e) => e.location)).toEqual(['Room 3', 'Room 3'])
+    // And the server was told there is no previous start to measure from.
+    expect(patchRecurringEvent.mock.calls[0][3]).toBeUndefined()
+  })
+})
 
 describe('importIcs', () => {
   it('writes one object per UID', async () => {
