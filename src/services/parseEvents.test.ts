@@ -257,22 +257,52 @@ describe('a series that cannot reach the window', () => {
     expect(out.spent).toBeGreaterThan(9000)
   })
 
-  it('walks a series carrying dates the rule knows nothing about', () => {
-    // An RDATE or a second RRULE puts occurrences in the series that the
-    // arithmetic cannot see, so the shortcut has to stand down - skipping on
-    // the strength of one rule would throw away dates listed by hand.
-    const rdate = stamp(daysAgo(2))
+  it('walks a series whose extra dates come from a second rule', () => {
+    // A second RRULE puts occurrences in the series that the arithmetic cannot
+    // see - it answers about one rule - so the shortcut has to stand down.
+    // Walked, not skipped: the steps were actually taken.
+    const twoRules = cost(calendar(vevent('mixed', '20000101T000000Z', 'RRULE:FREQ=HOURLY\r\nRRULE:FREQ=WEEKLY\r\n')))
+    expect(twoRules.spent).toBe(50_000)
+  })
 
-    for (const extra of [
-      `RRULE:FREQ=HOURLY\r\nRDATE:${rdate}\r\n`,
-      'RRULE:FREQ=HOURLY\r\nRRULE:FREQ=WEEKLY\r\n'
-    ]) {
-      // Walked, not skipped: the steps were actually taken.
-      expect(cost(calendar(vevent('mixed', '20000101T000000Z', extra))).spent).toBe(50_000)
-    }
-    // The RDATE is still lost, because the walk spends its cap on the rule
-    // before reaching 2026 - measured on main as well, so this fix neither
-    // causes nor cures it.
+  it('reads the dates listed by hand when the rule cannot arrive', () => {
+    // #112, hole 3. The iterator merges rule dates and RDATEs in time order, so
+    // a walk spends its whole cap on FREQ=HOURLY from 2000 and never reaches an
+    // extra session added by hand: the date was simply gone from the calendar.
+    const rdate = stamp(daysAgo(2))
+    const { spent, events } = cost(calendar(vevent('mixed', '20000101T000000Z', `RRULE:FREQ=HOURLY\r\nRDATE:${rdate}\r\n`)))
+
+    expect(events).toHaveLength(1)
+    expect(events[0].start.getTime()).toBe(daysAgo(2).setMilliseconds(0))
+    // And it costs nothing: the rule is not walked at all, so a hopeless rule
+    // no longer drains the budget shared with the rest of the calendar.
+    expect(spent).toBe(0)
+  })
+
+  it('does not resurrect a hand-listed date that was deleted', () => {
+    // Bypassing the iterator means bypassing the EXDATE it would have applied,
+    // so the filter has to be done by hand or deleting this occurrence would
+    // undo itself.
+    const rdate = stamp(daysAgo(2))
+    const { events } = cost(
+      calendar(vevent('mixed', '20000101T000000Z', `RRULE:FREQ=HOURLY\r\nRDATE:${rdate}\r\nEXDATE:${rdate}\r\n`))
+    )
+    expect(events).toEqual([])
+  })
+
+  it('keeps only one occurrence for a date listed twice', () => {
+    const rdate = stamp(daysAgo(2))
+    const { events } = cost(
+      calendar(vevent('mixed', '20000101T000000Z', `RRULE:FREQ=HOURLY\r\nRDATE:${rdate}\r\nRDATE:${rdate}\r\n`))
+    )
+    expect(events).toHaveLength(1)
+  })
+
+  it('ignores hand-listed dates outside the window', () => {
+    const { events } = cost(
+      calendar(vevent('mixed', '20000101T000000Z', 'RRULE:FREQ=HOURLY\r\nRDATE:19990101T000000Z\r\n'))
+    )
+    expect(events).toEqual([])
   })
 })
 

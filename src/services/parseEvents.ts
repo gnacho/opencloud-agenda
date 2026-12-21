@@ -49,12 +49,17 @@ const LONGEST_STEP_SECONDS: Record<string, number> = {
  *
  * Only a plain FREQ/INTERVAL rule can be counted: with no BY* parts it repeats
  * on a fixed period, so the answer is arithmetic. A BY* part adds or removes
- * occurrences within each period, and an RDATE or a second RRULE puts dates in
- * the series that have nothing to do with the rule, so those are walked.
+ * occurrences within each period, and a second RRULE puts dates in the series
+ * that have nothing to do with this rule, so those are walked.
+ *
+ * RDATEs are deliberately NOT disqualifying here. They are not produced by the
+ * rule, so they do not change how far the rule is from the window: the count
+ * answers about the rule alone, and the caller deals with the dates listed by
+ * hand separately (#112).
  */
 function stepsBefore(vevent: ICAL.Component, from: ICAL.Time): number | null {
   const rrules = vevent.getAllProperties('rrule')
-  if (rrules.length !== 1 || vevent.getAllProperties('rdate').length > 0) return null
+  if (rrules.length !== 1) return null
 
   const rule: any = rrules[0].getFirstValue()
   if (!rule?.freq || (rule.parts && Object.keys(rule.parts).length > 0)) return null
@@ -68,6 +73,47 @@ function stepsBefore(vevent: ICAL.Component, from: ICAL.Time): number | null {
   const gap = from.toUnixTime() - dtstart.toUnixTime()
   if (gap <= 0) return 0
   return Math.floor(gap / (seconds * Math.max(1, rule.interval || 1)))
+}
+
+/**
+ * The dates an RDATE puts inside the window, in order, minus the ones an EXDATE
+ * takes back out.
+ *
+ * Used when the rule of the series cannot reach the window (#112): the iterator
+ * merges rule dates and RDATEs in time order, so it would spend every step it
+ * is allowed on the rule and never arrive at a date listed by hand. Reading
+ * them straight off the component skips the walk entirely.
+ *
+ * The EXDATE filter has to be done here, since ical.js only applies it from
+ * inside the iterator that is being bypassed. Without it, deleting one
+ * hand-listed occurrence would bring it back.
+ */
+function windowRdates(vevent: ICAL.Component, from: ICAL.Time, to: ICAL.Time): ICAL.Time[] {
+  const times = (name: 'rdate' | 'exdate'): ICAL.Time[] => {
+    const out: ICAL.Time[] = []
+    for (const property of vevent.getAllProperties(name)) {
+      for (const value of property.getValues()) {
+        // An RDATE may carry a PERIOD (start plus duration or end); the
+        // occurrence starts at its start. EXDATE is DATE-TIME or DATE only.
+        const time = value instanceof ICAL.Time ? value : ((value as any)?.start ?? null)
+        if (time instanceof ICAL.Time) out.push(time)
+      }
+    }
+    return out
+  }
+
+  const excluded = new Set(times('exdate').map((t) => t.toUnixTime()))
+  const seen = new Set<number>()
+  return times('rdate')
+    .filter((time) => {
+      if (time.compare(from) < 0 || time.compare(to) > 0) return false
+      const key = time.toUnixTime()
+      // A date listed twice is still one occurrence.
+      if (excluded.has(key) || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .sort((a, b) => a.compare(b))
 }
 
 export interface ExpansionBudget {
@@ -144,21 +190,12 @@ export function parseEvents(
         // used to spend all 100,000 shared steps and the ordinary weekly
         // meeting after them vanished from the view (#109).
         const skipped = stepsBefore(vevent, rangeStart)
-        if (skipped !== null && skipped > MAX_STEPS_PER_EVENT) continue
+        const ruleCannotArrive = skipped !== null && skipped > MAX_STEPS_PER_EVENT
 
         const rruleStr = vevent.getFirstProperty('rrule')?.getFirstValue()?.toString() ?? undefined
         const reminder = readReminder(vevent)
-        const iterator = ev.iterator()
-        let next: ICAL.Time | null
-        let inRange = 0
-        let total = 0
-        while (total < MAX_STEPS_PER_EVENT && budget.steps > 0 && (next = iterator.next())) {
-          total++
-          budget.steps--
-          if (next.compare(rangeEnd) > 0) break
-          if (next.compare(rangeStart) < 0) continue
-          if (inRange++ >= MAX_OCCURRENCES_PER_EVENT || budget.results <= 0) break
-          budget.results--
+
+        const pushOccurrence = (next: ICAL.Time) => {
           const occurrence = ev.getOccurrenceDetails(next)
           const allDay = occurrence.startDate.isDate
           // An edited occurrence keeps its own SUMMARY, DESCRIPTION and
@@ -183,6 +220,35 @@ export function parseEvents(
             organizer: parseOrganizer(item.component),
             attendees: parseAttendees(item.component)
           })
+        }
+
+        // A rule that cannot reach the window is not the whole series: an RDATE
+        // puts dates in it that the rule never produces, and the walk spent its
+        // steps on the rule without ever reaching them, so an extra session
+        // someone added by hand disappeared (#112, hole 3). Those dates are
+        // read directly, which also stops a hopeless rule from draining the
+        // shared budget on the way.
+        if (ruleCannotArrive) {
+          for (const next of windowRdates(vevent, rangeStart, rangeEnd)) {
+            if (budget.results <= 0) break
+            budget.results--
+            pushOccurrence(next)
+          }
+          continue
+        }
+
+        const iterator = ev.iterator()
+        let next: ICAL.Time | null
+        let inRange = 0
+        let total = 0
+        while (total < MAX_STEPS_PER_EVENT && budget.steps > 0 && (next = iterator.next())) {
+          total++
+          budget.steps--
+          if (next.compare(rangeEnd) > 0) break
+          if (next.compare(rangeStart) < 0) continue
+          if (inRange++ >= MAX_OCCURRENCES_PER_EVENT || budget.results <= 0) break
+          budget.results--
+          pushOccurrence(next)
         }
       } else {
         const dtstart = ev.startDate
