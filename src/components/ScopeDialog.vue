@@ -58,6 +58,20 @@ const { t } = useI18n()
 const choice = ref<string>(props.options[0]?.id ?? '')
 
 // New options (another event) must not keep a stale choice.
+//
+// The `?? ''` arm needs an empty option set, which no caller produces: both
+// parents pass a three-item list - `scopeOptions` in EventDialog and
+// `moveOptions` in useMoveScope - and neither mounts this dialog without one.
+// Unlike the guards in the other dialogs the type does not ask for it either,
+// because `opts[0]` is typed as the element rather than possibly-undefined, so
+// removing it passes `type-check` with exit 0 (measured, #244). It is kept as
+// the runtime half of that promise: without it an empty list writes `undefined`
+// into a `ref<string>`.
+//
+// No test is added for it on purpose. With no options the confirm button is
+// disabled whatever `choice` holds, so '' and undefined cannot be told apart
+// from outside the component: a test would cover the line without being able to
+// fail on it, which is worth less than this comment.
 watch(
   () => props.options,
   (opts) => {

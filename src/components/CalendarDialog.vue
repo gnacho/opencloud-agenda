@@ -82,6 +82,12 @@ const deleteQuestion = computed(() => {
   const n = props.eventCount ?? 0
   // Built from two whole sentences instead of concatenating fragments, so each
   // one can be translated with its own word order.
+  // The empty arm is unreachable: this question is only asked while deleting,
+  // which needs a calendar to delete, and `Calendar.displayName` is a required
+  // string. Measured (#244) and kept because the type requires it - the `?.`
+  // makes the expression `string | undefined` and `replace` takes neither an
+  // undefined nor a nullish second argument: `error TS2769: No overload matches
+  // this call`.
   const head = t('Delete the calendar "%{name}" and everything in it?').replace(
     '%{name}',
     props.calendar?.displayName ?? ''
