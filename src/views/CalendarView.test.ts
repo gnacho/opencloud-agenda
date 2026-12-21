@@ -147,7 +147,11 @@ const subCalls = {
 }
 const subSeam = {
   feedError: null as ((name: string, msg: string) => void) | null,
-  saveError: null as ((msg: string) => void) | null
+  saveError: null as ((msg: string) => void) | null,
+  // The identity the feeds are fetched with, read through the getters the view
+  // hands down rather than copied once at mount (#223).
+  userId: null as (() => string) | null,
+  token: null as (() => string) | null
 }
 
 // The QR dialog draws into a canvas through a third-party renderer, which
@@ -157,13 +161,15 @@ vi.mock('qr-creator', () => ({ default: { render: () => {} } }))
 
 vi.mock('@/composables/useSubscriptions', () => ({
   useSubscriptions: (
-    _userId: unknown,
-    _token: unknown,
+    userId: () => string,
+    token: () => string,
     feedError: (name: string, msg: string) => void,
     saveError: (msg: string) => void
   ) => {
     subSeam.feedError = feedError
     subSeam.saveError = saveError
+    subSeam.userId = userId
+    subSeam.token = token
     return {
       subscriptions,
       subscriptionEvents,
@@ -210,6 +216,8 @@ beforeEach(() => {
   Object.values(subCalls).forEach((fn) => fn.mockReset())
   subSeam.feedError = null
   subSeam.saveError = null
+  subSeam.userId = null
+  subSeam.token = null
 })
 
 afterEach(() => {
@@ -835,6 +843,74 @@ describe('dragging an event', () => {
   })
 })
 
+describe('the last three things the grid and the toolbar do', () => {
+  it('puts a resized occurrence back when the question is dismissed', async () => {
+    // Cancelling a resize has its own revert, separate from the one a cancelled
+    // drag uses (#223). Without it the occurrence keeps the length the user
+    // dragged it to, which was never written: the grid shows a duration the
+    // server does not have until the next reload.
+    const wrapper = mountView()
+    await nextTick()
+    const { arg, revert } = dropArg(
+      anEvent({ seriesUid: 'series-1' }),
+      new Date(2026, 2, 2, 9, 0),
+      new Date(2026, 2, 2, 10, 30)
+    )
+    await fc().eventResize(arg)
+    await nextTick()
+
+    const buttons = wrapper.findAll('[role="dialog"] button')
+    await buttons[buttons.length - 2].trigger('click')
+    await nextTick()
+
+    expect(revert).toHaveBeenCalled()
+    expect(calls.updateEvent).not.toHaveBeenCalled()
+  })
+
+  it('takes the tooltip down with the event it belongs to', async () => {
+    // The listeners go away with the element; the tooltip is shared and does
+    // not. Changing month with the pointer over an event leaves last month's
+    // tooltip floating over this month's grid, with no way to get rid of it
+    // short of hovering something else.
+    mountView()
+    await nextTick()
+    const el = document.createElement('div')
+    fc().eventDidMount({ el, event: { extendedProps: { event: anEvent() } } } as any)
+    el.dispatchEvent(new MouseEvent('mouseenter', { clientX: 10, clientY: 10 }))
+    await nextTick()
+    expect(tooltip()!.hidden).toBe(false)
+
+    fc().eventWillUnmount({ el, event: { extendedProps: { event: anEvent() } } } as any)
+    await nextTick()
+
+    expect(tooltip()!.hidden).toBe(true)
+  })
+
+  it('opens the file picker from the import button', async () => {
+    // The button is the only way in: the input itself is hidden, and a button
+    // wired to nothing looks exactly like a button wired to something.
+    const wrapper = mountView()
+    await nextTick()
+    const input = wrapper.find('input[type="file"]').element as HTMLInputElement
+    const clicked = vi.fn()
+    input.addEventListener('click', clicked)
+
+    await wrapper.find('.btn-cal-transfer').trigger('click')
+
+    expect(clicked).toHaveBeenCalled()
+  })
+
+  it('offers no import while no calendar is the active one', async () => {
+    // An import needs a destination. Offered without one, the file is read and
+    // then dropped, which reads as an import that silently did nothing.
+    activeCalendarHref.value = null
+    const wrapper = mountView()
+    await nextTick()
+
+    expect(wrapper.find('.btn-cal-transfer').attributes('disabled')).toBeDefined()
+  })
+})
+
 // --- answering the scope question -------------------------------------------
 
 /** Picks one of the three scopes in the dialog and presses the confirm button. */
@@ -1410,6 +1486,17 @@ describe('a subscription in the sidebar', () => {
     expect(wrapper.findComponent(SubscriptionDialog).exists()).toBe(false)
   })
 
+  it('fetches the feeds as the user who is signed in', async () => {
+    // Both are read through a getter, not copied at mount: the proxy needs the
+    // token to fetch a feed, and a stale one means every feed fails at once with
+    // nothing in common but the moment it started.
+    mountView()
+    await nextTick()
+
+    expect(subSeam.userId!()).toBe('p1')
+    expect(subSeam.token!()).toBe('token')
+  })
+
   it('names the feed that failed when it reports it', async () => {
     // One of the two callbacks the view hands to the composable, and the only
     // way a feed failure reaches the screen at all. With several feeds
@@ -1813,6 +1900,24 @@ describe('the calendar dialog', () => {
   const nameField = (wrapper: any) => wrapper.find('.cal-dialog input[type="text"]')
   const colourField = (wrapper: any) => wrapper.find('.cal-dialog input[type="color"]')
   const submit = (wrapper: any) => wrapper.find('.cal-dialog .actions .primary')
+
+  it('shows a rejection that is not an Error as text', async () => {
+    // Everything this app throws is an Error, but the dialog shows whatever
+    // comes back from a library or a bare `throw 'string'` underneath it, and
+    // the alternative is a dialog that reports [object Object] or nothing at
+    // all while staying open.
+    calls.createCalendar.mockRejectedValueOnce('Quota exceeded')
+    const wrapper = mountView()
+    await nextTick()
+    await wrapper.find('.btn-new-cal').trigger('click')
+    await nextTick()
+    await nameField(wrapper).setValue('Another')
+    await submit(wrapper).trigger('click')
+    await nextTick()
+    await nextTick()
+
+    expect(wrapper.find('.cal-dialog').text()).toContain('Quota exceeded')
+  })
 
   it('writes a new name and leaves the colour alone', async () => {
     const wrapper = mountView()
