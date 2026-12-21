@@ -115,6 +115,13 @@ export function registerTokenRevocationOnLogout() {
   purgeLegacyTokens()
 
   const authStore = useAuthStore()
+  // The `|| ''` arm is taken by any tab that opens logged out, and nothing can
+  // tell it apart from the `undefined` it replaces: the only reader is
+  // `revokeToken`, which returns early on a falsy bearer either way. Measured
+  // (#250) - removing it passes the whole suite, 1,445 tests - and kept for the
+  // same reason as the assignment at the end of this watch, which #172 recorded
+  // as unobservable too: a logged-out tab should not be holding a bearer token,
+  // and `lastBearer` is declared as a string.
   let lastBearer = authStore.accessToken || ''
   watch(
     () => authStore.accessToken,
