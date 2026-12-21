@@ -170,6 +170,68 @@ describe('splitCalendarObjects', () => {
     ])
   })
 
+  it('names a skipped event only when its SUMMARY is text', () => {
+    // Issue #272: `typeof summary === 'string' ? summary : undefined`, and the
+    // arm where it is not text. Measured rather than assumed, since the whole
+    // question was whether a real body produces it: `SUMMARY;VALUE=DATE` is
+    // accepted syntax and ical.js hands it back as an ICAL.Time. The message
+    // shown to the user interpolates this field, so without the guard the row
+    // reporting a skipped event reads as an object rather than a name - and the
+    // event it is about would be the one thing the message failed to say.
+    const ics = vcalendar(
+      'BEGIN:VEVENT',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260306T090000Z',
+      'SUMMARY;VALUE=DATE:20260101',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:no-start',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY;VALUE=DATE:20260101',
+      'END:VEVENT'
+    )
+
+    const { objects, skipped } = splitCalendarObjects(ics)
+
+    expect(objects).toEqual([])
+    expect(skipped).toEqual([
+      { reason: 'missing UID', summary: undefined },
+      { reason: 'missing DTSTART', summary: undefined }
+    ])
+    // Not merely absent from the object: nothing that is not a string is
+    // carried, so there is no second shape for the UI to handle.
+    expect(skipped.every((s) => s.summary === undefined)).toBe(true)
+  })
+
+  it('drops a time zone that has no TZID and keeps the events', () => {
+    // Issue #272: a VTIMEZONE with no TZID is legal input and cannot be asked
+    // for by name, so it is not indexed. What must not happen is the import
+    // failing, or the ordinary zones around it being lost with it.
+    const nameless = [
+      'BEGIN:VTIMEZONE',
+      'BEGIN:STANDARD',
+      'DTSTART:19700101T000000',
+      'TZOFFSETFROM:+0100',
+      'TZOFFSETTO:+0100',
+      'END:STANDARD',
+      'END:VTIMEZONE'
+    ]
+    const ics = vcalendar(
+      ...nameless,
+      ...BERLIN,
+      ...vevent('a', ['DTSTART;TZID=Europe/Berlin:20260306T090000'])
+    )
+
+    const { objects, skipped } = splitCalendarObjects(ics)
+
+    expect(objects).toHaveLength(1)
+    expect(skipped).toEqual([])
+    // The named zone the event refers to travels with it, and the anonymous one
+    // is simply not there - there is no TZID anything could point at.
+    expect(objects[0].ics).toContain('TZID:Europe/Berlin')
+    expect(objects[0].ics.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
+  })
+
   it('rejects input that is not an iCalendar file', () => {
     expect(() => splitCalendarObjects('<!doctype html><html></html>')).toThrow(
       /not a valid icalendar/i
@@ -191,6 +253,32 @@ describe('joinCalendarObjects', () => {
     expect(out.match(/BEGIN:VCALENDAR/g)).toHaveLength(1)
     expect(out).toContain('UID:a')
     expect(out).toContain('UID:b')
+  })
+
+  it('copies a time zone with no TZID through instead of merging it', () => {
+    // Issue #272: deduplication is by TZID, and a VTIMEZONE without one cannot
+    // be compared to anything - two of them may describe different offsets. The
+    // export copies through whatever it cannot read rather than dropping it, so
+    // both arrive, where the named zone beside them arrives once. An export is
+    // the file a user keeps, and losing a block from it is worse than repeating
+    // one.
+    const nameless = [
+      'BEGIN:VTIMEZONE',
+      'BEGIN:STANDARD',
+      'DTSTART:19700101T000000',
+      'TZOFFSETFROM:+0100',
+      'TZOFFSETTO:+0100',
+      'END:STANDARD',
+      'END:VTIMEZONE'
+    ]
+    const out = joinCalendarObjects([
+      vcalendar(...nameless, ...BERLIN, ...vevent('a')),
+      vcalendar(...nameless, ...BERLIN, ...vevent('b'))
+    ])
+
+    expect(countEvents(out)).toBe(2)
+    expect(out.match(/BEGIN:VTIMEZONE/g)).toHaveLength(3)
+    expect(out.match(/TZID:Europe\/Berlin/g)).toHaveLength(1)
   })
 
   it('writes each time zone once', () => {
