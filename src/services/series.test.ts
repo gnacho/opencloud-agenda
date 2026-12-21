@@ -469,6 +469,64 @@ describe('patchSeriesIcs', () => {
   })
 })
 
+describe('a series whose end the server never stated', () => {
+  // Issue #262: DTEND is rewritten if there is one, DURATION if there is one
+  // instead, and before this neither case left nothing written at all. An
+  // all-day series frequently arrives with just a DTSTART, so this is an
+  // ordinary body and not a damaged one.
+  const NO_END = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:x',
+    'BEGIN:VEVENT',
+    'UID:n1',
+    'DTSTAMP:20260101T000000Z',
+    'DTSTART;VALUE=DATE:20260105',
+    'RRULE:FREQ=WEEKLY;COUNT=4',
+    'SUMMARY:Inventario',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    ''
+  ].join('\r\n')
+
+  it('states the new end instead of dropping the change', () => {
+    // Measured before the fix: the output was 'DTSTART;VALUE=DATE:20260112' and
+    // the RRULE, with no end of any kind - so a two-day stocktake was saved as
+    // the one day the absent DTEND implies, silently, and came back shortened.
+    const out = patchSeriesIcs(NO_END, 'n1', {
+      title: 'Inventario',
+      start: new Date(2026, 0, 12),
+      end: new Date(2026, 0, 14),
+      allDay: true
+    })
+
+    expect(lines(out, /^DTSTART/)).toEqual(['DTSTART;VALUE=DATE:20260112'])
+    expect(lines(out, /^DTEND/)).toEqual(['DTEND;VALUE=DATE:20260114'])
+    // Written as a date, like the series it belongs to, and with no zone on it.
+    expect(out).not.toMatch(/DTEND[^\r\n]*T\d{6}/)
+    expect(out).not.toMatch(/DTEND;TZID/)
+    expect(lines(out, /^DURATION/)).toEqual([])
+  })
+
+  it('leaves a timed series with a DURATION on its DURATION', () => {
+    // The arm next to it, so the fix cannot have taken the DURATION road: a
+    // body that states its length that way keeps stating it that way.
+    const withDuration = NO_END.replace(
+      'DTSTART;VALUE=DATE:20260105',
+      'DTSTART;TZID=Europe/Madrid:20260105T100000\r\nDURATION:PT1H'
+    )
+    const out = patchSeriesIcs(withDuration, 'n1', {
+      title: 'Inventario',
+      start: new Date('2026-01-05T09:00:00Z'),
+      end: new Date('2026-01-05T11:00:00Z'),
+      allDay: false
+    })
+
+    expect(lines(out, /^DURATION/)).toEqual(['DURATION:PT2H'])
+    expect(lines(out, /^DTEND/)).toEqual([])
+  })
+})
+
 describe('excludeOccurrenceIcs', () => {
   it('deletes a moved occurrence by its RECURRENCE-ID, override included', () => {
     const before = parseEvents(SERIES, 'h')
@@ -629,6 +687,56 @@ describe('truncateSeriesIcs', () => {
     expect(lines(out, /^RRULE:FREQ=WEEKLY/)).toEqual(['RRULE:FREQ=WEEKLY;UNTIL=20260118'])
     const kept = parseEvents(out, 'h').map((e) => e.start.getTime())
     expect(kept).toEqual([new Date(2026, 0, 5).getTime(), new Date(2026, 0, 12).getTime()])
+  })
+})
+
+describe('a series made of RDATEs with no rule at all', () => {
+  // Issue #262: truncateSeriesIcs cuts a series by putting UNTIL on its rule,
+  // and the arm where there is no rule had never run. A series whose dates are
+  // all listed as RDATEs is legal iCalendar and some generators emit it, so
+  // cutting it short rests entirely on the RDATE filtering - nothing was
+  // checking that the filtering alone does the whole job.
+  const RDATE_ONLY = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:x',
+    ...VTZ,
+    'BEGIN:VEVENT',
+    'UID:r1',
+    'DTSTAMP:20260101T000000Z',
+    'DTSTART;TZID=Europe/Madrid:20260105T100000',
+    'DTEND;TZID=Europe/Madrid:20260105T110000',
+    'RDATE;TZID=Europe/Madrid:20260112T100000',
+    'RDATE;TZID=Europe/Madrid:20260126T100000',
+    'SUMMARY:Comite',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    ''
+  ].join('\r\n')
+
+  it('drops the listed dates after the cut and invents no rule', () => {
+    const out = truncateSeriesIcs(RDATE_ONLY, 'r1', new Date('2026-01-19T09:00:00Z'))!
+
+    expect(out).not.toBeNull()
+    // No RRULE appears where there was none: an UNTIL on a rule that does not
+    // exist would turn a three-date series into a recurring one. Asserted on
+    // the VEVENT alone, since the VTIMEZONE carries rules of its own.
+    expect(out.split('BEGIN:VEVENT')[1]).not.toMatch(/RRULE/)
+    expect(lines(out, /^RDATE/)).toEqual(['RDATE;TZID=Europe/Madrid:20260112T100000'])
+    // The DTSTART is left where it was, since the cut is after it.
+    expect(lines(out, /^DTSTART;TZID/)).toEqual(['DTSTART;TZID=Europe/Madrid:20260105T100000'])
+    // Read back, only the surviving RDATE comes out. The 5 Jan occurrence the
+    // DTSTART defines is missing, and that is #264 - measured as a fault of the
+    // expansion rather than of this writer: ical.js's own iterator drops it for
+    // any RDATE-only body, with or without a cut. Asserted as it currently is
+    // so the fix for #264 shows up here as a failure rather than going unseen.
+    expect(starts(out)).toEqual(['2026-01-12T09:00:00.000Z'])
+  })
+
+  it('refuses to cut such a series before its own start', () => {
+    // The same answer as for a ruled series: nothing left to keep, so the
+    // caller deletes the object rather than writing an empty one.
+    expect(truncateSeriesIcs(RDATE_ONLY, 'r1', new Date('2026-01-01T09:00:00Z'))).toBeNull()
   })
 })
 
@@ -1354,6 +1462,78 @@ describe('splitSeriesIcs', () => {
       'new-uid'
     )
     expect(split).toEqual({ truncated: null, created: null })
+  })
+})
+
+describe('a stored body with no series in it', () => {
+  // Issue #262: every writer begins by finding the master and throwing if there
+  // is none, and not one of those five guards had ever run. They are reachable
+  // from a real server - a resource holding only a VTODO, an empty VCALENDAR, a
+  // body another client rewrote without the VEVENT - and what matters is that
+  // they refuse rather than carry on and PUT a corrupt object over the user's
+  // data. The message ends up in front of the user, so it is pinned too.
+  const VTODO_ONLY = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:x',
+    'BEGIN:VTODO',
+    'UID:s1',
+    'DTSTAMP:20260101T000000Z',
+    'SUMMARY:Comprar pan',
+    'END:VTODO',
+    'END:VCALENDAR',
+    ''
+  ].join('\r\n')
+  const EMPTY = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:x', 'END:VCALENDAR', ''].join('\r\n')
+  const fields = {
+    title: 'Reunion',
+    start: new Date('2026-01-26T09:00:00Z'),
+    end: new Date('2026-01-26T10:00:00Z'),
+    allDay: false
+  }
+  const jan26 = new Date('2026-01-26T09:00:00Z')
+
+  it('refuses every series edit on a resource that holds only a VTODO', () => {
+    const noVevent = /No VEVENT found in calendar data/
+    expect(() => patchSeriesIcs(VTODO_ONLY, 's1', fields)).toThrow(noVevent)
+    expect(() => excludeOccurrenceIcs(VTODO_ONLY, 's1', jan26, false)).toThrow(noVevent)
+    expect(() => truncateSeriesIcs(VTODO_ONLY, 's1', jan26)).toThrow(noVevent)
+    expect(() => overrideInstanceIcs(VTODO_ONLY, 's1', jan26, fields)).toThrow(noVevent)
+    expect(() => splitSeriesIcs(VTODO_ONLY, 's1', jan26, fields, 'new-uid')).toThrow(noVevent)
+  })
+
+  it('refuses them on an empty VCALENDAR too', () => {
+    // The same answer by a different road: there is no subcomponent at all
+    // rather than one of the wrong kind.
+    expect(() => patchSeriesIcs(EMPTY, 's1', fields)).toThrow(/No VEVENT/)
+    expect(() => splitSeriesIcs(EMPTY, 's1', jan26, fields, 'new-uid')).toThrow(/No VEVENT/)
+  })
+
+  it('declines to split a series that has no DTSTART, rather than guessing', () => {
+    // Issue #262: `if (!masterStart) throw new Error('A recurring series needs
+    // a DTSTART')` is unreachable, measured rather than argued - splitSeriesIcs
+    // runs truncateSeriesIcs first, and that returns null for a master with no
+    // start, so the split is already over before its own guard is read. What
+    // the caller sees is the null pair, which is what this pins; the throw is
+    // documented in place.
+    const noStart = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:s1',
+      'DTSTAMP:20260101T000000Z',
+      'RRULE:FREQ=WEEKLY;COUNT=6',
+      'SUMMARY:Reunion',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    expect(splitSeriesIcs(noStart, 's1', jan26, fields, 'new-uid')).toEqual({
+      truncated: null,
+      created: null
+    })
   })
 })
 

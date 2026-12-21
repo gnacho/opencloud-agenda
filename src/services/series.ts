@@ -181,6 +181,14 @@ export function patchSeriesIcs(
           'duration',
           ICAL.Duration.fromSeconds(Math.round(duration / 1000))
         )
+      } else {
+        // Neither: an event whose end the server never stated, which is what a
+        // generator writing all-day series tends to produce. Measured for #262:
+        // moving and lengthening one wrote the new DTSTART and nothing else, so
+        // the new length was dropped without a word and the next read put the
+        // series back at the implied one day. State the end rather than leave
+        // it implied, in the same kind the series is written in.
+        setDateProperty(vevent, 'dtend', shiftTime(newStart, duration), tzidOf(startProp))
       }
       if (delta !== 0) {
         for (const ex of vevent.getAllProperties('exdate')) {
@@ -405,9 +413,17 @@ export function splitSeriesIcs(
 
   const comp = new ICAL.Component(ICAL.parse(existingIcs))
   const master = editableEvent(comp, seriesUid)
+  // Unreachable for the same reason as the DTSTART guard below (#262):
+  // truncateSeriesIcs has already thrown on a body with no VEVENT in it, so a
+  // split never reads this. Kept as this function's own precondition.
   if (!master) throw new Error('No VEVENT found in calendar data')
   const startProp = master.getFirstProperty('dtstart')
   const masterStart = startProp?.getFirstValue() as ICAL.Time | undefined
+  // Unreachable from here, measured for #262: truncateSeriesIcs runs first and
+  // returns null for a master with no start, so the split is already over
+  // above. Kept because it is the precondition the code below actually has -
+  // every line after this dereferences masterStart - and the order of those two
+  // calls is not something this function should depend on.
   if (!masterStart) throw new Error('A recurring series needs a DTSTART')
 
   const uid = master.getFirstPropertyValue('uid') as string
@@ -497,6 +513,10 @@ export function splitSeriesIcs(
     // The slot moves with the series; the time the user gave that event keeps
     // being its own (like any other edit of a single event).
     const movedRid = moved.getFirstProperty('recurrence-id')
+    // The else arm is unreachable (#262): the loop above skips any override
+    // without a RECURRENCE-ID, so the clone being re-pointed here always has
+    // one. Written as a check rather than an assertion because the clone is a
+    // separate object from the one that was tested.
     if (movedRid) movedRid.setValue(shiftTime(movedRid.getFirstValue() as ICAL.Time, delta))
     created.addSubcomponent(moved)
   }
