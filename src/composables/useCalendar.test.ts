@@ -782,6 +782,66 @@ describe('fetchEvents is asked for a window, not for everything', () => {
   })
 })
 
+// Issue #229: a series write cannot be patched into the list - it can create or
+// remove whole objects - so each of the three ends with a re-read. Which range
+// that re-read asks for was never asserted, and it was the wrong one.
+
+describe('the range a series edit re-reads', () => {
+  /** The visible range of the last fetch, which is what the grid is showing. */
+  function lastFocus() {
+    const [, , , , , focus] = fetchEvents.mock.calls[fetchEvents.mock.calls.length - 1]
+    return focus as { from: Date; to: Date }
+  }
+
+  const aSeriesEvent = { ...makeEvent(TAGGED.href), seriesUid: 'series-1' }
+
+  it.each([
+    { what: 'one occurrence', write: 'updateInstance' as const },
+    { what: 'this and following', write: 'updateSeriesFrom' as const },
+    { what: 'the whole series', write: 'moveSeries' as const }
+  ])('reads back the month on screen after editing $what', async ({ write }) => {
+    // `loadEvents` replaces the list rather than merging into it, so a reload of
+    // the wrong range does not just waste a request: it empties the month the
+    // user is looking at, and leaves it empty until the view is navigated away
+    // and back. On the current month the padding hides it, which is why this
+    // went unreported for as long as it did.
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    fetchEvents.mockClear()
+
+    if (write === 'moveSeries') await c.moveSeries(aSeriesEvent, new Date(Date.UTC(2026, 2, 2)))
+    else await c[write](aSeriesEvent)
+
+    expect(fetchEvents).toHaveBeenCalledTimes(1)
+    expect(lastFocus().from.toISOString()).toBe(MARCH.from.toISOString())
+    expect(lastFocus().to.toISOString()).toBe(MARCH.to.toISOString())
+  })
+
+  it('follows the grid when the user moves to another month first', async () => {
+    // The range is whatever was asked for last, not whatever was asked for
+    // first: a reload pinned to the first render is the same bug one month out.
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    await c.loadEvents(APRIL.from, APRIL.to)
+    fetchEvents.mockClear()
+
+    await c.updateInstance(aSeriesEvent)
+
+    expect(lastFocus().from.toISOString()).toBe(APRIL.from.toISOString())
+  })
+
+  it('has nothing to read back before the grid has said which dates it shows', async () => {
+    // Reachable: the dialog can be opened from a search result, and a reload of
+    // a range nobody asked for is a request whose answer has nowhere to go.
+    const c = await loadedWithCalendar(TAGGED)
+    fetchEvents.mockClear()
+
+    await c.updateSeriesFrom(aSeriesEvent)
+
+    expect(fetchEvents).not.toHaveBeenCalled()
+  })
+})
+
 // Issue #118: the expansion guards drop occurrences without a word, and the
 // budget they write to was created inside fetchEvents and thrown away. Nothing
 // above it could tell a quiet day from a cut-short one.

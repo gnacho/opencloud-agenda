@@ -730,7 +730,13 @@ const {
   promptMoveScope,
   applyMoveScope,
   cancelMoveScope
-} = useMoveScope({ updateInstance, updateSeriesFrom, moveSeries, loadEvents, currentRange })
+} = useMoveScope({
+  updateInstance,
+  updateSeriesFrom,
+  moveSeries,
+  loadEvents,
+  currentRange: () => currentRange
+})
 
 // --- handlers ---
 // The dialog stays open until the server confirms: closing it before the await
