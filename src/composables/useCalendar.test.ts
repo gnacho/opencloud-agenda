@@ -782,6 +782,131 @@ describe('fetchEvents is asked for a window, not for everything', () => {
   })
 })
 
+// Issue #228: the three writes a series edit can be, measured as never executed
+// by any test. The view was already asserted to call the right one of the three
+// (#224) and the ICS surgery underneath them is covered to the last branch
+// (#218); this is the link in between, which decides what the surgery is asked
+// to do and where the request goes.
+
+describe('what each series write sends', () => {
+  /** An occurrence of a series, as the grid hands it over after an edit. */
+  function anOccurrence(over: Partial<CalendarEvent> = {}): CalendarEvent {
+    return {
+      uid: 'series-1-20260314T080000Z',
+      seriesUid: 'series-1',
+      title: 'Standup',
+      description: 'Daily',
+      location: 'Room 2',
+      start: new Date(Date.UTC(2026, 2, 14, 8, 0)),
+      end: new Date(Date.UTC(2026, 2, 14, 8, 30)),
+      allDay: false,
+      rrule: 'FREQ=WEEKLY;COUNT=10',
+      etag: 'etag-7',
+      calendarHref: `${TAGGED.href}series-1.ics`,
+      ...over
+    }
+  }
+
+  // The seven fields this app owns on an event. Any one of them left out of the
+  // object the surgery is given is silently dropped from what gets stored: the
+  // helpers below write the fields they are handed and nothing else, so a
+  // missing `rrule` unrolls a series into a single event and a missing `allDay`
+  // turns an all-day event into one that starts at midnight.
+  const EVERY_FIELD = {
+    title: 'Standup',
+    description: 'Daily',
+    location: 'Room 2',
+    start: new Date(Date.UTC(2026, 2, 14, 8, 0)),
+    end: new Date(Date.UTC(2026, 2, 14, 8, 30)),
+    allDay: false,
+    rrule: 'FREQ=WEEKLY;COUNT=10'
+  }
+
+  it('hands "this occurrence" the object, and every field of it', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+
+    await c.updateInstance(anOccurrence())
+
+    expect(updateInstanceFn).toHaveBeenCalledTimes(1)
+    const [href, event, fields] = updateInstanceFn.mock.calls[0]
+    expect(href).toBe(`${TAGGED.href}series-1.ics`)
+    expect((event as CalendarEvent).uid).toBe('series-1-20260314T080000Z')
+    expect(fields).toEqual(EVERY_FIELD)
+  })
+
+  it('hands "this and following" the same fields, plus a UID for the new half', async () => {
+    // Splitting a series leaves two objects on the server and the second one
+    // needs a UID of its own. Reusing the old one makes the two halves the same
+    // object as far as CalDAV is concerned, and the second PUT overwrites the
+    // first.
+    const c = await loadedWithCalendar(TAGGED)
+
+    await c.updateSeriesFrom(anOccurrence())
+
+    const [href, , fields, newUid] = updateSeriesFromFn.mock.calls[0]
+    expect(href).toBe(`${TAGGED.href}series-1.ics`)
+    expect(fields).toEqual(EVERY_FIELD)
+    expect(newUid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(newUid).not.toBe('series-1')
+  })
+
+  it('gives a different UID to every split, not one per session', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+
+    await c.updateSeriesFrom(anOccurrence())
+    await c.updateSeriesFrom(anOccurrence({ start: new Date(Date.UTC(2026, 2, 21, 8, 0)) }))
+
+    const [first, second] = updateSeriesFromFn.mock.calls.map((call) => call[3])
+    expect(first).not.toBe(second)
+  })
+
+  it('patches the series by its own UID, not by the UID of the occurrence', async () => {
+    // The UID of an occurrence is synthetic - the series UID with its start
+    // stuck on the end - and there is no object on the server by that name. Sent
+    // as it is, the whole-series move is a PUT to something that does not exist.
+    const c = await loadedWithCalendar(TAGGED)
+
+    await c.moveSeries(anOccurrence(), new Date(Date.UTC(2026, 2, 14, 7, 0)))
+
+    const [href, seriesUid, fields, originalStart] = patchRecurringEvent.mock.calls[0]
+    expect(href).toBe(`${TAGGED.href}series-1.ics`)
+    expect(seriesUid).toBe('series-1')
+    expect(fields).toEqual(EVERY_FIELD)
+    // Where the event was before the drag, which is what the offset is measured
+    // from: handed the new start instead, the series moves by nothing at all.
+    expect((originalStart as Date).toISOString()).toBe('2026-03-14T07:00:00.000Z')
+  })
+
+  it('falls back to the event UID when there is no series UID', async () => {
+    // An event with an RRULE and no overrides is its own series: it is the
+    // master object, so its own UID is the one to patch. Without the fallback
+    // the request goes to `undefined` and the series is never touched.
+    const c = await loadedWithCalendar(TAGGED)
+
+    await c.moveSeries(
+      anOccurrence({ uid: 'weekly-1', seriesUid: undefined }),
+      new Date(Date.UTC(2026, 2, 14, 7, 0))
+    )
+
+    expect(patchRecurringEvent.mock.calls[0][1]).toBe('weekly-1')
+  })
+
+  it('leaves out what the server owns and this app does not edit', async () => {
+    // The etag, the colour and the attendees are not part of a series edit: sent
+    // as fields, they would be written back into the stored object from whatever
+    // the grid happened to be holding.
+    const c = await loadedWithCalendar(TAGGED)
+
+    await c.updateInstance(
+      anOccurrence({ color: '#ff0000', organizer: { email: 'mailto:a@example.org' } })
+    )
+
+    expect(Object.keys(updateInstanceFn.mock.calls[0][2] as object).sort()).toEqual(
+      ['allDay', 'description', 'end', 'location', 'rrule', 'start', 'title'].sort()
+    )
+  })
+})
+
 // Issue #229: a series write cannot be patched into the list - it can create or
 // remove whole objects - so each of the three ends with a re-read. Which range
 // that re-read asks for was never asserted, and it was the wrong one.
