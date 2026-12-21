@@ -844,3 +844,245 @@ describe('a browser that reports UTC as the user zone', () => {
     expect(ends[ends.length - 1]).toBe('DTEND:20260126T130000Z')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #199: the arguments the client hands the series writers. Each of the
+// methods below picks a uid, an instant and a shape out of the occurrence the
+// user clicked, and every one of those choices passed the suite unasserted.
+// ---------------------------------------------------------------------------
+
+describe('what the client tells the series writers', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const client = () => new CalDavClient('https://cloud.example', 'u', 'u', 't')
+  const HREF = 'https://cloud.example/caldav/u/personal/s1.ics'
+
+  // Two masters in one resource. RFC 4791 4.1 asks for one uid per resource,
+  // and other clients write files like this anyway - which is what makes the
+  // uid the client passes matter: `editableEvent` falls back to the first
+  // master in the file when it finds no match, so a wrong uid is not an error,
+  // it lands on somebody else's series.
+  const TWO_SERIES = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VEVENT',
+    'UID:other-9',
+    'SUMMARY:Other series',
+    'DTSTART:20260302T080000Z',
+    'DTEND:20260302T083000Z',
+    'RRULE:FREQ=DAILY;COUNT=5',
+    'END:VEVENT',
+    'BEGIN:VEVENT',
+    'UID:s1',
+    'SUMMARY:Standup',
+    'DTSTART:20260302T090000Z',
+    'DTEND:20260302T093000Z',
+    'RRULE:FREQ=DAILY;COUNT=5',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\r\n')
+
+  // One series with an occurrence the user had already dragged to the evening:
+  // its RECURRENCE-ID is the slot it belongs to, its DTSTART is where it sits.
+  const MOVED = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VEVENT',
+    'UID:s1',
+    'SUMMARY:Standup',
+    'DTSTART:20260302T090000Z',
+    'DTEND:20260302T093000Z',
+    'RRULE:FREQ=DAILY;COUNT=5',
+    'END:VEVENT',
+    'BEGIN:VEVENT',
+    'UID:s1',
+    'RECURRENCE-ID:20260304T090000Z',
+    'SUMMARY:Standup moved',
+    'DTSTART:20260304T160000Z',
+    'DTEND:20260304T163000Z',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\r\n')
+
+  const ALL_DAY = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VEVENT',
+    'UID:s1',
+    'SUMMARY:Holiday',
+    'DTSTART;VALUE=DATE:20260302',
+    'DTEND;VALUE=DATE:20260303',
+    'RRULE:FREQ=DAILY;COUNT=5',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\r\n')
+
+  /** GET answers with `stored`; writes answer 204. Returns what was sent. */
+  function stubServer(stored: string) {
+    const calls: { url: string; method: string; body: string; headers: Record<string, string> }[] =
+      []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        calls.push({
+          url: String(url),
+          method,
+          body: String(init.body ?? ''),
+          headers: (init.headers ?? {}) as Record<string, string>
+        })
+        return method === 'GET'
+          ? new Response(stored, { status: 200, headers: { ETag: '"v1"' } })
+          : new Response(null, { status: 204, headers: { ETag: '"v2"' } })
+      })
+    )
+    return calls
+  }
+
+  /** Which VEVENT, named by the field `by`, ended up carrying `property`. */
+  const carriers = (ics: string, property: RegExp, by = 'SUMMARY') =>
+    ics
+      .split(/BEGIN:VEVENT/)
+      .slice(1)
+      .filter((block) => property.test(block))
+      .map((block) => block.match(new RegExp(`${by}:([^\\r\\n]*)`))?.[1])
+
+  /** An occurrence of s1 as the views hand it over. */
+  const occurrence = (over: Record<string, unknown> = {}) => ({
+    uid: 's1_1772614800',
+    seriesUid: 's1',
+    title: 'Standup',
+    start: new Date(Date.UTC(2026, 2, 4, 9, 0)),
+    end: new Date(Date.UTC(2026, 2, 4, 9, 30)),
+    allDay: false,
+    recurrenceId: new Date(Date.UTC(2026, 2, 4, 9, 0)),
+    calendarHref: HREF,
+    ...over
+  })
+
+  const fields = {
+    title: 'Standup',
+    start: new Date(Date.UTC(2026, 2, 4, 11, 0)),
+    end: new Date(Date.UTC(2026, 2, 4, 11, 30)),
+    allDay: false
+  }
+
+  it('excludes an occurrence of the series it was asked about', async () => {
+    // `uid` on an occurrence is synthetic - the series uid with the instant
+    // appended - so it matches no VEVENT in the file. Passed instead of
+    // seriesUid, the fallback excludes a day of the other series in the
+    // resource and leaves the one the user deleted untouched.
+    const calls = stubServer(TWO_SERIES)
+    await client().deleteOccurrence(HREF, occurrence())
+
+    expect(carriers(calls[1].body, /EXDATE/)).toEqual(['Standup'])
+  })
+
+  it('excludes the slot an occurrence belongs to, not where it was moved to', async () => {
+    // For an occurrence the user had already dragged elsewhere, `start` is the
+    // new position and the RECURRENCE-ID is the slot the series generated.
+    // EXDATE is matched against the slot, so excluding by `start` writes a date
+    // no occurrence has and the day the user deleted comes back.
+    const calls = stubServer(MOVED)
+    await client().deleteOccurrence(
+      HREF,
+      occurrence({ start: new Date(Date.UTC(2026, 2, 4, 16, 0)) })
+    )
+
+    expect(calls[1].body).toContain('EXDATE:20260304T090000Z')
+    expect(calls[1].body).not.toContain('EXDATE:20260304T160000Z')
+  })
+
+  it('excludes an all-day occurrence as a date rather than an instant', async () => {
+    // RFC 5545 3.8.5.1: an EXDATE has to match the value type of the DTSTART it
+    // excludes. Written as a UTC timestamp against a DATE-valued series it
+    // matches nothing, so the deleted day reappears.
+    const calls = stubServer(ALL_DAY)
+    await client().deleteOccurrence(
+      HREF,
+      occurrence({
+        allDay: true,
+        start: new Date(Date.UTC(2026, 2, 4)),
+        end: new Date(Date.UTC(2026, 2, 5)),
+        recurrenceId: new Date(Date.UTC(2026, 2, 4))
+      })
+    )
+
+    expect(calls[1].body).toContain('EXDATE;VALUE=DATE:20260304')
+  })
+
+  it('overrides an instance of the series it was asked about', async () => {
+    // Same choice as the exclusion above, on the write that edits one
+    // occurrence: with the instance's own uid the override is attached to the
+    // other series and the edited day is left as it was.
+    const calls = stubServer(TWO_SERIES)
+    await client().updateInstance(HREF, occurrence(), fields)
+
+    // Named by uid rather than by summary: the override carries the title the
+    // user typed either way, so the summary cannot tell the two apart.
+    expect(carriers(calls[1].body, /RECURRENCE-ID/, 'UID')).toEqual(['s1'])
+  })
+
+  it('splits a series into the old object and a new one beside it', async () => {
+    // "This and following" keeps the occurrences before the cut on the
+    // resource that holds them and writes the ones from the cut on as a new
+    // object in the same collection. PUT onto the same href instead and the
+    // second write erases the first.
+    const calls = stubServer(TWO_SERIES)
+    await client().updateSeriesFrom(HREF, occurrence(), fields, 'new-1')
+
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'PUT', 'PUT'])
+    expect(calls[1].url).toBe(HREF)
+    expect(calls[1].headers['If-Match']).toBe('"v1"')
+    expect(calls[2].url).toBe('https://cloud.example/caldav/u/personal/new-1.ics')
+    expect(calls[2].headers['If-None-Match']).toBe('*')
+  })
+
+  it('edits the series in place when the cut falls on its first occurrence', async () => {
+    // Nothing is left behind to keep, so there is no split to write: the edit
+    // is an ordinary series edit, and the method has to stop there. Falling
+    // through writes a second object holding a copy of the same series.
+    const calls = stubServer(TWO_SERIES)
+    await client().updateSeriesFrom(
+      HREF,
+      occurrence({
+        start: new Date(Date.UTC(2026, 2, 2, 9, 0)),
+        recurrenceId: new Date(Date.UTC(2026, 2, 2, 9, 0))
+      }),
+      { ...fields, start: new Date(Date.UTC(2026, 2, 2, 11, 0)) },
+      'new-1'
+    )
+
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'PUT'])
+    expect(calls[1].url).toBe(HREF)
+  })
+
+  it('deletes the whole object when the truncation starts at the first occurrence', async () => {
+    // "Delete this and following" from the first instance means no occurrence
+    // survives. Truncating instead would leave a series with no occurrences on
+    // the server - an object no client can show and the user cannot reach.
+    const calls = stubServer(TWO_SERIES)
+    await client().deleteSeriesFrom(
+      HREF,
+      occurrence({
+        start: new Date(Date.UTC(2026, 2, 2, 9, 0)),
+        recurrenceId: new Date(Date.UTC(2026, 2, 2, 9, 0))
+      })
+    )
+
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'DELETE'])
+    expect(calls[1].headers['If-Match']).toBe('"v1"')
+  })
+
+  it('refuses to write when the stored body cannot be parsed', async () => {
+    // Every series method wraps its parse in the same try/catch, and the point
+    // of it is to stop before the PUT: swallowed, the write goes out built from
+    // whatever the failed parse left behind.
+    const calls = stubServer('not an iCalendar file at all')
+
+    await expect(client().deleteOccurrence(HREF, occurrence())).rejects.toThrow(
+      /Failed to parse existing calendar data/
+    )
+    expect(calls.map((c) => c.method)).toEqual(['GET'])
+  })
+})
