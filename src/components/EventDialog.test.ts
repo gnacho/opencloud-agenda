@@ -397,6 +397,180 @@ describe('the numbers the form starts on', () => {
   })
 })
 
+// Issue #236: the recurrence controls themselves. Their labels were asserted
+// (above) and the controls were never operated by any test, so what the user
+// picks and what gets written were never connected.
+
+describe('picking how a monthly series repeats', () => {
+  /** A monthly event on Tuesday the 10th, the 2nd Tuesday of March 2026. */
+  function monthlyDialog() {
+    return dialog({
+      event: event({
+        rrule: 'FREQ=MONTHLY',
+        seriesUid: undefined,
+        start: new Date(2026, 2, 10, 9, 0),
+        end: new Date(2026, 2, 10, 10, 0)
+      })
+    })
+  }
+
+  const radio = (w: VueWrapper, value: string) => w.find(`.repeat-monthly input[value=${value}]`)
+
+  it('writes the weekday rule when the user picks "On the 2nd Tue"', async () => {
+    // The two radios are the whole choice: "the 10th of every month" and "the
+    // second Tuesday of every month" are different dates in most months, and
+    // picking one has to be what reaches the server.
+    const w = monthlyDialog()
+
+    await radio(w, 'NTHWEEKDAY').setValue()
+    await save(w)
+
+    const rrule = payload(w, 'update').rrule as string
+    expect(rrule).toContain('BYDAY=2TU')
+    expect(rrule).not.toContain('BYMONTHDAY')
+  })
+
+  it('goes back to the day of the month when the user picks it back', async () => {
+    // Going back has to be a real change, not a no-op: the dialog opens on
+    // DAYOFMONTH, so a radio that only works in one direction looks right
+    // until somebody changes their mind.
+    //
+    // Measured: "on day 10" is written as a plain FREQ=MONTHLY, with no
+    // BYMONTHDAY - the day comes from DTSTART, which is what the RFC says a
+    // monthly rule without BYMONTHDAY means. So what this asserts is the
+    // absence of the weekday rule, which is the whole difference.
+    const w = monthlyDialog()
+
+    await radio(w, 'NTHWEEKDAY').setValue()
+    await radio(w, 'DAYOFMONTH').setValue()
+    await save(w)
+
+    expect(payload(w, 'update').rrule).toBe('FREQ=MONTHLY')
+  })
+
+  it('counts a pick as touching the recurrence', async () => {
+    // A rule the form cannot express is kept as the server sent it unless the
+    // user edited the recurrence. Picking a radio is editing it: not marked,
+    // the choice is built and then thrown away in favour of the original rule.
+    const w = dialog({
+      event: event({
+        rrule: 'FREQ=MONTHLY;BYSETPOS=2;BYDAY=TU,WE',
+        seriesUid: undefined,
+        start: new Date(2026, 2, 10, 9, 0),
+        end: new Date(2026, 2, 10, 10, 0)
+      })
+    })
+
+    await radio(w, 'NTHWEEKDAY').setValue()
+    await save(w)
+
+    const rrule = payload(w, 'update').rrule as string
+    expect(rrule).toContain('BYDAY=2TU')
+    expect(rrule).not.toContain('BYSETPOS')
+  })
+})
+
+describe('picking which weekdays a weekly series falls on', () => {
+  const day = (w: VueWrapper, code: string) => w.find(`.repeat-days input[value=${code}]`)
+
+  async function weekly() {
+    const w = dialog({
+      event: event({
+        rrule: 'FREQ=WEEKLY',
+        seriesUid: undefined,
+        start: new Date(2026, 2, 10, 9, 0),
+        end: new Date(2026, 2, 10, 10, 0)
+      })
+    })
+    return w
+  }
+
+  it('writes every day the user ticked', async () => {
+    // Ticking Monday and Wednesday on a Tuesday series is three days a week,
+    // not one: dropped, the series stays on the day it already had and the
+    // boxes the user ticked are still ticked on screen.
+    const w = await weekly()
+
+    await day(w, 'MO').setValue(true)
+    await day(w, 'WE').setValue(true)
+    await save(w)
+
+    const rrule = payload(w, 'update').rrule as string
+    expect(rrule).toContain('FREQ=WEEKLY')
+    expect(rrule).toContain('BYDAY=MO,WE')
+  })
+
+  it('drops a day the user unticked', async () => {
+    // The other direction, and the one that loses appointments rather than
+    // inventing them: unticked and still written, the series keeps meeting on
+    // a day the user has just said it does not.
+    const w = await weekly()
+    await day(w, 'MO').setValue(true)
+    await day(w, 'WE').setValue(true)
+
+    await day(w, 'MO').setValue(false)
+    await save(w)
+
+    const rrule = payload(w, 'update').rrule as string
+    expect(rrule).toContain('BYDAY=WE')
+    expect(rrule).not.toContain('MO')
+  })
+
+  it('falls back to the starting day when every box is unticked', async () => {
+    // BYDAY= with nothing after it is not a rule. Measured: with no box ticked
+    // the day of DTSTART is written instead - Tuesday here - so the series
+    // still means something, and the field cannot be emptied into a rule the
+    // server rejects.
+    const w = await weekly()
+    await day(w, 'MO').setValue(true)
+
+    await day(w, 'MO').setValue(false)
+    await save(w)
+
+    expect(payload(w, 'update').rrule).toBe('FREQ=WEEKLY;BYDAY=TU')
+  })
+})
+
+describe('saying when a series stops', () => {
+  async function counted() {
+    const w = dialog()
+    await fill(w, 'Title', 'Standup')
+    await field(w, 'Repeat').setValue('DAILY')
+    const ends = w
+      .findAll('select')
+      .find((sel) => sel.findAll('option').some((o) => o.text() === 'After'))!
+    return { w, ends }
+  }
+
+  it('writes the number of occurrences the user typed', async () => {
+    // The field defaults to 10 and the only test there was accepted that
+    // default, so a field that ignores what is typed into it passed: the
+    // series the user asked to stop after 3 runs ten times.
+    const { w, ends } = await counted()
+    await ends.setValue('COUNT')
+
+    await w.find('.repeat-end input[type=number]').setValue('3')
+    await save(w)
+
+    expect(payload(w, 'save').rrule).toBe('FREQ=DAILY;COUNT=3')
+  })
+
+  it('writes the date the user picked to stop on', async () => {
+    // The UNTIL field starts empty, so nothing was written from it before and
+    // the rule came out as a series with no end at all - the opposite of what
+    // the user asked for.
+    const { w, ends } = await counted()
+    await ends.setValue('UNTIL')
+
+    await w.find('.repeat-end input[type=date]').setValue('2026-06-30')
+    await save(w)
+
+    const rrule = payload(w, 'save').rrule as string
+    expect(rrule).toContain('FREQ=DAILY')
+    expect(rrule).toContain('UNTIL=20260630')
+  })
+})
+
 describe('recurrence the dialog cannot express', () => {
   // The repeat controls model a subset of RRULE. A rule using anything else
   // has to survive an edit untouched, or opening an event to fix a typo in its
