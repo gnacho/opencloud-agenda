@@ -5,7 +5,7 @@ import { nextTick, ref } from 'vue'
 async function flush() {
   for (let i = 0; i < 10; i++) await Promise.resolve()
 }
-import { useSubscriptions, mergeSubscriptions } from './useSubscriptions'
+import { useSubscriptions, mergeSubscriptions, sanitizeSubscriptions } from './useSubscriptions'
 import { parseEvents, type ExpansionBudget, type ExpansionWindow } from '@/services/caldav'
 
 // A vi.fn rather than a plain stub: most tests here only need it to stay out of
@@ -1687,5 +1687,77 @@ describe('expanding a feed for the window being drawn', () => {
     // A notice that outlives the feed it was about would sit there for ever:
     // nothing re-expands a subscription that no longer exists.
     expect(subs.subscriptionsTruncated.value).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #204: what the subscriptions file is allowed to contain.
+//
+// subscriptions.json lives in the user's own WebDAV space. Any other client,
+// any script holding the user's token, and the user with a text editor can
+// write it, and what it says ends up in a style binding, in the share dialog
+// and in its QR code. `sanitizeSubscriptions` is the only thing between that
+// file and the UI.
+// ---------------------------------------------------------------------------
+
+describe('what the subscriptions file is allowed to contain', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const feed = { id: 'ok', url: 'https://ok.example/f.ics', name: 'OK', color: '#112233' }
+
+  it('skips an entry that is not an object at all', () => {
+    // Not a cosmetic guard: without it the destructuring below runs against
+    // `null` and throws, so one junk entry costs the user every feed in the
+    // file rather than just itself.
+    expect(sanitizeSubscriptions([null, 42, 'nope', feed]).map((s) => s.id)).toEqual(['ok'])
+  })
+
+  it('skips an entry whose id, url or name is not a string', () => {
+    // The types say string, and nothing on the way in from JSON enforces that.
+    // A number that reaches the UI is not rejected there either - it is used
+    // as a key, printed, and compared against real ids that never match.
+    const raw = [
+      { id: 1, url: 'https://a.example/f.ics', name: 'A' },
+      { id: 'b', url: 7, name: 'B' },
+      { id: 'c', url: 'https://c.example/f.ics', name: { toString: () => 'C' } },
+      feed
+    ]
+
+    expect(sanitizeSubscriptions(raw).map((s) => s.id)).toEqual(['ok'])
+  })
+
+  it('accepts a feed URL padded with whitespace', () => {
+    // The scheme check runs on the trimmed URL on purpose: a file written by
+    // hand, or exported by another client, carries URLs with a stray space,
+    // and every other client reads them. Checked untrimmed, the feed simply
+    // vanishes from the sidebar with nothing said.
+    const subs = sanitizeSubscriptions([{ ...feed, url: '  https://ok.example/f.ics ' }])
+
+    expect(subs).toHaveLength(1)
+  })
+
+  it('checks what the server hands back, not only what the dialog adds', async () => {
+    // Every rule above is reachable from the dialog too, but the dialog is not
+    // where the dangerous entries come from. This is the path that carries
+    // them: a file another client wrote, loaded into this tab.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => [
+          { id: 'js', url: 'javascript:alert(1)', name: 'Nasty' },
+          { id: 'paint', url: 'https://paint.example/f.ics', name: 'Paint', color: 'url(/t.gif)' },
+          feed
+        ],
+        headers: { get: () => null }
+      }))
+    )
+
+    const { subscriptions } = makeSubs('u', 'tok')
+    await flush()
+
+    expect(subscriptions.value.map((s) => s.id)).toEqual(['paint', 'ok'])
+    expect(subscriptions.value.map((s) => s.color)).toEqual(['#e67e22', '#112233'])
   })
 })
