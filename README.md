@@ -290,7 +290,7 @@ printf 'PORT=8078\nOC_USER_URL=http://127.0.0.1:9200/ocs/v2.php/cloud/user\n' > 
 systemctl daemon-reload && systemctl enable --now ics-proxy
 ```
 
-`OC_USER_URL` is the one value that has to change: the default points at the Compose service name `opencloud`, which does not resolve outside that network. Pick a `PORT` nothing else is using - `ss -lntp` before, not after.
+`OC_USER_URL` is the one value that has to change: the default points at the Compose service name `opencloud`, which is not what resolves here. Set it explicitly even if the name does resolve - on a host whose own hostname happens to be `opencloud` it answers, which is the kind of coincidence that works until the machine is renamed. Pick a `PORT` nothing else is using - `ss -lntp` before, not after.
 
 The unit runs under `DynamicUser=yes`, so there is no account to create and nothing is written to disk. It carries the Compose template's limits in systemd's spelling, with one deliberate omission noted in the file: `MemoryDenyWriteExecute` kills Node on start, because the JIT needs writable executable pages.
 
@@ -306,7 +306,16 @@ location /ics-proxy/ {
 
 `Authorization` is the load-bearing header: the proxy validates the caller's Bearer token against OpenCloud before fetching anything, so a front end that strips it turns every subscription into a 401.
 
-Verification is the same in both setups, and a status code alone does not settle it - see step 3.
+Verification is the same in both setups, and a status code alone does not settle it - see step 3. One more check is worth making on a first install, because a 401 looks identical whether the token was refused or never checked: send a deliberately malformed token and look for the refusal on the OpenCloud side.
+
+```bash
+curl -s -o /dev/null -H "Authorization: Bearer not-a-token" \
+  "https://cloud.example.org/ics-proxy/?url=https://example.org/a.ics"
+journalctl -u opencloud --since '-2 min' | grep 'cloud/user'
+# {"level":"error","service":"proxy","error":"failed to verify access token: token is malformed", …
+```
+
+That line is the proof the chain is whole: front end to proxy to OpenCloud. Without it, a proxy that cannot reach `OC_USER_URL` at all answers 401 to everything, including the real tokens, and looks exactly like a working one until somebody tries to subscribe.
 
 ### 4. Keeping it up to date
 
