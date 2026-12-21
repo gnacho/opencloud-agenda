@@ -315,6 +315,82 @@ describe('reading events out of a multistatus', () => {
     ])
   })
 
+  it('skips the collection itself and an entry with no name', async () => {
+    // Issue #240: measured as never taken. A REPORT answers for the collection
+    // it was sent to as well as for the objects inside it, so this guard reads
+    // every search answer there is.
+    //
+    // The collection's entry carries calendar data here on purpose. Answered
+    // with none - which is what a real server sends - the guard below skips it
+    // anyway and the two cannot be told apart: measured, dropping this one
+    // alone passes. Whatever the collection answers with, it is not an object
+    // in the collection, and the result it would produce is a search hit whose
+    // href is the calendar.
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        multistatus(
+          response(new URL(CALENDAR).pathname, { etag: '"c"', data: event('the-calendar', 'x') }),
+          response('', { data: event('nameless', 'dentist') }),
+          response(`${new URL(CALENDAR).pathname}found.ics`, {
+            data: event('evt-9', 'dentist')
+          })
+        )
+      )
+    )
+    fetchMock.mockImplementation(() => Promise.resolve(multistatus()))
+
+    const found = await client().searchEvents(CALENDAR, 'dentist')
+
+    expect(found.map((e) => e.uid)).toEqual(['evt-9'])
+  })
+
+  it('does not let an answer with no data hide the answer that has it', async () => {
+    // Issue #240, the other `continue`: a server may answer for an object
+    // without returning its data - a 404 propstat, or a property it will not
+    // serve - and the same object comes back from more than one of the three
+    // queries. Skipped, the empty answer costs nothing; kept, it is written
+    // into the map as a result with no events, and the answer that does carry
+    // the object is then dropped as a duplicate of it. The event exists, the
+    // search matched it, and it is not in the result.
+    const answers = [
+      multistatus(response(`${new URL(CALENDAR).pathname}found.ics`, { etag: '"e"' })),
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}found.ics`, {
+          etag: '"e"',
+          data: event('evt-11', 'dentist')
+        })
+      ),
+      multistatus()
+    ]
+    let call = 0
+    fetchMock.mockImplementation(() => Promise.resolve(answers[call++]))
+
+    const found = await client().searchEvents(CALENDAR, 'dentist')
+
+    expect(found.map((e) => e.uid)).toEqual(['evt-11'])
+  })
+
+  it('still knows the collection when its href comes without a trailing slash', async () => {
+    // The caller passes whatever the calendar list holds, and a collection is
+    // the same collection with or without its final slash. Compared as given,
+    // the collection's own entry stops matching and comes back as a result -
+    // which is why its answer carries data here too, for the reason spelled out
+    // in the test above.
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        multistatus(
+          response(new URL(CALENDAR).pathname, { etag: '"c"', data: event('the-calendar', 'x') }),
+          response(`${new URL(CALENDAR).pathname}found.ics`, { data: event('evt-10', 'dentist') })
+        )
+      )
+    )
+    fetchMock.mockImplementation(() => Promise.resolve(multistatus()))
+
+    const found = await client().searchEvents(CALENDAR.replace(/\/$/, ''), 'dentist')
+
+    expect(found.map((e) => e.uid)).toEqual(['evt-10'])
+  })
+
   it('reports an object found by more than one search query only once', async () => {
     // searchEvents asks for SUMMARY, DESCRIPTION and LOCATION in parallel; an
     // event with the text in two of them comes back in two answers.

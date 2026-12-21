@@ -49,6 +49,25 @@ describe('newEventHref', () => {
   )
 })
 
+describe('newEventHref as the client method', () => {
+  // Issue #240: the method coverage found dead. The module function above is
+  // tested directly, `useCalendar` calls `client.newEventHref(...)`, and the
+  // one line between them was executed by nothing - useCalendar's own tests
+  // mock the client away. Every event this app creates gets its URL here.
+  it('is the module function, reachable through the client', () => {
+    const cal = 'https://cloud.example/caldav/u1/personal/'
+    const client = new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
+
+    expect(client.newEventHref(cal, 'abc')).toBe(newEventHref(cal, 'abc'))
+    expect(client.newEventHref(cal, 'abc')).toBe(`${cal}abc.ics`)
+    // Including the part that keeps an untrusted UID inside the collection:
+    // delegation is what makes that one guard serve both callers.
+    expect(client.newEventHref(cal, '../../../files/u1/x')).toMatch(
+      new RegExp(`^${cal}[^/]+\\.ics$`)
+    )
+  })
+})
+
 describe('escapeIcs', () => {
   it('escapes backslash', () => expect(escapeIcs('a\\b')).toBe('a\\\\b'))
   it('escapes semicolon', () => expect(escapeIcs('a;b')).toBe('a\\;b'))
