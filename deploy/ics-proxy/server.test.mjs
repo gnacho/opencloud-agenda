@@ -71,9 +71,11 @@ describe('proxy end to end', () => {
   let strict, strictPort      // real address guard, names resolve to the local feed
   let lenient, lenientPort    // guard disabled, to exercise the fetch path itself
   let authCalls = []          // Authorization headers OpenCloud was asked about
+  let feedHeaders = []        // what the feed server was asked with
 
   before(async () => {
     feed = http.createServer((req, res) => {
+      feedHeaders.push(req.headers)
       switch (req.url) {
         case '/feed.ics':
           res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(ICS); break
@@ -151,6 +153,19 @@ describe('proxy end to end', () => {
       const r = await fetch(`http://127.0.0.1:${strictPort}/ics-proxy/%ZZ`, { headers: { Authorization: 'Bearer good' } })
       assert.equal(r.status, 400)
       assert.equal((await via(strictPort, 'not a url')).status, 400)
+    })
+    // The one string this project sends to strangers: every feed server it
+    // fetches from - Google, Outlook, whichever club publishes the calendar -
+    // is told who is asking. Nothing held it before #288, so it carried the
+    // project's former name through every release.
+    test('introduces itself to the feed server under this project name', async () => {
+      feedHeaders = []
+      const r = await via(lenientPort, feedUrl('/feed.ics'))
+      assert.equal(r.status, 200)
+      assert.equal(feedHeaders.at(-1)['user-agent'], 'opencloud-calendar-ics-proxy/2.1')
+      // Sent alongside it, and just as unheld until now: what the proxy is
+      // willing to receive. A server that honours it does not answer HTML.
+      assert.equal(feedHeaders.at(-1)['accept'], 'text/calendar, text/plain;q=0.5')
     })
   })
 

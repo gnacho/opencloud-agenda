@@ -1,7 +1,7 @@
-// ICS proxy for opencloud-agenda - fetches iCal feeds server-side so the
+// ICS proxy for opencloud-calendar - fetches iCal feeds server-side so the
 // browser is not blocked by CORS. Runs as its own container next to OpenCloud;
 // see README.md ("Optional: iCal Subscriptions") for the Traefik wiring and
-// deploy/server/SETUP.md for how deploys update it.
+// its "Keeping it up to date" section for how a release reaches it.
 //
 // Zero dependencies on purpose: the container mounts this directory read-only
 // and runs `node server.js`, nothing is installed.
@@ -185,7 +185,7 @@ function requestOnce(url, { guardedLookup, isPrivate, agents }) {
     const mod = url.protocol === 'https:' ? https : http
     const req = mod.request(url, {
       method: 'GET',
-      headers: { 'User-Agent': 'opencloud-agenda-ics-proxy/2.1', 'Accept': 'text/calendar, text/plain;q=0.5' },
+      headers: { 'User-Agent': 'opencloud-calendar-ics-proxy/2.1', 'Accept': 'text/calendar, text/plain;q=0.5' },
       lookup: guardedLookup,
       agent: agents[url.protocol],
       signal: AbortSignal.timeout(TIMEOUT_MS),
