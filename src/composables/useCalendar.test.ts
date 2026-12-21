@@ -1707,6 +1707,95 @@ describe('deleting an event', () => {
 
     expect(c.events.value.map((e) => e.uid)).toEqual(['z1'])
   })
+
+  it('takes only the event asked for when it stands alone', async () => {
+    // The other half of the same decision, measured as never executed (#228):
+    // the tests that delete a single event all do it with an empty list, so the
+    // filter ran and its predicate never did. Matched too widely - on the
+    // calendar, or on the title - deleting one event clears several, and the
+    // grid only tells the truth again after a refetch.
+    // Measured equivalent: matching on `calendarHref` instead passes, because a
+    // standalone event is the only thing in its own .ics, so the two are the
+    // same comparison. Matching on `seriesUid`, or keeping instead of dropping,
+    // is caught.
+    const c = await loadedWithCalendar(TAGGED)
+    deleteEventFn.mockResolvedValue(undefined)
+    c.events.value = [
+      { ...makeEvent(TAGGED.href), uid: 'a1', calendarHref: `${TAGGED.href}a.ics` },
+      { ...makeEvent(TAGGED.href), uid: 'b1', calendarHref: `${TAGGED.href}b.ics` },
+      { ...makeEvent(TAGGED.href), uid: 'c1', calendarHref: `${TAGGED.href}c.ics` }
+    ]
+
+    await c.deleteEvent({
+      ...makeEvent(TAGGED.href),
+      uid: 'b1',
+      calendarHref: `${TAGGED.href}b.ics`
+    })
+
+    expect(c.events.value.map((e) => e.uid)).toEqual(['a1', 'c1'])
+  })
+})
+
+// Issue #228: the two calendar writes, measured as never executed. Each one
+// repairs the local list afterwards instead of reloading it, which is what the
+// sidebar redraws from.
+
+describe('adding and renaming a calendar', () => {
+  it('shows the calendar the server came back with, keeping the ones it had', async () => {
+    // The server owns the href, and nothing else can be written to. Built from
+    // the name and colour the user typed, the new row looks right and every
+    // write to it goes nowhere - there is no collection at a made-up href.
+    const c = await loadedWithCalendar(TAGGED)
+    createCalendarFn.mockResolvedValue({
+      href: '/cal/new-one/',
+      displayName: 'Trips',
+      color: '#16a085',
+      supportsEvents: true,
+      supportsTasks: false
+    })
+
+    await c.createCalendar('Trips', '#16a085')
+
+    expect(createCalendarFn).toHaveBeenCalledWith('Trips', '#16a085')
+    expect(c.calendars.value.map((cal) => cal.href)).toEqual([TAGGED.href, '/cal/new-one/'])
+    expect(c.calendars.value[1].displayName).toBe('Trips')
+  })
+
+  it('renames the calendar asked for and leaves the rest alone', async () => {
+    listCalendars.mockResolvedValue([TAGGED, MUTTER])
+    fetchEvents.mockResolvedValue([])
+    const c = useCalendar()
+    await c.loadCalendars()
+    renameCalendarFn.mockResolvedValue(undefined)
+
+    await c.renameCalendar(MUTTER.href, 'Reisen')
+
+    expect(renameCalendarFn).toHaveBeenCalledWith(MUTTER.href, 'Reisen')
+    expect(c.calendars.value.map((cal) => cal.displayName)).toEqual(['Tagged', 'Reisen'])
+  })
+
+  it('shows the trimmed name, the same one it stored', async () => {
+    // The field does not trim, and the client does: shown untrimmed, the sidebar
+    // and the server disagree about the name until the next load, and a rename
+    // of what is on screen writes the spaces back.
+    const c = await loadedWithCalendar(TAGGED)
+    renameCalendarFn.mockResolvedValue(undefined)
+
+    await c.renameCalendar(TAGGED.href, '  Arbeit  ')
+
+    expect(c.calendars.value[0].displayName).toBe('Arbeit')
+  })
+
+  it('keeps everything else the renamed calendar had', async () => {
+    // The row is rebuilt, not patched: a colour or a ctag dropped here makes the
+    // calendar grey and its cached events look fresh when they are not.
+    const c = await loadedWithCalendar(TAGGED)
+    renameCalendarFn.mockResolvedValue(undefined)
+
+    await c.renameCalendar(TAGGED.href, 'Arbeit')
+
+    expect(c.calendars.value[0]).toEqual({ ...TAGGED, displayName: 'Arbeit' })
+  })
 })
 
 // Issue #47: a file of three hundred events where two already exist must
