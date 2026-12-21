@@ -721,6 +721,204 @@ describe('splitSeriesIcs', () => {
     expect(moved?.start.toISOString()).toBe('2026-02-02T15:00:00.000Z')
   })
 
+  it('inherits the PRODID of the file it came from', () => {
+    // The new object is a sibling of the old one in the same calendar, written
+    // by whoever wrote the original. Stamping this app's own PRODID on it would
+    // claim authorship of a series it only cut in two.
+    const { created } = splitSeriesIcs(SERIES, 's1', jan26, fromJan26, 'new-uid')
+
+    expect(lines(created!, /^PRODID/)).toEqual(['PRODID:x'])
+  })
+
+  it('rewrites both dates when the split also changes the kind of the series', () => {
+    // "This and following" plus a switch from all-day to timed: the new series
+    // cannot inherit the slot of the old kind, so both ends are written from
+    // the edit. Without this the new object would go out with no DTSTART at
+    // all, which is not an event.
+    const allDay = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260105',
+      'DTEND;VALUE=DATE:20260106',
+      'RRULE:FREQ=DAILY;COUNT=6',
+      'SUMMARY:Dia',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const { created } = splitSeriesIcs(
+      allDay,
+      'a1',
+      new Date('2026-01-08T00:00:00Z'),
+      {
+        title: 'Con hora',
+        start: new Date('2026-01-08T09:00:00Z'),
+        end: new Date('2026-01-08T10:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
+
+    // The VTIMEZONE this writes carries DTSTARTs of its own, so match the day.
+    expect(lines(created!, /^DTSTART[^:]*:20260108/)).toEqual([
+      'DTSTART;TZID=Europe/Berlin:20260108T100000'
+    ])
+    expect(lines(created!, /^DTEND/)).toEqual(['DTEND;TZID=Europe/Berlin:20260108T110000'])
+  })
+
+  it('does not trim a rule the user just changed', () => {
+    // The COUNT trimming exists because the old rule already counted the
+    // instances before the cut. A rule the user typed counts from the new
+    // DTSTART, so trimming it would quietly take events away from the number
+    // they asked for.
+    const { created } = splitSeriesIcs(
+      SERIES,
+      's1',
+      jan26,
+      { ...fromJan26, rrule: 'FREQ=DAILY;COUNT=5' },
+      'new-uid'
+    )
+
+    expect(lines(created!, /^RRULE:FREQ=DAILY/)).toEqual(['RRULE:FREQ=DAILY;COUNT=5'])
+  })
+
+  it('never trims a COUNT down to zero', () => {
+    // `COUNT=0` is not a rule (RFC 5545 section 3.3.10 requires a positive
+    // integer): the new series would hold a rule no client can expand and the
+    // event the user was editing would vanish on reload. Reachable with a cut
+    // past the last instance, measured here with a four-day series cut in a
+    // fortnight's time.
+    const daily = SERIES.replace('RRULE:FREQ=WEEKLY;COUNT=6', 'RRULE:FREQ=DAILY;COUNT=4')
+    const far = new Date('2026-01-20T09:00:00Z')
+
+    const { created } = splitSeriesIcs(
+      daily,
+      's1',
+      far,
+      { title: 'R', start: far, end: new Date('2026-01-20T10:00:00Z'), allDay: false },
+      'new-uid'
+    )
+
+    expect(lines(created!, /^RRULE:FREQ=DAILY/)).toEqual(['RRULE:FREQ=DAILY;COUNT=1'])
+  })
+
+  it('shifts the exclusions that travel by the same offset as the series', () => {
+    // An EXDATE names an instance of the rule. Carried over unshifted while the
+    // series moves, it names nothing, and the occurrence the user had deleted
+    // comes back.
+    const withExdate = SERIES.replace(
+      'EXDATE;TZID=Europe/Madrid:20260112T100000',
+      'EXDATE;TZID=Europe/Madrid:20260202T100000'
+    )
+
+    const { created } = splitSeriesIcs(
+      withExdate,
+      's1',
+      jan26,
+      {
+        title: 'Reunion',
+        start: new Date('2026-01-26T11:00:00Z'), // two hours later than its slot
+        end: new Date('2026-01-26T12:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
+
+    expect(lines(created!, /^EXDATE/)).toEqual(['EXDATE;TZID=Europe/Madrid:20260202T120000'])
+    expect(starts(created!)).not.toContain('2026-02-02T11:00:00.000Z')
+  })
+
+  it('leaves behind an override of the old kind when the new series is timed', () => {
+    // An override is matched to its instance by RECURRENCE-ID, and a DATE
+    // RECURRENCE-ID cannot name an instance of a timed series. Carried over it
+    // would be an orphan the user cannot see or delete.
+    const allDay = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260105',
+      'DTEND;VALUE=DATE:20260106',
+      'RRULE:FREQ=DAILY;COUNT=6',
+      'SUMMARY:Dia',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:a1',
+      'DTSTAMP:20260101T000000Z',
+      'RECURRENCE-ID;VALUE=DATE:20260109',
+      'DTSTART;VALUE=DATE:20260109',
+      'DTEND;VALUE=DATE:20260110',
+      'SUMMARY:Ese dia otra cosa',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      ''
+    ].join('\r\n')
+
+    const { created } = splitSeriesIcs(
+      allDay,
+      'a1',
+      new Date('2026-01-08T00:00:00Z'),
+      {
+        title: 'Con hora',
+        start: new Date('2026-01-08T09:00:00Z'),
+        end: new Date('2026-01-08T10:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
+
+    expect(lines(created!, /^RECURRENCE-ID/)).toEqual([])
+  })
+
+  it('gives the overrides that travel the new UID and the new slot', () => {
+    // The existing cases all split without moving the event, which leaves both
+    // halves of this unasserted (#218). An override that keeps the old UID
+    // belongs to an event that is no longer in the file, and one whose
+    // RECURRENCE-ID was not shifted names an instance the new rule never
+    // produces: either way the user's edit to that one occurrence is lost.
+    const withLater = SERIES.replace(
+      'END:VCALENDAR',
+      [
+        'BEGIN:VEVENT',
+        'UID:s1',
+        'DTSTAMP:20260101T000000Z',
+        'RECURRENCE-ID;TZID=Europe/Madrid:20260202T100000',
+        'DTSTART;TZID=Europe/Madrid:20260202T160000',
+        'DTEND;TZID=Europe/Madrid:20260202T170000',
+        'SUMMARY:Tarde',
+        'END:VEVENT',
+        'END:VCALENDAR'
+      ].join('\r\n')
+    )
+
+    const { created } = splitSeriesIcs(
+      withLater,
+      's1',
+      jan26,
+      {
+        title: 'Reunion',
+        start: new Date('2026-01-26T11:00:00Z'), // two hours later than its slot
+        end: new Date('2026-01-26T12:00:00Z'),
+        allDay: false
+      },
+      'new-uid'
+    )
+
+    expect(lines(created!, /^UID/)).toEqual(['UID:new-uid', 'UID:new-uid'])
+    expect(lines(created!, /^RECURRENCE-ID/)).toEqual([
+      'RECURRENCE-ID;TZID=Europe/Madrid:20260202T120000'
+    ])
+    const moved = parseEvents(created!, 'h').find((e) => e.title === 'Tarde')
+    expect(moved?.start.toISOString()).toBe('2026-02-02T15:00:00.000Z')
+  })
+
   it('does not carry the override of the event being edited: it is the new DTSTART', () => {
     const { created } = splitSeriesIcs(
       SERIES,
