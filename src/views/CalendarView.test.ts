@@ -132,24 +132,56 @@ vi.mock('@/composables/useCalendar', () => ({
   })
 }))
 
+// The subscriptions the sidebar is given, and the two callbacks the view hands
+// down with them: those callbacks are the whole of its error reporting for feeds
+// (#223), and nothing was holding them.
+const subscriptions = ref<any[]>([])
+// A Record, like the composable really returns: the template reads it by index,
+// and a Map here would pass whatever the template did with it.
+const subscriptionErrors = ref<Record<string, string>>({})
+const subCalls = {
+  addSubscription: vi.fn(),
+  removeSubscription: vi.fn(),
+  toggleSubscription: vi.fn(),
+  fetchAll: vi.fn()
+}
+const subSeam = {
+  feedError: null as ((name: string, msg: string) => void) | null,
+  saveError: null as ((msg: string) => void) | null
+}
+
+// The QR dialog draws into a canvas through a third-party renderer, which
+// happy-dom has nothing to draw on. Mocked exactly as its own test mocks it, so
+// mounting it here is about the wiring and not about the picture.
+vi.mock('qr-creator', () => ({ default: { render: () => {} } }))
+
 vi.mock('@/composables/useSubscriptions', () => ({
-  useSubscriptions: () => ({
-    subscriptions: ref<unknown[]>([]),
-    subscriptionEvents,
-    subscriptionErrors: ref<Map<string, string>>(new Map()),
-    fetchingSubscriptions,
-    addSubscription: vi.fn(),
-    removeSubscription: vi.fn(),
-    toggleSubscription: vi.fn(),
-    fetchAll: vi.fn(),
-    subscriptionsTruncated,
-    expandFeedsFor
-  })
+  useSubscriptions: (
+    _userId: unknown,
+    _token: unknown,
+    feedError: (name: string, msg: string) => void,
+    saveError: (msg: string) => void
+  ) => {
+    subSeam.feedError = feedError
+    subSeam.saveError = saveError
+    return {
+      subscriptions,
+      subscriptionEvents,
+      subscriptionErrors,
+      fetchingSubscriptions,
+      ...subCalls,
+      subscriptionsTruncated,
+      expandFeedsFor
+    }
+  }
 }))
 
 import { mountWithGettext } from '../test-utils/mount'
 import CalendarView from './CalendarView.vue'
 import EventDialog from '@/components/EventDialog.vue'
+import FeedStatus from '@/components/FeedStatus.vue'
+import SubscriptionDialog from '@/components/SubscriptionDialog.vue'
+import SubscriptionShareDialog from '@/components/SubscriptionShareDialog.vue'
 
 function mountView() {
   return mountWithGettext(CalendarView, undefined)
@@ -173,6 +205,11 @@ beforeEach(() => {
   eventsTruncated.value = false
   subscriptionsTruncated.value = false
   expandFeedsFor.mockClear()
+  subscriptions.value = []
+  subscriptionErrors.value = {}
+  Object.values(subCalls).forEach((fn) => fn.mockReset())
+  subSeam.feedError = null
+  subSeam.saveError = null
 })
 
 afterEach(() => {
@@ -1243,6 +1280,162 @@ describe('the controls around the grid', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+// --- the subscriptions half of the sidebar ----------------------------------
+// Never rendered by any test before this (#223): the mock handed back an empty
+// list, so the row, its three buttons and the status beside them existed only in
+// the template. A feed is somebody else's calendar, read-only and often slow,
+// and it is the only part of the sidebar whose failures are routine.
+
+describe('a subscription in the sidebar', () => {
+  const HOLIDAYS = {
+    id: 'sub-1',
+    name: 'Holidays',
+    url: 'https://example.org/holidays.ics',
+    color: '#9b59b6',
+    enabled: true
+  }
+  const TEAM = {
+    id: 'sub-2',
+    name: 'Team',
+    url: 'https://example.org/team.ics',
+    color: '#1abc9c',
+    enabled: false
+  }
+
+  const rows = (wrapper: any) => wrapper.findAll('.sub-name')
+
+  async function withBoth() {
+    subscriptions.value = [HOLIDAYS, TEAM]
+    const wrapper = mountView()
+    await nextTick()
+    return wrapper
+  }
+
+  it('offers one row per subscription, with its own name', async () => {
+    const wrapper = await withBoth()
+
+    expect(rows(wrapper).map((el: any) => el.text())).toEqual(['Holidays', 'Team'])
+  })
+
+  it('turns off the feed whose box was unticked, and no other', async () => {
+    // Same shape as the calendars above and the same risk: the id comes from the
+    // row. Taken from anywhere else, the feed the user asked to hide stays on
+    // screen and a different one goes dark.
+    const wrapper = await withBoth()
+
+    const boxes = wrapper.findAll('.calendar-list input[type="checkbox"]')
+    await boxes[boxes.length - 1].trigger('click')
+    await nextTick()
+
+    expect(subCalls.toggleSubscription).toHaveBeenCalledWith('sub-2')
+    expect(subCalls.toggleSubscription).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the URL and QR of the subscription that was clicked', async () => {
+    // The dialog is how a feed gets onto a phone. Opened on the wrong one it
+    // hands over the wrong address, which is a feed shared by mistake.
+    const wrapper = await withBoth()
+
+    await rows(wrapper)[1].trigger('click')
+    await nextTick()
+
+    expect(wrapper.findComponent(SubscriptionShareDialog).props('subscription')).toMatchObject({
+      id: 'sub-2',
+      url: 'https://example.org/team.ics'
+    })
+  })
+
+  it('closes the URL dialog again', async () => {
+    const wrapper = await withBoth()
+    await rows(wrapper)[0].trigger('click')
+    await nextTick()
+
+    wrapper.findComponent(SubscriptionShareDialog).vm.$emit('close')
+    await nextTick()
+
+    expect(wrapper.findComponent(SubscriptionShareDialog).exists()).toBe(false)
+  })
+
+  it('deletes the subscription whose cross was pressed', async () => {
+    const wrapper = await withBoth()
+
+    await wrapper.findAll('.btn-sub-remove')[1].trigger('click')
+    await nextTick()
+
+    expect(subCalls.removeSubscription).toHaveBeenCalledWith('sub-2')
+    expect(subCalls.removeSubscription).toHaveBeenCalledTimes(1)
+  })
+
+  it('puts the error of a feed next to that feed', async () => {
+    // The errors arrive as a Record keyed by id and the row reads it by index.
+    // Handed the wrong key - or read as a Map - every row says nothing and a
+    // feed that has been failing for a week looks like a feed with no events.
+    subscriptionErrors.value = { 'sub-2': 'HTTP 404' }
+    const wrapper = await withBoth()
+
+    const statuses = wrapper.findAllComponents(FeedStatus)
+    expect(statuses.map((c: any) => c.props('error'))).toEqual([undefined, 'HTTP 404'])
+  })
+
+  it('adds the subscription the dialog came back with, then closes it', async () => {
+    const wrapper = await withBoth()
+    await wrapper.findAll('.btn-new-cal')[1].trigger('click')
+    await nextTick()
+    const dialog = wrapper.findComponent(SubscriptionDialog)
+    expect(dialog.exists()).toBe(true)
+
+    dialog.vm.$emit('add', 'https://example.org/new.ics', 'New', '#e74c3c')
+    await nextTick()
+
+    expect(subCalls.addSubscription).toHaveBeenCalledWith(
+      'https://example.org/new.ics',
+      'New',
+      '#e74c3c'
+    )
+    expect(wrapper.findComponent(SubscriptionDialog).exists()).toBe(false)
+  })
+
+  it('closes the add dialog without adding anything', async () => {
+    const wrapper = await withBoth()
+    await wrapper.findAll('.btn-new-cal')[1].trigger('click')
+    await nextTick()
+
+    wrapper.findComponent(SubscriptionDialog).vm.$emit('close')
+    await nextTick()
+
+    expect(subCalls.addSubscription).not.toHaveBeenCalled()
+    expect(wrapper.findComponent(SubscriptionDialog).exists()).toBe(false)
+  })
+
+  it('names the feed that failed when it reports it', async () => {
+    // One of the two callbacks the view hands to the composable, and the only
+    // way a feed failure reaches the screen at all. With several feeds
+    // subscribed, a message that does not say which one failed is a message
+    // nobody can act on.
+    mountView()
+    await nextTick()
+
+    subSeam.feedError!('Holidays', 'HTTP 404')
+
+    expect(shownErrors).toHaveLength(1)
+    expect(JSON.stringify(shownErrors[0])).toContain('Holidays')
+    expect(JSON.stringify(shownErrors[0])).toContain('HTTP 404')
+  })
+
+  it('reports a failure to save the subscriptions themselves', async () => {
+    // The other callback: the list lives in the user's own settings, and a
+    // silent failure to write it means the feed is gone on the next reload
+    // while it is still on screen now.
+    mountView()
+    await nextTick()
+
+    subSeam.saveError!('quota exceeded')
+
+    expect(shownErrors).toHaveLength(1)
+    expect(JSON.stringify(shownErrors[0])).toContain('quota exceeded')
   })
 })
 
