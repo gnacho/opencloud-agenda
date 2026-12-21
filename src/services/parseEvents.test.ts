@@ -959,3 +959,80 @@ describe('what it refuses to turn into an event', () => {
     expect(events.filter((e) => e.title === 'moved')).toHaveLength(1)
   })
 })
+
+describe('a rule with no FREQ, which is not a rule at all', () => {
+  // FREQ is required in a RECUR value (RFC 5545 §3.3.10). ical.js does not
+  // refuse a rule without one: it parses it into `freq: null`, `isRecurring()`
+  // answers true because the property is there, and `iterator()` throws a
+  // TypeError on construction. Measured on main before the fix: the per-VEVENT
+  // catch swallowed that throw and the event vanished from the calendar
+  // altogether, repetition and single occurrence alike (#112).
+  it('still shows the event it is written on', () => {
+    const events = parseEvents(
+      calendar(vevent('nofreq', stamp(daysAgo(2)), 'RRULE:COUNT=5\r\n')),
+      href
+    )
+
+    expect(events.map((e) => e.title)).toEqual(['nofreq'])
+    // And not as a series: the model carries no recurrence, so the editor does
+    // not offer to change a rule that does not exist. This is the answer the
+    // write path already gave - safeRrule() drops a FREQ-less rule as well, so
+    // saving an edit was removing it before this fix existed.
+    expect(events[0].rrule).toBeUndefined()
+    expect(events[0].recurrenceId).toBeUndefined()
+  })
+
+  it('does not cost a walk', () => {
+    const budget = newExpansionBudget()
+    const before = budget.steps
+    parseEvents(
+      calendar(vevent('nofreq', '19000101T000000Z', 'RRULE:COUNT=5\r\n')),
+      href,
+      undefined,
+      budget
+    )
+
+    expect(before - budget.steps).toBe(0)
+    // Nothing is missing either: there was never an occurrence to drop.
+    expect(budget.truncated).toBe(false)
+  })
+
+  it('keeps the dates listed by hand next to it', () => {
+    // The throw used to take those with it, since it happened before anything
+    // was emitted: a broken rule deleted an occurrence that had nothing to do
+    // with the rule.
+    const rdate = stamp(daysAgo(2))
+    const events = parseEvents(
+      calendar(vevent('mix', stamp(daysAgo(9)), `RRULE:COUNT=5\r\nRDATE:${rdate}\r\n`)),
+      href
+    )
+
+    expect(events).toHaveLength(2)
+    expect(events.map((e) => e.start.getTime()).sort()).toEqual(
+      [daysAgo(9), daysAgo(2)].map((d) => d.setMilliseconds(0)).sort()
+    )
+  })
+
+  it('does not take the rest of the calendar with it', () => {
+    const events = parseEvents(
+      calendar(
+        vevent('broken', stamp(daysAgo(2)), 'RRULE:COUNT=5\r\n'),
+        vevent('standup', stamp(daysAgo(7)), 'RRULE:FREQ=WEEKLY\r\n')
+      ),
+      href
+    )
+
+    expect(events.filter((e) => e.title === 'broken')).toHaveLength(1)
+    expect(events.filter((e) => e.title === 'standup').length).toBeGreaterThan(1)
+  })
+
+  it('leaves a rule that does have a FREQ alone', () => {
+    const events = parseEvents(
+      calendar(vevent('ok', stamp(daysAgo(9)), 'RRULE:FREQ=WEEKLY;COUNT=2\r\n')),
+      href
+    )
+
+    expect(events).toHaveLength(2)
+    expect(events[0].rrule).toBe('FREQ=WEEKLY;COUNT=2')
+  })
+})

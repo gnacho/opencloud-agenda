@@ -205,6 +205,22 @@ export function parseEvents(
       // to it below. Rendering it here as well would show the same occurrence
       // twice, once with the master's fields.
       if (vevent.getFirstPropertyValue('recurrence-id')) continue
+      // FREQ is required in a RECUR value (RFC 5545 §3.3.10), but ical.js takes
+      // a rule without one and parses it into `freq: null` rather than refusing
+      // it. `isRecurring()` then answers true, because the property is there,
+      // and building the iterator throws a TypeError - which the catch below
+      // swallows, so the whole event disappeared from the calendar instead of
+      // just the repetition it never really had (#112). Dropping the rule is
+      // the answer the write path has always given: safeRrule() discards a
+      // FREQ-less rule too, so saving an edit already removed it.
+      // Removing while iterating is safe here, measured rather than argued:
+      // getAllProperties() builds a fresh array on every call, so this is not
+      // the component's own list. A `.slice()` guarding against that was an
+      // equivalent mutant - two FREQ-less rules on one VEVENT are both removed
+      // with it and without it.
+      for (const property of vevent.getAllProperties('rrule')) {
+        if (!(property.getFirstValue() as any)?.freq) vevent.removeProperty(property)
+      }
       // An empty list still counts as given. ical.js only falls back to walking
       // the parent when the `exceptions` option is absent, so handing it `[]`
       // is precisely what spares a series with no exceptions that search.
