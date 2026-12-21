@@ -1039,6 +1039,31 @@ describe('editing an object the server already holds', () => {
     expect(etag).toBe('v2')
   })
 
+  it('recreates a task the server no longer has', async () => {
+    // Issue #240: the create arm of updateTask, taken when the GET finds
+    // nothing to merge with - a task deleted or moved elsewhere since this
+    // screen loaded. Measured as never taken: only the merge was tested, so
+    // the half that decides between "write a fresh object" and "lose the edit"
+    // had nobody watching it. The same shape as updateEvent above, and for the
+    // same reason: merging with an empty string throws instead (#199).
+    serverHolding('nope', 404)
+    const etag = await client().updateTask({
+      uid: 'task-1',
+      title: 'New task',
+      status: 'NEEDS-ACTION' as const,
+      percentComplete: 0,
+      calendarHref: `${home}personal/task-1.ics`
+    })
+
+    expect(written()).toContain('BEGIN:VCALENDAR')
+    expect(written()).toContain('BEGIN:VTODO')
+    expect(written()).toContain('SUMMARY:New task')
+    // And unconditionally: there is no etag to send, because the GET that
+    // would have read one is the one that failed.
+    expect(headersOf(1)['If-Match']).toBeUndefined()
+    expect(etag).toBe('v2')
+  })
+
   it('merges an edited task the same way', async () => {
     serverHolding(STORED_TASK)
     await client().updateTask({
@@ -1110,11 +1135,16 @@ describe('the preconditions the client writes under', () => {
 
   it('sends no If-Match at all when there is no etag to send', async () => {
     // An empty If-Match is not a header value any server accepts, so the
-    // condition has to disappear rather than go out blank.
+    // condition has to disappear rather than go out blank. Asserted for a task
+    // as well as an event (#240): the two deletes are separate methods with
+    // the same guard written twice, and only the event's half was covered.
     await client().deleteEvent(newEvent)
+    await client().deleteTask(newTask)
 
     expect(headersOf(0)['If-Match']).toBeUndefined()
     expect(Object.keys(headersOf(0))).toEqual(['Authorization'])
+    expect(headersOf(1)['If-Match']).toBeUndefined()
+    expect(Object.keys(headersOf(1))).toEqual(['Authorization'])
   })
 })
 
@@ -1166,6 +1196,31 @@ describe('creating and renaming a calendar', () => {
     expect(calendar.displayName).toBe('Trabajo & Ocio')
     expect(bodyOf()).toContain('<oc:calendar-color>#ff0000&quot; x=&quot;y</oc:calendar-color>')
     expect(bodyOf()).toContain('<x:calendar-color>#ff0000&quot; x=&quot;y</x:calendar-color>')
+  })
+
+  it('retries under another name when the collection already exists', async () => {
+    // 405 is what a server answers when something is already at that path, and
+    // two names that slug alike ("Trabajo", "trabajo!") or any non-Latin name
+    // (which slugs to "calendar") collide there. The retry is what makes the
+    // second one work.
+    fetchMock.mockImplementationOnce(async () => new Response(null, { status: 405 }))
+    const calendar = await client().createCalendar('Trabajo', '#e67e22')
+
+    expect(urlOf(0)).toBe(`${home}trabajo/`)
+    expect(urlOf(1)).toMatch(new RegExp(`^${home}trabajo-[a-z0-9]{6}/$`))
+    expect(calendar.href).toBe(urlOf(1))
+  })
+
+  it('gives up when the server refuses for any other reason', async () => {
+    // Issue #240: measured as never taken. The retry answers one question -
+    // "is the name taken?" - and nothing else. A 403, a 507 or a dropped
+    // connection has to come straight back to the user; retried, the app fires
+    // a second write at a random name and reports whatever that one says,
+    // which is the wrong error about the wrong collection.
+    fetchMock.mockImplementation(async () => new Response(null, { status: 403 }))
+
+    await expect(client().createCalendar('Trabajo', '#e67e22')).rejects.toThrow('403')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('renames a calendar to the name trimmed', async () => {
