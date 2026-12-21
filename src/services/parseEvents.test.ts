@@ -47,8 +47,36 @@ describe('the expansion budget', () => {
     const started = performance.now()
     parseEvents(feed(50, UNWALKABLE), href, undefined, budget)
 
+    // This is the guarantee: the shared budget is spent and the work stops.
+    // It does not depend on the machine.
     expect(budget.steps).toBe(0)
-    expect(performance.now() - started).toBeLessThan(5000)
+    // What actually keeps the cap from growing in silence is the figure itself,
+    // asserted below, not a stopwatch. The clock is left as a coarse net
+    // against a freeze of the #109 kind - a tab stuck for minutes - and nothing
+    // finer, because it cannot be: measured (#278), spending the whole budget
+    // costs 1.0 s of CPU plain and 2.6 to 5.0 s under v8 coverage
+    // instrumentation, while a budget ten times larger takes 11.3 s. There is
+    // no threshold between those two that a loaded machine will not cross.
+    //
+    // The bound used to be 5000 ms, which is also vitest's default per-test
+    // timeout, so this sat at 1.9x of headroom against *two* limits at once and
+    // went red about one run in five under coverage. Raising the assertion
+    // alone would have changed nothing - the runner killed the test at 5 s
+    // before any assertion ran - hence the explicit timeout as well.
+    expect(performance.now() - started).toBeLessThan(30_000)
+  }, 60_000)
+
+  it('pins the figures the budget starts with', () => {
+    // Issue #278: the header above says every limit is pinned because a cap
+    // that silently grows is no cap, and the per-event one is - but the shared
+    // figures were asserted nowhere. Tests read them back from
+    // `newExpansionBudget()`, so raising them ten-fold changed nothing except
+    // how long the suite took, which is the one signal a busy machine eats.
+    //
+    // Measured, 100,000 steps is about a second of CPU in the worst case. That
+    // is the trade: large enough that an ordinary year of a weekly series
+    // expands, small enough that a hostile feed cannot hold the tab.
+    expect(newExpansionBudget()).toEqual({ steps: 100_000, results: 20_000, truncated: false })
   })
 
   it('shares the budget between calls', () => {
