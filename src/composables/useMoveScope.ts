@@ -16,7 +16,12 @@ export function useMoveScope(deps: {
   moveSeries: (event: CalendarEvent, originalStart: Date) => Promise<void>
   /** Re-reads the range on screen, so what is shown is what was stored. */
   loadEvents: (start: Date, end: Date) => Promise<void>
-  currentRange: { start: Date; end: Date }
+  /**
+   * Read when the reload happens, not once at setup: the caller keeps the range
+   * in a variable it rebinds on every view change, and a snapshot taken here
+   * stayed on the one it held before the first of those (#229).
+   */
+  currentRange: () => { start: Date; end: Date }
 }) {
   const { updateInstance, updateSeriesFrom, moveSeries, loadEvents, currentRange } = deps
   const { t } = useI18n()
@@ -76,7 +81,8 @@ export function useMoveScope(deps: {
       else if (scope === 'all') await moveSeries(pending.moved, pending.original.start)
       // The server is the truth: reload whatever the operation wrote, so the
       // calendar shows exactly what is stored, not an optimistic guess.
-      await loadEvents(currentRange.start, currentRange.end)
+      const range = currentRange()
+      await loadEvents(range.start, range.end)
       movePrompt.value = null
     } catch (e: unknown) {
       pending.revert()

@@ -29,7 +29,7 @@ function anEvent(over: Partial<CalendarEvent> = {}): CalendarEvent {
  * The composable with every dependency recorded. `resolve` is held so a test
  * can look at the state while the write is still in flight.
  */
-function scope(opts: { fail?: unknown } = {}) {
+function scope(opts: { fail?: unknown; range?: { start: Date; end: Date } } = {}) {
   const calls: string[] = []
   const args: Record<string, unknown[]> = {}
   let release: (() => void) | undefined
@@ -51,7 +51,9 @@ function scope(opts: { fail?: unknown } = {}) {
     updateSeriesFrom: op('updateSeriesFrom'),
     moveSeries: op('moveSeries'),
     loadEvents: op('loadEvents'),
-    currentRange: RANGE
+    // A getter, as the real caller hands it: the range it reads has to be the
+    // one on screen when the reload happens (#229).
+    currentRange: () => opts.range ?? RANGE
   }
   // Nothing is deferred unless a test asks: `release` is called immediately and
   // the gate is already resolved for everyone who does not care.
@@ -118,6 +120,32 @@ describe('after the write goes through', () => {
     // server gets the last word.
     expect(s.args.loadEvents).toEqual([RANGE.start, RANGE.end])
     expect(s.calls.at(-1)).toBe('loadEvents')
+  })
+
+  it('re-reads the month the user is on now, not the one it started on', async () => {
+    // The caller keeps the range in a variable it rebinds on every view change,
+    // so a snapshot taken at setup stays on the range of the first render
+    // forever - which is how editing a series on any other month came to reload
+    // the two months around today and empty the month on screen (#229).
+    const first = { start: new Date(2026, 2, 1), end: new Date(2026, 3, 1) }
+    const second = { start: new Date(2026, 8, 1), end: new Date(2026, 9, 1) }
+    let shown = first
+    const calls: string[][] = []
+    const s = useMoveScope({
+      updateInstance: async () => {},
+      updateSeriesFrom: async () => {},
+      moveSeries: async () => {},
+      loadEvents: async (start: Date, end: Date) => {
+        calls.push([start.toISOString(), end.toISOString()])
+      },
+      currentRange: () => shown
+    })
+
+    shown = second
+    s.promptMoveScope(anEvent(), anEvent(), revertSpy())
+    await s.applyMoveScope('this')
+
+    expect(calls).toEqual([[second.start.toISOString(), second.end.toISOString()]])
   })
 
   it('closes the question and leaves the event where it was dropped', async () => {

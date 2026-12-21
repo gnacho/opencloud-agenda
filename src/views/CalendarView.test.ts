@@ -969,13 +969,20 @@ describe('the scope of a move', () => {
     expect(originalStart).toEqual(new Date(2026, 2, 2, 9, 0))
   })
 
-  it('re-reads from the server afterwards instead of guessing', async () => {
-    const { wrapper } = await dragASeries()
-    calls.loadEvents.mockClear()
-    await answerScope(wrapper, 0)
+  it('re-reads the month on screen afterwards instead of guessing', async () => {
     // An expansion of a series is not something to patch optimistically: what
-    // is stored is what has to be shown.
-    expect(calls.loadEvents).toHaveBeenCalled()
+    // is stored is what has to be shown. Which range it re-reads was the part
+    // nothing asserted, and the range handed down was a snapshot taken before
+    // the grid had said which dates it was showing, so every series edit on any
+    // month but the current one emptied the grid (#229).
+    const { wrapper } = await dragASeries()
+    fc().datesSet({ start: new Date(2026, 2, 1), end: new Date(2026, 3, 1) } as any)
+    await nextTick()
+    calls.loadEvents.mockClear()
+
+    await answerScope(wrapper, 0)
+
+    expect(calls.loadEvents.mock.calls).toEqual([[new Date(2026, 2, 1), new Date(2026, 3, 1)]])
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 

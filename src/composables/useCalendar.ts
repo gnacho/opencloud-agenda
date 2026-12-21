@@ -58,8 +58,12 @@ export function useCalendar() {
   let tasksAborter: AbortController | null = null
 
   // current view range (set by CalendarView whenever the FC view changes)
-  const viewStart = ref<Date>(new Date())
-  const viewEnd = ref<Date>(new Date())
+  // The range the grid last asked for, so a series edit can re-read exactly
+  // that one. Null until the first load: before the grid has said which dates it
+  // is showing there is nothing to reload, and reloading "now to now" instead
+  // replaced the month on screen with the events around today (#229).
+  const viewStart = ref<Date | null>(null)
+  const viewEnd = ref<Date | null>(null)
 
   // Per-calendar cache of what the last REPORT returned, keyed by href and
   // validated against the collection ctag: while the ctag is unchanged nothing
@@ -186,6 +190,8 @@ export function useCalendar() {
 
   async function loadEvents(from: Date, to: Date) {
     if (!calendars.value.length) return
+    viewStart.value = from
+    viewEnd.value = to
     const mySession = session
     const id = ++eventsLoadId
     eventsAborter?.abort()
