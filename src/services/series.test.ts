@@ -1381,7 +1381,11 @@ describe('CalDavClient conditional writes', () => {
         allDay: false,
         calendarHref: href,
         start: new Date('2026-01-26T09:00:00Z'),
-        end: new Date('2026-01-26T10:00:00Z')
+        end: new Date('2026-01-26T10:00:00Z'),
+        // Carried even though this test is about the 412: an occurrence of a
+        // series always has one (#240), and a fixture without it was the only
+        // thing in 1,430 tests reaching the fallback for a missing one.
+        recurrenceId: new Date('2026-01-26T09:00:00Z')
       })
     ).rejects.toThrow('412')
   })

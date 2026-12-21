@@ -633,6 +633,22 @@ export class CalDavClient {
     await this.request('DELETE', event.calendarHref, undefined, headers)
   }
 
+  // The four operations below read `event.seriesUid ?? event.uid` and
+  // `event.recurrenceId ?? event.start`, and both fallbacks are unreachable
+  // through any caller this app has, measured (#240): parseEvents writes
+  // seriesUid and recurrenceId into the same object literal, so an occurrence
+  // always carries both, and every path that routes an event here asks
+  // `if (ev.seriesUid)` first - CalendarView for the scope answers, EventDialog
+  // for whether to ask at all. Instrumented across the whole suite: 1 hit in
+  // 1,430 tests, from a fixture that omitted recurrenceId in a test about a
+  // 412, now carrying one like the real thing does.
+  //
+  // They stay because the type requires them: both fields are optional on
+  // CalendarEvent and the series functions take them as required, so removing
+  // one is `error TS2345: 'string | undefined' is not assignable to 'string'`.
+  // Narrowing the parameter instead would push the same two checks into every
+  // caller, which is more code in more places for the same guarantee.
+
   // Remove a single occurrence (see excludeOccurrenceIcs), conditionally.
   async deleteOccurrence(href: string, event: CalendarEvent): Promise<void> {
     const getRes = await this.request('GET', href)
