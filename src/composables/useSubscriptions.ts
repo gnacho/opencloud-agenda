@@ -453,6 +453,15 @@ export function useSubscriptions(
         persistToStorage(uid, merged)
         if (!unsyncedAtStart) return // mid-flight change - its own write is pending
         const { ok, list } = await pushToServer(uid, token, merged)
+        // The second half of a redundant pair with `modifyVersion ===
+        // capturedVersion` below, measured for #259 rather than argued: the
+        // branch is reached (instrumented: mySession 1, session 2), but either
+        // check alone can be deleted and the suite still passes - deleting both
+        // fails the test that switches user mid-write. Every watcher path that
+        // bumps `session` for a user change bumps `modifyVersion` with it, and
+        // the one that does not - a token arriving after it went missing - has
+        // flushAndForget in between. Kept as the half that names what went
+        // wrong, since the pair is only redundant for as long as that holds.
         if (mySession !== session) return
         // writeTimer: a change made while this was in flight is queued, not
         // written. See persist() for why that has to hold the marker too.
