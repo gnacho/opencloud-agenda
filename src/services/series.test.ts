@@ -725,12 +725,10 @@ describe('a series made of RDATEs with no rule at all', () => {
     expect(lines(out, /^RDATE/)).toEqual(['RDATE;TZID=Europe/Madrid:20260112T100000'])
     // The DTSTART is left where it was, since the cut is after it.
     expect(lines(out, /^DTSTART;TZID/)).toEqual(['DTSTART;TZID=Europe/Madrid:20260105T100000'])
-    // Read back, only the surviving RDATE comes out. The 5 Jan occurrence the
-    // DTSTART defines is missing, and that is #264 - measured as a fault of the
-    // expansion rather than of this writer: ical.js's own iterator drops it for
-    // any RDATE-only body, with or without a cut. Asserted as it currently is
-    // so the fix for #264 shows up here as a failure rather than going unseen.
-    expect(starts(out)).toEqual(['2026-01-12T09:00:00.000Z'])
+    // Read back: the occurrence the DTSTART defines and the surviving RDATE.
+    // The 5 Jan used to be missing here - ical.js's iterator drops it for any
+    // RDATE-only body - and this assertion is what #264's fix turned green.
+    expect(starts(out)).toEqual(['2026-01-05T09:00:00.000Z', '2026-01-12T09:00:00.000Z'])
   })
 
   it('refuses to cut such a series before its own start', () => {

@@ -223,6 +223,30 @@ export function parseEvents(
         // union of the rule and the RDATEs, and a date in both appeared twice,
         // with the same UID, one on top of the other.
         const emitted = new Set<number>()
+        // The occurrence the DTSTART itself defines, when the series is listed
+        // as RDATEs with no rule at all. Measured for #264 on ical.js directly,
+        // not on this walk: with RDATEs and no RRULE its iterator takes the
+        // first RDATE as the start of the expansion, so the DTSTART's own date
+        // never comes out of it and a date the user sees in another client was
+        // simply absent here. With an RRULE present the iterator does emit it,
+        // which is why this is conditional rather than unconditional. Seeded by
+        // the same route as the RDATEs below, so an EXDATE still cancels it and
+        // it still counts against the budget.
+        const masterTime = vevent.getFirstProperty('dtstart')?.getFirstValue() as
+          ICAL.Time | undefined
+        if (masterTime && !vevent.getFirstProperty('rrule')) {
+          const instant = masterTime.toUnixTime()
+          const inWindow = masterTime.compare(rangeStart) >= 0 && masterTime.compare(rangeEnd) <= 0
+          if (inWindow && !excluded.has(instant)) {
+            if (budget.results <= 0) {
+              budget.truncated = true
+            } else {
+              budget.results--
+              emitted.add(instant)
+              results.push(occurrenceAt(masterTime))
+            }
+          }
+        }
         for (const value of vevent
           .getAllProperties('rdate')
           .flatMap((prop) => prop.getValues() as (ICAL.Time | ICAL.Period)[])) {
