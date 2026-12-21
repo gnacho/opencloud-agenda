@@ -894,6 +894,267 @@ describe('what the client asks the server for', () => {
   })
 })
 
+describe('editing an object the server already holds', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const client = () => new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
+  const home = 'https://cloud.example/caldav/u1/'
+
+  // What the server holds: two things this app does not model (an X- property
+  // and an EMAIL alarm, which `readReminder` reports as foreign) plus the
+  // fields it does.
+  const STORED = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VEVENT',
+    'UID:uid-1',
+    'SUMMARY:Old title',
+    'DTSTART:20260310T090000Z',
+    'DTEND:20260310T100000Z',
+    'X-MOZ-GENERATION:4',
+    'BEGIN:VALARM',
+    'TRIGGER:-PT37M',
+    'ACTION:EMAIL',
+    'DESCRIPTION:Reminder',
+    'SUMMARY:Reminder',
+    'ATTENDEE:mailto:alice@example.org',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\r\n')
+
+  const STORED_TASK = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VTODO',
+    'UID:task-1',
+    'SUMMARY:Old task',
+    'STATUS:NEEDS-ACTION',
+    'DTSTAMP:20260101T000000Z',
+    'X-APPLE-SORT-ORDER:12',
+    'END:VTODO',
+    'END:VCALENDAR'
+  ].join('\r\n')
+
+  /** GET answers with `stored`, every write answers 204 with a new etag. */
+  function serverHolding(stored: string, getStatus = 200) {
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit = {}) =>
+      (init.method ?? 'GET') === 'GET'
+        ? new Response(stored, { status: getStatus, headers: { ETag: '"v1"' } })
+        : new Response(null, { status: 204, headers: { ETag: '"v2"' } })
+    )
+  }
+
+  const event = (calendarHref: string) => ({
+    uid: 'uid-1',
+    title: 'New title',
+    start: new Date(2026, 2, 10, 9, 0),
+    end: new Date(2026, 2, 10, 10, 0),
+    allDay: false,
+    calendarHref
+  })
+  const written = (n = 1) => String(fetchMock.mock.calls[n][1].body)
+  const headersOf = (n: number) => fetchMock.mock.calls[n][1].headers as Record<string, string>
+
+  it('merges the edit into the body the server stores', async () => {
+    // The whole reason updateEvent is a GET-then-PUT: rebuilding the object
+    // from the event shape would drop every property and subcomponent this app
+    // does not model, and a round trip through this screen would quietly
+    // delete another client's data.
+    serverHolding(STORED)
+    await client().updateEvent(`${home}personal/uid-1.ics`, event(`${home}personal/uid-1.ics`))
+
+    expect(fetchMock.mock.calls.map((c) => c[1].method)).toEqual(['GET', 'PUT'])
+    expect(written()).toContain('X-MOZ-GENERATION:4')
+    expect(written()).toContain('ACTION:EMAIL')
+    expect(written()).toContain('SUMMARY:New title')
+  })
+
+  it('writes the edit with the If-Match of the GET it merged', async () => {
+    // Optimistic concurrency, and the only thing between two devices editing
+    // the same event: without it the second save overwrites the first instead
+    // of being told 412.
+    serverHolding(STORED)
+    await client().updateEvent(`${home}personal/uid-1.ics`, event(`${home}personal/uid-1.ics`))
+
+    expect(headersOf(1)['If-Match']).toBe('"v1"')
+  })
+
+  it('moves an event by writing to the calendar it moved to, unconditionally', async () => {
+    // Two decisions at once. The body is read from the old location and PUT to
+    // the new one, and the etag of that GET belongs to the source: sent as a
+    // precondition on a different resource it matches nothing, so every move
+    // would fail with 412.
+    serverHolding(STORED)
+    await client().updateEvent(`${home}personal/uid-1.ics`, event(`${home}work/uid-1.ics`))
+
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`${home}personal/uid-1.ics`)
+    expect(String(fetchMock.mock.calls[1][0])).toBe(`${home}work/uid-1.ics`)
+    expect(headersOf(1)['If-Match']).toBeUndefined()
+  })
+
+  it('recreates an event the server no longer has', async () => {
+    // An event deleted or moved elsewhere since this screen loaded: there is
+    // nothing to merge with, so the save builds a fresh object rather than
+    // failing. Merging with an empty string instead is not a milder version of
+    // this - measured (#199), mergeIcs('', event) throws a TypeError and the
+    // save dies.
+    serverHolding('nope', 404)
+    const etag = await client().updateEvent(
+      `${home}personal/uid-1.ics`,
+      event(`${home}personal/uid-1.ics`)
+    )
+
+    expect(written()).toContain('BEGIN:VCALENDAR')
+    expect(written()).toContain('SUMMARY:New title')
+    expect(headersOf(1)['If-Match']).toBeUndefined()
+    expect(etag).toBe('v2')
+  })
+
+  it('merges an edited task the same way', async () => {
+    serverHolding(STORED_TASK)
+    await client().updateTask({
+      uid: 'task-1',
+      title: 'New task',
+      status: 'NEEDS-ACTION' as const,
+      percentComplete: 0,
+      calendarHref: `${home}personal/task-1.ics`
+    })
+
+    expect(written()).toContain('X-APPLE-SORT-ORDER:12')
+    expect(written()).toContain('SUMMARY:New task')
+    expect(headersOf(1)['If-Match']).toBe('"v1"')
+  })
+})
+
+describe('the preconditions the client writes under', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    fetchMock.mockImplementation(
+      async () => new Response(null, { status: 201, headers: { ETag: '"v1"' } })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const client = () => new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
+  const home = 'https://cloud.example/caldav/u1/'
+  const headersOf = (n = 0) => fetchMock.mock.calls[n][1].headers as Record<string, string>
+
+  const newEvent = {
+    uid: 'uid-1',
+    title: 'Standup',
+    start: new Date(2026, 2, 10, 9, 0),
+    end: new Date(2026, 2, 10, 10, 0),
+    allDay: false,
+    calendarHref: `${home}personal/uid-1.ics`
+  }
+  const newTask = {
+    uid: 'task-1',
+    title: 'Buy milk',
+    status: 'NEEDS-ACTION' as const,
+    percentComplete: 0,
+    calendarHref: `${home}personal/task-1.ics`
+  }
+
+  it('refuses to let a new event or task replace what sits at that name', async () => {
+    // UIDs are generated here, so a collision means the server holds something
+    // this app has never seen - another client's object under the same name.
+    // `If-None-Match: *` turns that into a 412 instead of a silent overwrite.
+    await client().saveEvent(newEvent)
+    await client().saveTask(newTask)
+
+    expect(headersOf(0)['If-None-Match']).toBe('*')
+    expect(headersOf(1)['If-None-Match']).toBe('*')
+  })
+
+  it('deletes with the etag it read, quoted the way HTTP spells it', async () => {
+    // RFC 9110 8.8.3: an entity-tag is a quoted string, so `abc` is not a value
+    // a server has to honour. And without the header at all, a delete removes
+    // an event somebody changed in the meantime instead of answering 412.
+    await client().deleteEvent({ ...newEvent, etag: 'abc' })
+    await client().deleteTask({ ...newTask, etag: 'def' })
+
+    expect(headersOf(0)['If-Match']).toBe('"abc"')
+    expect(headersOf(1)['If-Match']).toBe('"def"')
+  })
+
+  it('sends no If-Match at all when there is no etag to send', async () => {
+    // An empty If-Match is not a header value any server accepts, so the
+    // condition has to disappear rather than go out blank.
+    await client().deleteEvent(newEvent)
+
+    expect(headersOf(0)['If-Match']).toBeUndefined()
+    expect(Object.keys(headersOf(0))).toEqual(['Authorization'])
+  })
+})
+
+describe('creating and renaming a calendar', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    fetchMock.mockImplementation(async () => new Response(null, { status: 201 }))
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const client = () => new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
+  const home = 'https://cloud.example/caldav/u1/'
+  const urlOf = (n = 0) => String(fetchMock.mock.calls[n][0])
+  const bodyOf = (n = 0) => String(fetchMock.mock.calls[n][1].body)
+
+  it('turns the name the user typed into a path a server will take', async () => {
+    // The name is free text and the href is a URL path segment: spaces,
+    // punctuation and case all have to go, or the collection is created under
+    // a name the next PROPFIND reads back percent-encoded.
+    const calendar = await client().createCalendar('  Trabajo & Ocio!  ', '#e67e22')
+
+    expect(urlOf()).toBe(`${home}trabajo-ocio/`)
+    expect(calendar.href).toBe(`${home}trabajo-ocio/`)
+  })
+
+  it('still has a path for a name with no Latin letters in it', async () => {
+    // Slugging strips everything outside [a-z0-9], so a name written in
+    // Cyrillic, Greek or CJK slugs to the empty string. Without the fallback
+    // the MKCALENDAR goes to the calendar home itself.
+    const calendar = await client().createCalendar('Календарь', '#e67e22')
+
+    expect(urlOf()).toBe(`${home}calendar/`)
+    expect(calendar.href).toBe(`${home}calendar/`)
+  })
+
+  it('stores the name trimmed, in both colour namespaces, escaped', async () => {
+    // Three things the MKCALENDAR body carries. The displayname is what every
+    // client shows, so the stray spaces the path dropped must not survive in
+    // it. The colour goes in ownCloud's namespace, which this app reads, and
+    // Apple's, which Thunderbird, DAVx5 and iOS read - written in one only, a
+    // calendar created here is colourless everywhere else. And both values
+    // come from user input, so they are XML-escaped: unescaped, a quote in
+    // either closes the attribute and the body stops being well-formed XML.
+    const calendar = await client().createCalendar('  Trabajo & Ocio  ', '#ff0000" x="y')
+
+    expect(bodyOf()).toContain('<d:displayname>Trabajo &amp; Ocio</d:displayname>')
+    expect(calendar.displayName).toBe('Trabajo & Ocio')
+    expect(bodyOf()).toContain('<oc:calendar-color>#ff0000&quot; x=&quot;y</oc:calendar-color>')
+    expect(bodyOf()).toContain('<x:calendar-color>#ff0000&quot; x=&quot;y</x:calendar-color>')
+  })
+
+  it('renames a calendar to the name trimmed', async () => {
+    // Same reason as above, on the other end: PROPPATCHing " Trabajo " leaves
+    // the padding in the displayname every client renders.
+    await client().renameCalendar(`${home}personal/`, '  Trabajo  ')
+
+    expect(fetchMock.mock.calls[0][1].method).toBe('PROPPATCH')
+    expect(bodyOf()).toContain('<d:displayname>Trabajo</d:displayname>')
+  })
+})
+
 describe('CalDavClient — calendar deletion and recolouring', () => {
   const fetchMock = vi.fn()
   beforeEach(() => {
