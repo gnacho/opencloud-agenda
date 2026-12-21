@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import ICAL from 'ical.js'
 import {
   parseEvents,
   newExpansionBudget,
@@ -805,6 +806,86 @@ describe('an occurrence with nothing written in its SUMMARY', () => {
 
   it('leaves a series that does have one alone', () => {
     expect(titles('SUMMARY:Revision\r\nRRULE:FREQ=DAILY\r\n')).toEqual(['Revision'])
+  })
+})
+
+// ical.js answers `new ICAL.Event(vevent)` by walking the whole parent
+// component for VEVENTs carrying a RECURRENCE-ID, and it indexes what it finds
+// by the instant alone. Both halves of that bit: the search is per master
+// event, so a feed costs n² to parse, and the index does not check the UID, so
+// an exception reached a stranger's series.
+describe('the exceptions of a series', () => {
+  // Regression (#289). The first probe for this gave each series a different
+  // hour and found nothing: the exception is looked up by the instant of its
+  // RECURRENCE-ID, so the leak only shows when two series occur at the same
+  // moment - exactly what a feed of weekly meetings on the hour looks like.
+  it('keeps a moved occurrence inside its own series', () => {
+    const at9 = (uid: string, summary: string) =>
+      `BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART:20260105T090000Z\r\nDTEND:20260105T093000Z\r\n` +
+      `RRULE:FREQ=DAILY;COUNT=10\r\nSUMMARY:${summary}\r\nEND:VEVENT`
+    const ics = calendar(
+      at9('a@example.com', 'Series A'),
+      at9('b@example.com', 'Series B'),
+      // A's occurrence of the 7th moves to 18:00, is renamed and gains a place.
+      `BEGIN:VEVENT\r\nUID:a@example.com\r\nRECURRENCE-ID:20260107T090000Z\r\n` +
+        `DTSTART:20260107T180000Z\r\nDTEND:20260107T183000Z\r\nSUMMARY:Moved A\r\n` +
+        `LOCATION:Elsewhere\r\nEND:VEVENT`
+    )
+    const window: ExpansionWindow = {
+      from: new Date(Date.UTC(2026, 0, 1)),
+      to: new Date(Date.UTC(2026, 0, 20))
+    }
+    const events = parseEvents(ics, href, undefined, newExpansionBudget(), window)
+    const seventh = events.filter((e) => e.start.toISOString().startsWith('2026-01-07'))
+
+    // A's own occurrence carries the exception.
+    expect(seventh).toContainEqual(
+      expect.objectContaining({
+        title: 'Moved A',
+        location: 'Elsewhere',
+        start: new Date(Date.UTC(2026, 0, 7, 18, 0))
+      })
+    )
+    // B's is untouched: still 09:00, still its own title, still no location.
+    expect(seventh).toContainEqual(
+      expect.objectContaining({
+        title: 'Series B',
+        location: undefined,
+        start: new Date(Date.UTC(2026, 0, 7, 9, 0))
+      })
+    )
+    expect(seventh.filter((e) => e.title === 'Moved A')).toHaveLength(1)
+  })
+
+  // Regression (#289), as a count rather than a stopwatch: a time limit would
+  // either be loose enough to pass on the old code or tight enough to fail on a
+  // loaded machine. What went wrong is countable - the feed used to be searched
+  // once per master event - so this counts the searches. Measured on the old
+  // code: 51 for the feed below, one per series plus the parse's own.
+  it('searches the feed for exceptions once, not once per event', () => {
+    const series = Array.from(
+      { length: 50 },
+      (_, i) =>
+        `BEGIN:VEVENT\r\nUID:s${i}\r\nDTSTART:20260105T090000Z\r\nDTEND:20260105T093000Z\r\n` +
+        `RRULE:FREQ=DAILY;COUNT=5\r\nSUMMARY:S${i}\r\nEND:VEVENT`
+    )
+    const exceptions = Array.from(
+      { length: 50 },
+      (_, i) =>
+        `BEGIN:VEVENT\r\nUID:s${i}\r\nRECURRENCE-ID:20260107T090000Z\r\n` +
+        `DTSTART:20260107T100000Z\r\nDTEND:20260107T103000Z\r\nSUMMARY:S${i} moved\r\nEND:VEVENT`
+    )
+    const spy = vi.spyOn(ICAL.Component.prototype, 'getAllSubcomponents')
+    try {
+      parseEvents(calendar(...series, ...exceptions), href, undefined, newExpansionBudget(), {
+        from: new Date(Date.UTC(2026, 0, 1)),
+        to: new Date(Date.UTC(2026, 1, 1))
+      })
+      const forVevents = spy.mock.calls.filter(([name]) => name === 'vevent')
+      expect(forVevents).toHaveLength(1)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 

@@ -167,6 +167,33 @@ export function parseEvents(
   }
   const results: CalendarEvent[] = []
 
+  // The exceptions of this feed, grouped by the series each one belongs to.
+  // Collected here once rather than left to ical.js, which answers
+  // `new ICAL.Event(vevent)` by walking the whole parent component looking for
+  // VEVENTs that carry a RECURRENCE-ID - once per master event, so a feed of n
+  // events costs n² to parse. Measured for #289: 6,400 VEVENTs took 7.6 s,
+  // sixteen times the input of 400 for ninety-eight times the time, and the
+  // expansion budget of #109 never sees it (84,000 of its 100,000 steps were
+  // still unspent when it finished) because the cost is in the constructor and
+  // not in the iterator the budget counts.
+  //
+  // Grouping by UID is also what keeps an exception inside its own series.
+  // ical.js indexes the exceptions it relates by the instant of their
+  // RECURRENCE-ID alone, so an override handed to every master applied to
+  // whichever series had an occurrence at that same instant: two daily series
+  // at 09:00 in one file, with one exception moving the 7th of January of the
+  // first to 18:00, gave BOTH series "MOVED A" at 18:00 carrying the other
+  // one's LOCATION. The probe that first looked for this leak gave each series
+  // a different hour and found nothing - the instants have to collide.
+  const overrides = new Map<string, ICAL.Component[]>()
+  for (const vevent of vevents) {
+    if (!vevent.getFirstPropertyValue('recurrence-id')) continue
+    const uid = String(vevent.getFirstPropertyValue('uid') ?? '')
+    const group = overrides.get(uid)
+    if (group) group.push(vevent)
+    else overrides.set(uid, [vevent])
+  }
+
   for (const vevent of vevents) {
     if (budget.results <= 0) {
       budget.truncated = true
@@ -174,11 +201,16 @@ export function parseEvents(
     }
     try {
       // A VEVENT carrying RECURRENCE-ID is an exception of a series, not an
-      // event of its own: the series iterator applies it (ical.js relates the
-      // exceptions of a component automatically). Rendering it here as well
-      // would show the same occurrence twice, once with the master's fields.
+      // event of its own: the series iterator applies it, from the group handed
+      // to it below. Rendering it here as well would show the same occurrence
+      // twice, once with the master's fields.
       if (vevent.getFirstPropertyValue('recurrence-id')) continue
-      const ev = new ICAL.Event(vevent)
+      // An empty list still counts as given. ical.js only falls back to walking
+      // the parent when the `exceptions` option is absent, so handing it `[]`
+      // is precisely what spares a series with no exceptions that search.
+      const ev = new ICAL.Event(vevent, {
+        exceptions: overrides.get(String(vevent.getFirstPropertyValue('uid') ?? '')) ?? []
+      })
       const color = safeColor(vevent.getFirstPropertyValue('color'))
 
       if (ev.isRecurring()) {
