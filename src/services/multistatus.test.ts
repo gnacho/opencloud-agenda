@@ -168,6 +168,39 @@ describe('reading events out of a multistatus', () => {
     )
     const events = await fetchEvents()
     expect(events.map((e) => e.uid)).toEqual(['evt-5'])
+    // This assertion cannot fail on the guard alone: measured (#199),
+    // parseEvents('') and parseEvents('garbage') both return [], so dropping
+    // the `continue` gives the same answer. What it saves is the parse, and
+    // with it a bite out of the expansion budget shared below. Kept as a
+    // statement of what a 404 entry means in a multistatus.
+  })
+
+  it('refuses a member of the collection next door', async () => {
+    // The guard against another host is below; this is the same server
+    // answering about one collection with an object from another, which is why
+    // the href is scoped to the collection and not merely to the origin. The
+    // collection comes in without its trailing slash here because that is what
+    // the normalisation is for: as a bare prefix, ".../personal" also matches
+    // ".../personal2/", and measured, the neighbour's object is then taken.
+    fetchMock.mockResolvedValue(
+      multistatus(
+        response('/dav/calendars/alice/personal2/sneaky.ics', {
+          etag: '"e"',
+          data: event('evt-next-door', 'Not mine')
+        }),
+        response(`${new URL(CALENDAR).pathname}mine.ics`, {
+          etag: '"e"',
+          data: event('evt-mine', 'Mine')
+        })
+      )
+    )
+    const events = await client().fetchEvents(
+      CALENDAR.replace(/\/$/, ''),
+      new Date(Date.UTC(2026, 2, 1)),
+      new Date(Date.UTC(2026, 3, 1))
+    )
+
+    expect(events.map((e) => e.uid)).toEqual(['evt-mine'])
   })
 
   it('refuses an href pointing at another host', async () => {
@@ -298,6 +331,35 @@ describe('reading events out of a multistatus', () => {
     const events = await client().searchEvents(CALENDAR, 'Budget')
     expect(fetchMock.mock.calls.length).toBeGreaterThan(1)
     expect(events.map((e) => e.uid)).toEqual(['evt-8'])
+  })
+})
+
+describe('exporting a calendar out of a multistatus', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('leaves an object the server answered empty out of the file', async () => {
+    // An export is concatenated into one .ics for the user to download, so an
+    // entry with no calendar-data has to be dropped rather than joined in as an
+    // empty string: what comes out otherwise is a file with blank stretches
+    // between objects, which is not valid iCalendar.
+    fetchMock.mockResolvedValue(
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}blank.ics`, { etag: '"e"' }),
+        response(`${new URL(CALENDAR).pathname}real.ics`, {
+          etag: '"e"',
+          data: event('evt-real', 'Real')
+        })
+      )
+    )
+    const objects = await client().fetchCalendarObjects(CALENDAR)
+
+    expect(objects).toHaveLength(1)
+    expect(objects[0]).toContain('UID:evt-real')
   })
 })
 
@@ -518,6 +580,32 @@ describe('the window fetchEvents expands into', () => {
 
     // The budget was built and thrown away before #127, so the result list
     // announced a count for an answer it had truncated.
+    expect(budget.truncated).toBe(true)
+  })
+
+  it('shares one budget between the objects of a collection', async () => {
+    // The budget is the caller's (#118), and it is per fetch, not per object:
+    // the point of passing it in is that the answer says afterwards whether
+    // anything was dropped. Given one of its own, each object would quietly
+    // expand to its own cap and the flag would stay down on an answer that is
+    // 400 occurrences short.
+    fetchMock.mockResolvedValue(
+      multistatus(
+        response(`${new URL(CALENDAR).pathname}busy-one.ics`, {
+          etag: '"e"',
+          data: series('busy-one', 45, 'FREQ=HOURLY')
+        }),
+        response(`${new URL(CALENDAR).pathname}busy-two.ics`, {
+          etag: '"e"',
+          data: series('busy-two', 45, 'FREQ=HOURLY')
+        })
+      )
+    )
+
+    const budget = { steps: 100_000, results: 600, truncated: false }
+    const events = await client().fetchEvents(CALENDAR, at(45), at(-45), undefined, budget)
+
+    expect(events).toHaveLength(600)
     expect(budget.truncated).toBe(true)
   })
 

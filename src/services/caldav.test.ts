@@ -835,6 +835,65 @@ describe('fetchEvents REPORT body', () => {
 // more than the convenience.
 // ---------------------------------------------------------------------------
 
+describe('what the client asks the server for', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockImplementation(
+      async () =>
+        new Response('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>', { status: 207 })
+    )
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const client = () => new CalDavClient('https://cloud.example', 'u1', 'alice', 'apptoken')
+  const sent = (n = 0) => String(fetchMock.mock.calls[n][1].body)
+
+  it('asks for the task component, and for no window around it', async () => {
+    // fetchTasks had no test at all: asking the server for VEVENT passed the
+    // whole suite. A task list has no window to ask for either - a VTODO with
+    // no DTSTART falls outside every time-range, and RFC 4791 9.9 leaves what
+    // such a filter matches up to the server.
+    await client().fetchTasks('https://cloud.example/caldav/u1/personal/')
+
+    expect(sent()).toContain('<comp-filter name="VTODO"/>')
+    expect(sent()).not.toContain('VEVENT')
+    expect(sent()).not.toContain('time-range')
+  })
+
+  it('asks for the members of the home, not only for the home', async () => {
+    // Depth: 1 is what makes a PROPFIND answer with the collections inside the
+    // calendar home. At Depth 0 the server answers about the home alone, which
+    // this very code then skips, and the sidebar is empty on every account.
+    await client().listCalendars()
+
+    expect((fetchMock.mock.calls[0][1].headers as Record<string, string>).Depth).toBe('1')
+  })
+
+  it('reads a component set a server wrote in lower case', async () => {
+    // RFC 4791 defines the element names, not their case, and the value is
+    // matched against 'VEVENT' - so the comparison is done on an upper-cased
+    // copy. Read as it came, a server writing <comp name="vevent"/> would look
+    // like a calendar that accepts neither events nor tasks, which hides it
+    // from the sidebar.
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+            `<d:response><d:href>https://cloud.example/caldav/u1/personal/</d:href><d:propstat><d:prop>` +
+            `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Cal</d:displayname>` +
+            `<c:supported-calendar-component-set><c:comp name="vevent"/></c:supported-calendar-component-set>` +
+            `</d:prop></d:propstat></d:response></d:multistatus>`,
+          { status: 207 }
+        )
+    )
+    const [cal] = await client().listCalendars()
+
+    expect([cal.supportsEvents, cal.supportsTasks]).toEqual([true, false])
+  })
+})
+
 describe('CalDavClient — calendar deletion and recolouring', () => {
   const fetchMock = vi.fn()
   beforeEach(() => {

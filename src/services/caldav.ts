@@ -155,6 +155,9 @@ export class CalDavClient {
       // only include proper CalDAV calendar collections (resourcetype contains "calendar")
       if (!block.match(/<[^>]*:?calendar\s*\/>/i)) continue
 
+      // The last resort is unreachable and kept as a type-level one: href got
+      // past the guard above, so it resolves inside the home and is not the
+      // home, which means its path always has a final segment to name it.
       const displayName =
         xmlText(block, 'displayname') ||
         new URL(href).pathname.split('/').filter(Boolean).pop() ||
@@ -611,6 +614,10 @@ export class CalDavClient {
     if (resolved.replace(/\/$/, '') === this.baseUrl.replace(/\/$/, '')) {
       throw new Error('Refusing to delete the calendar home itself')
     }
+    // DELETEing `resolved` rather than `href` is equivalent on the wire -
+    // measured (#199), request() resolves a relative href against baseUrl to
+    // the same URL byte for byte. It is the guards above that need the
+    // resolution, and this keeps the request on the value they checked.
     await this.request('DELETE', resolved)
   }
 
@@ -690,6 +697,11 @@ export class CalDavClient {
     } catch {
       throw new Error('Failed to parse existing calendar data')
     }
+    // A cut at the first occurrence leaves nothing behind to keep, so the edit
+    // is an ordinary series edit. Both halves are measured (#199) to be null
+    // together and never one without the other, so the second is a redundant
+    // guard against a future splitSeriesIcs, not a second case: a test can only
+    // break the pair, not either side of it.
     if (split.truncated === null || split.created === null) {
       await this.request(
         'PUT',
