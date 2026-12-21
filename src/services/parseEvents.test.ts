@@ -419,6 +419,56 @@ describe('the dates listed by hand', () => {
     expect(run(`RRULE:FREQ=HOURLY\r\nRDATE:${stamp(at(2))}\r\n`).truncated).toBe(true)
   })
 
+  it('draws the occurrence the DTSTART defines when there is no rule', () => {
+    // Issue #264: a series listed as RDATEs with no RRULE lost its first
+    // occurrence - the one the DTSTART is. Measured on ical.js directly: with
+    // RDATEs and no rule its iterator takes the first RDATE as the start of the
+    // expansion and the DTSTART never comes out. A date the user can see in
+    // another client was simply absent from the grid, with nothing said.
+    const { when } = run(`RDATE:${stamp(at(2))}\r\nRDATE:${stamp(at(-2))}\r\n`, stamp(at(6)))
+
+    expect(when).toEqual([at(6).getTime(), at(2).getTime(), at(-2).getTime()])
+  })
+
+  it('cancels that occurrence with an EXDATE like any other', () => {
+    // Seeded by the same route as the listed dates, so the exclusion set still
+    // applies to it: an RDATE-only series whose first date was cancelled must
+    // not have it brought back by the fix.
+    const { when } = run(`RDATE:${stamp(at(2))}\r\nEXDATE:${stamp(at(6))}\r\n`, stamp(at(6)))
+
+    expect(when).toEqual([at(2).getTime()])
+  })
+
+  it('draws a DTSTART that is also listed as an RDATE exactly once', () => {
+    // Generators that list every date, the first one included, are the reason
+    // the seed goes through the same `emitted` set as the listed dates: without
+    // it the first date of such a feed appeared twice, with the same UID, one
+    // drawn on top of the other.
+    const { when } = run(`RDATE:${stamp(at(6))}\r\nRDATE:${stamp(at(2))}\r\n`, stamp(at(6)))
+
+    expect(when).toEqual([at(6).getTime(), at(2).getTime()])
+    expect(when.filter((t) => t === at(6).getTime())).toHaveLength(1)
+  })
+
+  it('leaves it to the walk when the series does have a rule', () => {
+    // The condition is what keeps the seed from doubling an occurrence the
+    // iterator already emits: with an RRULE present ical.js does yield the
+    // DTSTART, and drawing it twice with the same UID is the fault #124 fixed.
+    const { when } = run(`RRULE:FREQ=DAILY\r\nRDATE:${stamp(at(2))}\r\n`, stamp(at(6)))
+
+    expect(when.filter((t) => t === at(6).getTime())).toHaveLength(1)
+    expect(new Set(when).size).toBe(when.length)
+  })
+
+  it('does not reach back for a DTSTART outside the window', () => {
+    // A committee that has met since 2000 and meets again next week: the old
+    // first date is not an occurrence of this month and must stay out, which is
+    // the window check the listed dates get too.
+    const { when } = run(`RDATE:${stamp(at(2))}\r\n`)
+
+    expect(when).toEqual([at(2).getTime()])
+  })
+
   it('draws a date the rule also produces exactly once', () => {
     // RFC 5545 makes the recurrence set the union of the rule and the listed
     // dates. This used to return both, with the same UID, one drawn on top of
