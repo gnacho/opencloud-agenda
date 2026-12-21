@@ -92,6 +92,58 @@ describe('reading VALARM reminders (parseEvents)', () => {
     expect(event.foreignAlarm).toBe(true)
   })
 
+  it('leaves a trigger that fires after the start unmodelled', () => {
+    // Issue #276: `if (seconds > 0) return undefined`. A reminder ten minutes
+    // *after* the event is something other clients offer, and the flag is what
+    // matters: foreign means the dialog must not claim "no reminder" and
+    // overwrite it on the next save.
+    //
+    // The offset has to be one of the presets, measured: with `TRIGGER:PT15M`
+    // this test passed against the guard removed, because 15 is not a preset
+    // and the line below answered undefined anyway. +10 minutes is the input
+    // that tells the two apart - without the guard it is read as *minus* ten
+    // and the dialog shows a reminder the file does not have.
+    const [event] = parseEvents(withAlarm('ACTION:DISPLAY', 'TRIGGER:PT10M'), href)
+    expect(event.reminderMinutes).toBeUndefined()
+    expect(event.foreignAlarm).toBe(true)
+  })
+
+  it('keeps the first of two alarms it understands, not the last', () => {
+    // Issue #276: the model holds one reminder, and which of the two it is was
+    // pinned by nothing - a change that kept the last would have passed. The
+    // first is the one the dialog shows, and mergeIcs then collapses the pair
+    // onto it, so "first" is the answer the rest of the code already assumes.
+    const [event] = parseEvents(
+      ics(
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//test//EN',
+        'BEGIN:VEVENT',
+        'UID:evt-1',
+        'DTSTAMP:20260101T000000Z',
+        'DTSTART:20260406T090000Z',
+        'DTEND:20260406T100000Z',
+        'SUMMARY:Two reminders',
+        'BEGIN:VALARM',
+        'ACTION:DISPLAY',
+        'TRIGGER:-PT10M',
+        'END:VALARM',
+        'BEGIN:VALARM',
+        'ACTION:DISPLAY',
+        'TRIGGER:-P1D',
+        'END:VALARM',
+        'END:VEVENT',
+        'END:VCALENDAR'
+      ),
+      href
+    )
+
+    expect(event.reminderMinutes).toBe(10)
+    // Both are understood, so nothing foreign is reported and the dialog is free
+    // to rewrite them.
+    expect(event.foreignAlarm).toBeUndefined()
+  })
+
   it('reports no reminder when the event has no alarm', () => {
     const [event] = parseEvents(withAlarm(), href)
     expect(event.reminderMinutes).toBeUndefined()

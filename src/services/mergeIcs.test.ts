@@ -4,9 +4,12 @@ import { buildIcs, mergeIcs, type CalendarEvent } from './caldav'
 
 // The device zone decides how a timed event is written. Pin it so the
 // assertions do not depend on the machine running the suite.
+// Hoisted, so a test can move the device to another zone: a `ref` or a plain
+// variable declared below would not exist yet when the factory runs.
+const device = vi.hoisted(() => ({ zone: 'Europe/Berlin' }))
 vi.mock('@/utils/timezone', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/utils/timezone')>()
-  return { ...actual, userTimeZone: () => 'Europe/Berlin' }
+  return { ...actual, userTimeZone: () => device.zone }
 })
 
 function ics(...lines: string[]): string {
@@ -251,6 +254,59 @@ describe('mergeIcs', () => {
     const alarm = vevent.getFirstSubcomponent('valarm')!
     expect(String(alarm.getFirstPropertyValue('description'))).toBe('Recordatorio')
     expect(vevent.getFirstProperty('status')).toBeDefined()
+  })
+
+  it('writes the optional properties the model gives it', () => {
+    // Issue #276: the fixtures only ever cleared these, so the arm that writes
+    // one had never run - no test had watched a description or a location
+    // reaching an object this app saves, which is what typing either into the
+    // dialog and pressing save does.
+    const merged = mergeIcs(
+      STORED,
+      baseEvent({
+        description: 'Bring the printed agenda',
+        location: 'Room 4, second floor',
+        color: '#ff8800',
+        rrule: 'FREQ=WEEKLY;COUNT=5'
+      })
+    )
+    const { vevent } = parse(merged)
+
+    expect(vevent.getFirstPropertyValue('description')).toBe('Bring the printed agenda')
+    expect(vevent.getFirstPropertyValue('location')).toBe('Room 4, second floor')
+    expect(vevent.getFirstPropertyValue('color')).toBe('#ff8800')
+    // The rule is written as a recurrence rather than as text, which is the arm
+    // beside this one: as a string it would be quoted and no client could read
+    // it back.
+    expect(String(vevent.getFirstPropertyValue('rrule'))).toBe('FREQ=WEEKLY;COUNT=5')
+    expect(merged).toContain('RRULE:FREQ=WEEKLY;COUNT=5')
+    // Replaced, not appended beside what the phone had written. Counted on the
+    // VEVENT rather than on the text: the VALARM has a DESCRIPTION of its own
+    // and `^DESCRIPTION:` finds that too.
+    expect(vevent.getAllProperties('description')).toHaveLength(1)
+    expect(vevent.getAllProperties('location')).toHaveLength(1)
+    expect(
+      String(vevent.getFirstSubcomponent('valarm')!.getFirstPropertyValue('description'))
+    ).toBe('Recordatorio')
+  })
+
+  it('writes a timed event as UTC when that is the device zone', () => {
+    // Issue #276: `usesZone` is false for a machine whose zone is UTC - a
+    // server, a container, a deliberate choice - and the suite runs in
+    // Europe/Berlin, so this arm had never been taken. The event is then
+    // written as an instant, with no TZID and no VTIMEZONE to carry.
+    device.zone = 'UTC'
+    try {
+      const merged = mergeIcs(STORED, baseEvent())
+      const { comp, vevent } = parse(merged)
+
+      expect(merged).toContain('DTSTART:20260324T090000Z')
+      expect(merged).toContain('DTEND:20260324T100000Z')
+      expect(vevent.getFirstProperty('dtstart')!.getParameter('tzid')).toBeUndefined()
+      expect(comp.getAllSubcomponents('vtimezone')).toEqual([])
+    } finally {
+      device.zone = 'Europe/Berlin'
+    }
   })
 
   it('writes a timed event in the device zone and adds the missing VTIMEZONE', () => {

@@ -24,6 +24,12 @@ function statusOf(raw: string): number | undefined {
   const m = /\s(\d{3})\s/.exec(raw)
   if (!m) return undefined
   const n = Number(m[1])
+  // The range is intention rather than observable behaviour, measured in #276:
+  // returning `n` unfiltered fails no test, because every `case` below is a 4xx
+  // or a 5xx and anything else reaches the same default either way. It stays
+  // because this function promises a status worth branching on - the day a
+  // `case 302` is added below, a "300" read out of some other sentence must not
+  // be answered with it.
   return n >= 400 && n <= 599 ? n : undefined
 }
 

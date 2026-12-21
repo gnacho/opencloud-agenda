@@ -83,6 +83,29 @@ describe('describeError', () => {
     expect(describeError(undefined, t).detail).toBe('undefined')
   })
 
+  it('ignores three digits that are not an error status', () => {
+    // Issue #276: the arm of `n >= 400 && n <= 599` where they are something
+    // else. "20260314" is caught earlier, by the spaces the pattern wants; this
+    // is a number that looks exactly like a status and is not one, and the
+    // answer has to be the general message rather than a guess at what a 300
+    // would mean.
+    const { message, detail } = describeError(new Error('Imported 300 events from the file'), t)
+    expect(message).toBe('[The change could not be saved.]')
+    expect(detail).toBe('Imported 300 events from the file')
+  })
+
+  it('leaves out the detail line when nothing survives stripping the URL', () => {
+    // Issue #276: `stripUrls(raw) || undefined`. The detail is rendered
+    // conditionally and must be absent rather than empty, or the dialog grows a
+    // blank second line under the message.
+    const { message, detail } = describeError(
+      new Error('https://cloud.example/caldav/u1/personal/'),
+      t
+    )
+    expect(message).toBe('[The change could not be saved.]')
+    expect(detail).toBeUndefined()
+  })
+
   it('does not read a status out of a number that is not one', () => {
     // "20260314" holds "026", "262" and so on: a naive \d{3} match would read
     // one of them as a status and report the wrong thing.
