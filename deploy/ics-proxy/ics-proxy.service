@@ -1,0 +1,63 @@
+# systemd unit for the ICS proxy, for a host that runs OpenCloud as a service
+# rather than as a Compose project. The compose.yaml next to this file is the
+# equivalent for a Docker setup; use one or the other, not both.
+#
+#   install -m 0644 ics-proxy.service /etc/systemd/system/
+#   install -d -m 0755 /usr/local/lib/ics-proxy
+#   install -m 0644 server.js package.json /usr/local/lib/ics-proxy/
+#   printf 'PORT=8078\nOC_USER_URL=http://127.0.0.1:9200/ocs/v2.php/cloud/user\n' > /etc/ics-proxy/env
+#   systemctl daemon-reload && systemctl enable --now ics-proxy
+#
+# There is nothing to npm install: server.js has no dependencies, which is why
+# `node` alone is enough and package.json only marks the file as an ES module.
+
+[Unit]
+Description=ICS proxy for the OpenCloud calendar app
+Documentation=https://github.com/gnacho/opencloud-calendar/tree/main/deploy/ics-proxy
+After=network-online.target opencloud.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# No account to create or keep: the proxy holds nothing on disk. The tokens it
+# validates live in memory for AUTH_CACHE_MS and nowhere else.
+DynamicUser=yes
+EnvironmentFile=/etc/ics-proxy/env
+ExecStart=/usr/bin/node /usr/local/lib/ics-proxy/server.js
+Restart=on-failure
+RestartSec=5
+
+# The same limits the Compose template sets, in systemd's spelling. The one
+# deliberate omission is MemoryDenyWriteExecute: Node's JIT needs writable
+# executable pages, and setting it makes the process die on start.
+MemoryMax=256M
+TasksMax=128
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectProc=invisible
+PrivateTmp=true
+PrivateDevices=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RemoveIPC=true
+# The proxy's whole job is fetching feeds over the network, so the address
+# families stay open. What it may reach is decided in server.js, inside the
+# socket's own DNS lookup, which is the check a firewall rule here could not
+# make: it refuses private, loopback, link-local and tunnelling addresses at
+# the moment the connection is made rather than beforehand.
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
