@@ -1109,6 +1109,104 @@ describe('useSubscriptions - concurrent writes', () => {
     expect(subscriptions.value.map((x) => x.id)).toContain('fortuna')
   })
 
+  it('stops after a conflict it cannot re-read, rather than retrying blind', async () => {
+    // Issue #259: a 412 is resolved by re-reading the list and layering ours on
+    // top. The re-read failing is a different outcome and had never happened:
+    // there is nothing to merge with, so the only safe move is to report the
+    // write as not applied and keep the marker. Retrying with the same stale
+    // ETag can only be refused again.
+    const onSyncError = vi.fn()
+    const puts: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          puts.push(init.body as string)
+          return { ok: false, status: 412 } as Response
+        }
+        // The first read, which seeds the list, works; the re-read after the
+        // conflict does not - the server went away between the two.
+        if (String(url).includes('subscriptions.json')) {
+          if (puts.length) return { ok: false, status: 503 } as Response
+          return {
+            ok: true,
+            headers: { get: () => 'v1' },
+            json: async () => [sub('a', 'A')]
+          } as unknown as Response
+        }
+        return { ok: false } as Response
+      })
+    )
+
+    const userId = ref('user-noreread')
+    const accessToken = ref('tok')
+    const { toggleSubscription, subscriptions } = useSubscriptions(
+      () => userId.value,
+      () => accessToken.value,
+      undefined,
+      onSyncError
+    )
+    await flush()
+    toggleSubscription(subscriptions.value[0].id)
+    await flush()
+    vi.runAllTimers()
+    await flush()
+    await flush()
+
+    // One attempt, not three: the loop ends at the failed re-read.
+    expect(puts).toHaveLength(1)
+    expect(onSyncError).toHaveBeenCalled()
+    // The change is still the user's to keep, and still marked as unwritten.
+    expect(subscriptions.value[0].enabled).toBe(false)
+    expect(localStorageData['calendar_subscriptions_user-noreread_unsynced']).toBe('1')
+  })
+
+  it('does not clear the previous user marker with a write that was theirs', async () => {
+    // Issue #259: `if (mySession !== session) return` after the push in load().
+    // The user switching - or logging out - while a write is in flight is the
+    // case it exists for: without it the callback of user A's write clears the
+    // unsynced marker and writes A's list into B's session.
+    localStorageData['calendar_subscriptions_user-A'] = JSON.stringify([sub('a', 'A')])
+    localStorageData['calendar_subscriptions_user-A_unsynced'] = '1'
+
+    let switchUser = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          // The user changes while the write is on the wire.
+          switchUser()
+          return { ok: true, headers: { get: () => 'v2' } } as unknown as Response
+        }
+        if (String(url).includes('subscriptions.json')) {
+          return {
+            ok: true,
+            headers: { get: () => 'v1' },
+            json: async () => [sub('b', 'B')]
+          } as unknown as Response
+        }
+        return { ok: false } as Response
+      })
+    )
+
+    const userId = ref('user-A')
+    const accessToken = ref('tok')
+    useSubscriptions(
+      () => userId.value,
+      () => accessToken.value
+    )
+    switchUser = () => {
+      userId.value = 'user-B'
+    }
+    await flush()
+    vi.runAllTimers()
+    await flush()
+    await flush()
+
+    // A's marker is still set: nothing confirmed that write for A.
+    expect(localStorageData['calendar_subscriptions_user-A_unsynced']).toBe('1')
+  })
+
   it('gives up after repeated conflicts and keeps the unsynced marker', async () => {
     const onSyncError = vi.fn()
     // A server that never accepts our write: the ETag moves on every read.
@@ -1602,6 +1700,50 @@ describe('expanding a feed for the window being drawn', () => {
 
   afterEach(() => {
     vi.mocked(parseEvents).mockImplementation((() => []) as never)
+  })
+
+  it('keeps two feeds that describe the same series apart', async () => {
+    // Issue #259: twenty-seven feed events had been expanded by tests and not
+    // one belonged to a series, so the prefixing of `seriesUid` had never
+    // happened. A generated feed names its series something like
+    // 'weekly-standup', and two feeds naming it the same is the normal case -
+    // unprefixed, the grid treats them as one series and draws one where there
+    // are two, and editing scope reasoning follows the wrong feed.
+    vi.mocked(parseEvents).mockImplementation((() => [
+      {
+        uid: 'standup-1',
+        seriesUid: 'weekly-standup',
+        title: 'Standup',
+        start: new Date(),
+        end: new Date(),
+        allDay: false,
+        calendarHref: ''
+      }
+    ]) as never)
+    const subs = await withFeeds()
+    subs.expandFeedsFor(MARCH)
+    await flush()
+
+    const series = subs.subscriptionEvents.value.map((e) => e.seriesUid)
+    expect(series).toEqual(['sub_a_weekly-standup', 'sub_b_weekly-standup'])
+    expect(new Set(series).size).toBe(2)
+    // The event UID is namespaced the same way, and neither is left undefined.
+    expect(subs.subscriptionEvents.value.map((e) => e.uid)).toEqual([
+      'sub_a_standup-1',
+      'sub_b_standup-1'
+    ])
+  })
+
+  it('leaves a feed event that belongs to no series without one', async () => {
+    // The other arm, which is the one every other test here takes: `undefined`
+    // rather than a prefix of nothing, since `sub_a_undefined` would read as a
+    // series shared by every single event in the feed.
+    expandInto()
+    const subs = await withFeeds()
+    subs.expandFeedsFor(MARCH)
+    await flush()
+
+    expect(subs.subscriptionEvents.value.every((e) => e.seriesUid === undefined)).toBe(true)
   })
 
   it('expands into the window it was last told about', async () => {
