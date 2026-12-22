@@ -1016,6 +1016,164 @@ describe('the exceptions of a series', () => {
     expect(seventh.filter((e) => e.title === 'Moved A')).toHaveLength(1)
   })
 
+  /**
+   * #305, the same leak as above for a feed that gives no UID at all. UID is
+   * REQUIRED by RFC 5545 3.3.6, so this is a broken exporter - but a
+   * subscription points at a feed nobody here controls, and what the user was
+   * shown was an event that is not in their calendar.
+   */
+  describe('a feed that gives no UID', () => {
+    const daily = (summary: string, location: string) =>
+      `BEGIN:VEVENT\r\nDTSTART:20260105T090000Z\r\nDTEND:20260105T093000Z\r\n` +
+      `RRULE:FREQ=DAILY;COUNT=10\r\nSUMMARY:${summary}\r\nLOCATION:${location}\r\nEND:VEVENT`
+    const movedSeventh =
+      `BEGIN:VEVENT\r\nRECURRENCE-ID:20260107T090000Z\r\nDTSTART:20260107T180000Z\r\n` +
+      `DTEND:20260107T183000Z\r\nSUMMARY:Moved\r\nLOCATION:Elsewhere\r\nEND:VEVENT`
+    const window: ExpansionWindow = {
+      from: new Date(Date.UTC(2026, 0, 1)),
+      to: new Date(Date.UTC(2026, 0, 20))
+    }
+
+    it('does not put one series exception into another', () => {
+      const budget = newExpansionBudget()
+      const events = parseEvents(
+        calendar(daily('Series A', 'Office A'), daily('Series B', 'Office B'), movedSeventh),
+        href,
+        undefined,
+        budget,
+        window
+      )
+      const seventh = events.filter((e) => e.start.toISOString().startsWith('2026-01-07'))
+
+      // Measured on the old code: both series lost their 09:00 occurrence of the
+      // 7th and showed "Moved"/"Elsewhere" at 18:00 instead, twice over, because
+      // an exception with no UID grouped under the same empty key as every
+      // UID-less master in the file.
+      expect(seventh.map((e) => e.title).sort()).toEqual(['Series A', 'Series B'])
+      expect(seventh.every((e) => e.start.getUTCHours() === 9)).toBe(true)
+    })
+
+    it('counts an exception it cannot attach to anything', () => {
+      const budget = newExpansionBudget()
+      parseEvents(
+        calendar(daily('Series A', 'Office A'), movedSeventh),
+        href,
+        undefined,
+        budget,
+        window
+      )
+
+      // There is nothing to attach it to and no honest guess to make, so it is
+      // dropped - but the drop is reported, the same as any other body this
+      // parser cannot use (#112, #301). It used to vanish with unreadable at 0.
+      expect(budget.unreadable).toBe(1)
+    })
+
+    it('tells two events of its own apart', () => {
+      const plain = (summary: string) =>
+        `BEGIN:VEVENT\r\nDTSTART:20260105T090000Z\r\nDTEND:20260105T093000Z\r\n` +
+        `SUMMARY:${summary}\r\nEND:VEVENT`
+      const events = parseEvents(
+        calendar(plain('First'), plain('Second')),
+        href,
+        undefined,
+        newExpansionBudget(),
+        window
+      )
+
+      // Both used to come out as `uid: null`, and the id is what the grid and
+      // the search list key their rows by.
+      expect(events).toHaveLength(2)
+      expect(events[0].uid).not.toBe(events[1].uid)
+      expect(events.map((e) => e.uid)).not.toContain(null)
+    })
+
+    // Measured: `UID:` parses to the empty string rather than to nothing and
+    // `UID: ` to a single space, and the empty string was the very key the
+    // bodies with no UID at all grouped under - so a feed mixing the forms
+    // leaked between them as well. A UID of whitespace names nothing either.
+    it.each([
+      ['empty', 'UID:\r\n'],
+      ['blank', 'UID: \r\n']
+    ])('treats a %s UID as no UID', (_name, uidLine) => {
+      const withBlankUid = (summary: string) =>
+        `BEGIN:VEVENT\r\n${uidLine}DTSTART:20260105T090000Z\r\nDTEND:20260105T093000Z\r\n` +
+        `RRULE:FREQ=DAILY;COUNT=10\r\nSUMMARY:${summary}\r\nEND:VEVENT`
+      // The exception carries the same blank UID as the masters: an exception
+      // with no UID line at all is refused one step earlier, which would leave
+      // what the masters did with theirs unobserved.
+      const blankException =
+        `BEGIN:VEVENT\r\n${uidLine}RECURRENCE-ID:20260107T090000Z\r\n` +
+        `DTSTART:20260107T180000Z\r\nDTEND:20260107T183000Z\r\nSUMMARY:Moved\r\n` +
+        `LOCATION:Elsewhere\r\nEND:VEVENT`
+      const events = parseEvents(
+        calendar(withBlankUid('Series A'), withBlankUid('Series B'), blankException),
+        href,
+        undefined,
+        newExpansionBudget(),
+        window
+      )
+      const seventh = events.filter((e) => e.start.toISOString().startsWith('2026-01-07'))
+
+      expect(seventh.map((e) => e.title).sort()).toEqual(['Series A', 'Series B'])
+    })
+
+    it('tells two series of its own apart, occurrence by occurrence', () => {
+      const events = parseEvents(
+        calendar(daily('Series A', 'Office A'), daily('Series B', 'Office B')),
+        href,
+        undefined,
+        newExpansionBudget(),
+        window
+      )
+      const a = events.filter((e) => e.title === 'Series A')
+      const b = events.filter((e) => e.title === 'Series B')
+
+      // Every occurrence used to be `null_<instant>`, so the two series shared
+      // an id for each day they both fell on, and every one of them claimed to
+      // belong to the series named `null`.
+      expect(a.length).toBeGreaterThan(1)
+      expect(b.length).toBeGreaterThan(1)
+      expect(new Set(events.map((e) => e.uid)).size).toBe(events.length)
+      expect(new Set(a.map((e) => e.seriesUid)).size).toBe(1)
+      expect(a[0].seriesUid).not.toBe(b[0].seriesUid)
+      expect(events.map((e) => e.seriesUid)).not.toContain(null)
+    })
+
+    it('keeps a UID that is not text at all with the series that claims it', () => {
+      // Measured: a VALUE parameter makes ical.js answer with something that is
+      // not a string - `UID;VALUE=DATE:20250101` is an ICAL.Time, VALUE=INTEGER
+      // a number. Nonsense as a UID, but the master and its exception carry the
+      // same nonsense, so the two still belong together. Refusing such a value
+      // instead of stringifying it would take this series' exception away and
+      // report it as unreadable.
+      const typed = (extra: string) =>
+        `BEGIN:VEVENT\r\nUID;VALUE=DATE:20250101\r\n${extra}END:VEVENT`
+      const budget = newExpansionBudget()
+      const events = parseEvents(
+        calendar(
+          typed(
+            `DTSTART:20260105T090000Z\r\nDTEND:20260105T093000Z\r\n` +
+              `RRULE:FREQ=DAILY;COUNT=10\r\nSUMMARY:Typed\r\n`
+          ),
+          typed(
+            `RECURRENCE-ID:20260107T090000Z\r\nDTSTART:20260107T180000Z\r\n` +
+              `DTEND:20260107T183000Z\r\nSUMMARY:Moved\r\n`
+          )
+        ),
+        href,
+        undefined,
+        budget,
+        window
+      )
+      const seventh = events.filter((e) => e.start.toISOString().startsWith('2026-01-07'))
+
+      expect(seventh).toHaveLength(1)
+      expect(seventh[0].title).toBe('Moved')
+      expect(budget.unreadable).toBe(0)
+    })
+  })
+
   // Regression (#289), as a count rather than a stopwatch: a time limit would
   // either be loose enough to pass on the old code or tight enough to fail on a
   // loaded machine. What went wrong is countable - the feed used to be searched
