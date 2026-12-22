@@ -1052,6 +1052,76 @@ describe('reporting that the calendar came back incomplete', () => {
   })
 })
 
+describe('reporting an object the calendar could not read', () => {
+  /** A client that meets a malformed VEVENT, the way parseEvents does. */
+  const unreadable = (n: number) =>
+    fetchEvents.mockImplementation(
+      (href: string, from: Date, to: Date, signal: unknown, budget: { unreadable: number }) => {
+        budget.unreadable += n
+        return Promise.resolve([makeEvent(href)])
+      }
+    )
+
+  it('says nothing when every object parsed', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    expect(c.eventsUnreadable.value).toBe(0)
+  })
+
+  it('adds up what every calendar could not read', async () => {
+    // Added rather than or-ed, unlike the truncation flag: two calendars with a
+    // broken object each have two missing events, and a count that collapsed to
+    // "some" would be no better than the silence it replaces (#112).
+    const c = useCalendar()
+    listCalendars.mockResolvedValue([MUTTER, PERSONAL])
+    fetchEvents.mockResolvedValue([])
+    await c.loadCalendars()
+    unreadable(1)
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    expect(c.eventsUnreadable.value).toBe(2)
+  })
+
+  it('keeps saying so for a window served from cache', async () => {
+    // A malformed object stays malformed until the ctag changes, so the notice
+    // has to survive a month that is answered without a request.
+    const c = await loadedWithCalendar(TAGGED)
+    unreadable(1)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(c.eventsUnreadable.value).toBe(1)
+
+    await c.loadEvents(APRIL.from, APRIL.to)
+
+    expect(fetchEvents).toHaveBeenCalledTimes(1)
+    expect(c.eventsUnreadable.value).toBe(1)
+  })
+
+  it('does not double count the same calendar across loads', async () => {
+    // The count is of what this load found, not a running total: re-reading the
+    // same calendar four times is still one broken object.
+    const c = await loadedWithCalendar(TAGGED)
+    unreadable(1)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    await c.loadEvents(APRIL.from, APRIL.to)
+    await c.loadEvents(MARCH.from, MARCH.to)
+
+    expect(c.eventsUnreadable.value).toBe(1)
+  })
+
+  it('takes it back when a later load reads everything', async () => {
+    const c = await loadedWithCalendar(TAGGED)
+    unreadable(1)
+    await c.loadEvents(MARCH.from, MARCH.to)
+    expect(c.eventsUnreadable.value).toBe(1)
+
+    fetchEvents.mockImplementation(() => Promise.resolve([]))
+    await c.loadEvents(new Date(Date.UTC(2026, 9, 1)), new Date(Date.UTC(2026, 10, 1)))
+
+    expect(c.eventsUnreadable.value).toBe(0)
+  })
+})
+
 describe('the ctag decides whether a refetch is needed', () => {
   it('serves a covered window from cache while the ctag is unchanged', async () => {
     const c = await loadedWithCalendar(TAGGED)

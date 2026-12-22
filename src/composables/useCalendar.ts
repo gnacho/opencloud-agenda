@@ -21,6 +21,11 @@ export function useCalendar() {
   // Some occurrences that belong in the drawn range were dropped by a guard, so
   // a day shown empty is not necessarily empty. Nothing used to say so (#118).
   const eventsTruncated = ref(false)
+  // How many objects of the collection could not be read at all. Counted apart
+  // from the guard above because nothing was too big to expand here: the parse
+  // threw on the object itself, and the two cannot share one sentence without
+  // one of them lying (#112).
+  const eventsUnreadable = ref(0)
   const calendars = ref<Calendar[]>([])
   const events = ref<CalendarEvent[]>([])
   const tasks = ref<CalendarTask[]>([])
@@ -79,6 +84,10 @@ export function useCalendar() {
     // Carried with the events, or the notice would vanish the moment the user
     // navigated back to a month that is answered from cache (#118).
     truncated: boolean
+    // Same reason, for the events the parse could not read at all (#112). A
+    // malformed object stays malformed until the calendar's ctag changes, so a
+    // cached answer that dropped it has to keep saying so.
+    unreadable: number
   }
   const eventCache = new Map<string, EventCacheEntry>()
 
@@ -204,6 +213,7 @@ export function useCalendar() {
       const { from: wantFrom, to: wantTo, focus } = paddedRange(from, to)
       const all: CalendarEvent[] = []
       let truncated = false
+      let unreadable = 0
       for (const cal of calendars.value) {
         // A task list (VTODO-only) has no VEVENT to return: skip it instead of
         // sending a REPORT that can only come back empty.
@@ -232,6 +242,7 @@ export function useCalendar() {
         if (usable) {
           all.push(...cached.events)
           truncated = truncated || cached.truncated
+          unreadable += cached.unreadable
           continue
         }
         // One budget per calendar, as before - sharing it between calendars
@@ -243,13 +254,15 @@ export function useCalendar() {
         // a dense series leaves those days empty (#122).
         const evs = await c.fetchEvents(cal.href, wantFrom, wantTo, signal, budget, focus)
         truncated = truncated || budget.truncated
+        unreadable += budget.unreadable
         if (cal.ctag !== undefined) {
           eventCache.set(cal.href, {
             ctag: cal.ctag,
             from: wantFrom.getTime(),
             to: wantTo.getTime(),
             events: evs,
-            truncated: budget.truncated
+            truncated: budget.truncated,
+            unreadable: budget.unreadable
           })
         }
         all.push(...evs)
@@ -258,6 +271,7 @@ export function useCalendar() {
       if (mySession !== session || id !== eventsLoadId) return
       events.value = all
       eventsTruncated.value = truncated
+      eventsUnreadable.value = unreadable
     } catch (e: unknown) {
       // Aborted or superseded loads stay silent: their result is obsolete, not
       // an error the user should see.
@@ -661,6 +675,7 @@ export function useCalendar() {
     loading,
     error,
     eventsTruncated,
+    eventsUnreadable,
     calendars,
     events,
     tasks,

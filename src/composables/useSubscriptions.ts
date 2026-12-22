@@ -309,6 +309,9 @@ export function useSubscriptions(
   // Some occurrences of some feed that belong in the drawn range were dropped
   // by an expansion guard, so a day shown empty is not necessarily empty (#120).
   const subscriptionsTruncated = ref(false)
+  // How many objects across all feeds could not be read at all. A feed is
+  // somebody else's file, so it is the likelier place to meet one (#112).
+  const subscriptionsUnreadable = ref(0)
 
   // The ICS text of each feed, kept so it can be expanded again for whatever
   // window the view moves to. Without it there was nothing to re-expand: the
@@ -320,13 +323,17 @@ export function useSubscriptions(
   // the text they came from.
   const feedTexts = new Map<string, string>()
   const feedTruncated = new Map<string, boolean>()
+  const feedUnreadable = new Map<string, number>()
+  const totalUnreadable = () => [...feedUnreadable.values()].reduce((a, b) => a + b, 0)
   let feedWindow: ExpansionWindow = defaultExpansionWindow()
 
   /** Drop everything remembered about a feed that is gone or switched off. */
   function forgetFeed(id: string) {
     feedTexts.delete(id)
     feedTruncated.delete(id)
+    feedUnreadable.delete(id)
     subscriptionsTruncated.value = [...feedTruncated.values()].some(Boolean)
+    subscriptionsUnreadable.value = totalUnreadable()
   }
 
   /** Replace the occurrences of one feed, leaving every other feed alone. */
@@ -347,6 +354,8 @@ export function useSubscriptions(
     const parsed = parseEvents(icsText, sub.url, undefined, budget, feedWindow)
     feedTruncated.set(sub.id, budget.truncated)
     subscriptionsTruncated.value = [...feedTruncated.values()].some(Boolean)
+    feedUnreadable.set(sub.id, budget.unreadable)
+    subscriptionsUnreadable.value = totalUnreadable()
     // prefix all UIDs to avoid collisions with CalDAV events
     return parsed.map((e) => ({
       ...e,
@@ -766,6 +775,7 @@ export function useSubscriptions(
     subscriptions,
     subscriptionEvents,
     subscriptionsTruncated,
+    subscriptionsUnreadable,
     expandFeedsFor,
     subscriptionErrors,
     fetchingSubscriptions,

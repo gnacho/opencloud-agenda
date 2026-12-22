@@ -108,6 +108,12 @@ export interface ExpansionBudget {
   // was cut short: without it the view draws the part it managed and says
   // nothing (#118).
   truncated: boolean
+  // VEVENTs dropped because reading them threw. Separate from `truncated`
+  // because the cause is different and so is the honest wording: nothing was
+  // too big to expand, an event on the server could not be read at all. Shares
+  // the reason for existing, which is that both end as an event that is on the
+  // server and not on the screen, and until #118 neither said so (#112).
+  unreadable: number
 }
 
 /** The dates a caller wants occurrences for. `to` is inclusive of its instant. */
@@ -127,7 +133,7 @@ export interface ExpansionWindow {
 }
 
 export function newExpansionBudget(): ExpansionBudget {
-  return { steps: 100_000, results: 20_000, truncated: false }
+  return { steps: 100_000, results: 20_000, truncated: false, unreadable: 0 }
 }
 
 /**
@@ -447,7 +453,15 @@ export function parseEvents(
         })
       }
     } catch {
-      // skip malformed events
+      // Malformed: skipped so one bad object cannot reject the whole fetch
+      // (#110), and counted so the skip is not silent (#112). The catch cannot
+      // tell which event it was - that is why it fired - so there is nothing
+      // more honest to say than how many there were.
+      //
+      // Counting here does not put a notice on a healthy calendar: everything
+      // this loop skips on purpose, an exception of a series or a series whose
+      // DTSTART is not a time, leaves by `continue` and never reaches this.
+      budget.unreadable++
     }
   }
 
