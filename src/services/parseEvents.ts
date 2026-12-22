@@ -231,6 +231,41 @@ export function defaultExpansionWindow(): ExpansionWindow {
   return { from: new Date(now - span), to: new Date(now + span) }
 }
 
+/**
+ * The UID a VEVENT gives, or `null` when it gives none that can be used.
+ *
+ * A blank one counts as none, measured rather than assumed: `UID:` parses to
+ * the empty string and `UID: ` to a single space, and the empty string was the
+ * very key the bodies with no UID at all grouped under - so a feed mixing the
+ * two forms leaked between them as well (#305).
+ *
+ * The value comes back untrimmed, because two bodies spelling their UID
+ * differently are two UIDs: trimming here would attach an exception to a master
+ * that does not claim it.
+ */
+function uidOf(vevent: ICAL.Component): string | null {
+  // UID is TEXT (RFC 5545 3.8.4.7), but a parameter makes ical.js answer with
+  // something else entirely: measured, `UID;VALUE=DATE:20250101` comes back as
+  // an ICAL.Time, VALUE=INTEGER as a number and VALUE=BOOLEAN as a boolean.
+  // Nonsense as a UID and yet coherent inside one file - a master and its
+  // exception carry the same nonsense - so it is stringified rather than
+  // refused, which is the only way the exception stays with the series that
+  // claims it. Refusing it would take a series' exception away and report it as
+  // unreadable. The `?? ''` then covers both an absent property, which ical.js
+  // answers with null, and the blank forms below, in the one expression: a
+  // separate check for each would have a half nothing can reach.
+  const uid = String(vevent.getFirstPropertyValue('uid') ?? '')
+  return uid.trim() ? uid : null
+}
+
+/**
+ * The id given to a VEVENT that carries no usable UID, by its position in the
+ * file. Two of them are then two events rather than one: the grid and the
+ * search list key their rows by this id, and `${null}` is the string "null" for
+ * every single one of them (#305).
+ */
+const idOfUnnamed = (index: number) => `no-uid-${index}`
+
 export function parseEvents(
   icsText: string,
   calendarHref: string,
@@ -277,13 +312,23 @@ export function parseEvents(
   const overrides = new Map<string, ICAL.Component[]>()
   for (const vevent of vevents) {
     if (!vevent.getFirstPropertyValue('recurrence-id')) continue
-    const uid = String(vevent.getFirstPropertyValue('uid') ?? '')
+    const uid = uidOf(vevent)
+    // An exception that names no series is not attached to anything: there is
+    // nothing to attach it to, and the file order is no evidence of whose it
+    // is. It used to land under the empty key and so was handed to every
+    // UID-less master in the file, which with two of them demonstrably gave
+    // both the exception of neither (#305). Counted rather than dropped in
+    // silence, the same as any other body this parser cannot use.
+    if (uid === null) {
+      budget.unreadable++
+      continue
+    }
     const group = overrides.get(uid)
     if (group) group.push(vevent)
     else overrides.set(uid, [vevent])
   }
 
-  for (const vevent of vevents) {
+  for (const [index, vevent] of vevents.entries()) {
     if (budget.results <= 0) {
       budget.truncated = true
       break
@@ -313,8 +358,18 @@ export function parseEvents(
       // An empty list still counts as given. ical.js only falls back to walking
       // the parent when the `exceptions` option is absent, so handing it `[]`
       // is precisely what spares a series with no exceptions that search.
+      const uid = uidOf(vevent)
+      const id = uid ?? idOfUnnamed(index)
       const ev = new ICAL.Event(vevent, {
-        exceptions: overrides.get(String(vevent.getFirstPropertyValue('uid') ?? '')) ?? []
+        // No key exists for a body with no UID, since an exception with no UID
+        // is never grouped. This and the `continue` above are one guarantee
+        // written twice, and no test can break either on its own - with the
+        // grouping skipped the lookup finds nothing, and with the lookup
+        // unguarded the map holds no key to find. Both stay because the type
+        // demands them: removing either one is
+        // `error TS2345: Argument of type 'string | null' is not assignable to
+        // parameter of type 'string'`, measured on `pnpm type-check` for #305.
+        exceptions: (uid === null ? undefined : overrides.get(uid)) ?? []
       })
       const color = safeColor(vevent.getFirstPropertyValue('color'))
 
@@ -354,8 +409,8 @@ export function parseEvents(
           // the fields off `ev` is exactly what it would mean.
           const item = occurrence.item ?? ev
           return {
-            uid: `${ev.uid}_${time.toUnixTime()}`,
-            seriesUid: ev.uid,
+            uid: `${id}_${time.toUnixTime()}`,
+            seriesUid: id,
             title: item.summary || '(no title)',
             start: occurrence.startDate.toJSDate(),
             end: (end ?? occurrence.endDate).toJSDate(),
@@ -519,7 +574,7 @@ export function parseEvents(
         const allDay = dtstart.isDate
         budget.results--
         results.push({
-          uid: ev.uid,
+          uid: id,
           title: ev.summary || '(no title)',
           start: dtstart.toJSDate(),
           end: dtend.toJSDate(),
