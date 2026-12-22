@@ -1887,6 +1887,51 @@ describe('expanding a feed for the window being drawn', () => {
     // nothing re-expands a subscription that no longer exists.
     expect(subs.subscriptionsTruncated.value).toBe(false)
   })
+
+  /** A feed with objects the expansion could not read at all (#112). */
+  function expandWithUnreadable(n: number) {
+    vi.mocked(parseEvents).mockImplementation(((
+      _ics: string,
+      _href: string,
+      _etag?: string,
+      budget?: ExpansionBudget
+    ) => {
+      if (budget) budget.unreadable += n
+      return []
+    }) as never)
+  }
+
+  it('reports a feed carrying an object it could not read', async () => {
+    // A feed is somebody else's file, so it is the likelier place to meet one,
+    // and the symptom is a CalDAV calendar's: an event that exists on the
+    // server and is on no day of the grid.
+    expandWithUnreadable(1)
+    const subs = await withFeeds()
+
+    // Two feeds in the fixture, one unreadable object each. Added rather than
+    // or-ed, unlike the truncation flag next to it: two broken objects are two
+    // events the user cannot see.
+    expect(subs.subscriptionsUnreadable.value).toBe(2)
+  })
+
+  it('says nothing while every feed parsed whole', async () => {
+    expandInto()
+    const subs = await withFeeds()
+
+    expect(subs.subscriptionsUnreadable.value).toBe(0)
+  })
+
+  it('stops counting a feed that is gone', async () => {
+    expandWithUnreadable(1)
+    const subs = await withFeeds()
+    expect(subs.subscriptionsUnreadable.value).toBe(2)
+
+    subs.removeSubscription('a')
+    expect(subs.subscriptionsUnreadable.value).toBe(1)
+    subs.removeSubscription('b')
+
+    expect(subs.subscriptionsUnreadable.value).toBe(0)
+  })
 })
 
 // ---------------------------------------------------------------------------

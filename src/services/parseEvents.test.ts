@@ -77,11 +77,16 @@ describe('the expansion budget', () => {
     // Measured, 100,000 steps is about a second of CPU in the worst case. That
     // is the trade: large enough that an ordinary year of a weekly series
     // expands, small enough that a hostile feed cannot hold the tab.
-    expect(newExpansionBudget()).toEqual({ steps: 100_000, results: 20_000, truncated: false })
+    expect(newExpansionBudget()).toEqual({
+      steps: 100_000,
+      results: 20_000,
+      truncated: false,
+      unreadable: 0
+    })
   })
 
   it('shares the budget between calls', () => {
-    const budget = { steps: 10, results: 100, truncated: false }
+    const budget = { steps: 10, results: 100, truncated: false, unreadable: 0 }
     parseEvents(feed(1, UNWALKABLE), href, undefined, budget)
 
     expect(budget.steps).toBe(0)
@@ -93,7 +98,7 @@ describe('the expansion budget', () => {
   })
 
   it('caps the number of returned events', () => {
-    const budget = { steps: 100_000, results: 3, truncated: false }
+    const budget = { steps: 100_000, results: 3, truncated: false, unreadable: 0 }
     const events = parseEvents(
       feed(1, 'FREQ=DAILY;COUNT=10', '20260101T090000Z'),
       href,
@@ -111,7 +116,7 @@ describe('the expansion budget', () => {
   // non-recurring branch decrements the budget and pushes without ever
   // checking it.
   it('stops reading events at all once the result budget is spent', () => {
-    const budget = { steps: 100_000, results: 3, truncated: false }
+    const budget = { steps: 100_000, results: 3, truncated: false, unreadable: 0 }
     const twenty = calendar(
       ...Array.from({ length: 20 }, (_, i) => vevent(`e${i}`, `2026030${(i % 9) + 1}T090000Z`))
     )
@@ -123,7 +128,7 @@ describe('the expansion budget', () => {
   it('returns at most 500 occurrences of any one series', () => {
     // Daily for a year back and two years forward is around 1,100 in range, so
     // the per-event cap is what stops it and not the window.
-    const budget = { steps: 10_000_000, results: 20_000, truncated: false }
+    const budget = { steps: 10_000_000, results: 20_000, truncated: false, unreadable: 0 }
     const events = parseEvents(
       calendar(vevent('daily', stamp(daysAgo(365)), 'RRULE:FREQ=DAILY\r\n')),
       href,
@@ -138,7 +143,7 @@ describe('the expansion budget', () => {
   })
 
   it('spends at most 50,000 steps on any one series', () => {
-    const budget = { steps: 10_000_000, results: 20_000, truncated: false }
+    const budget = { steps: 10_000_000, results: 20_000, truncated: false, unreadable: 0 }
     const events = parseEvents(feed(1, UNWALKABLE), href, undefined, budget)
 
     // 50,000 and nothing to show for it, which is the point of the per-event
@@ -239,7 +244,7 @@ describe('the window the caller asks for', () => {
 describe('a series that cannot reach the window', () => {
   /** Steps charged to a generous budget, which is how a walk is observed. */
   function cost(ics: string) {
-    const budget = { steps: 10_000_000, results: 20_000, truncated: false }
+    const budget = { steps: 10_000_000, results: 20_000, truncated: false, unreadable: 0 }
     const events = parseEvents(ics, href, undefined, budget)
     return { spent: 10_000_000 - budget.steps, events }
   }
@@ -686,7 +691,7 @@ describe('saying that something was dropped', () => {
     // that sees one occurrence beyond the window has proved it returned all of
     // them, even if that was its last allowed step. Three days are in the
     // window and the fourth step is the one that looks past it.
-    const budget = { steps: 4, results: 100, truncated: false }
+    const budget = { steps: 4, results: 100, truncated: false, unreadable: 0 }
     const events = parseEvents(
       calendar(vevent('d', stamp(at(10)), 'RRULE:FREQ=DAILY\r\n')),
       href,
@@ -704,7 +709,7 @@ describe('saying that something was dropped', () => {
     // Same three days returned, but the walk never got to look beyond the
     // window, so whether a fourth was waiting is unknown - and unknown is
     // reported, because the alternative is a day the user trusts wrongly.
-    const budget = { steps: 3, results: 100, truncated: false }
+    const budget = { steps: 3, results: 100, truncated: false, unreadable: 0 }
     const events = parseEvents(
       calendar(vevent('d', stamp(at(10)), 'RRULE:FREQ=DAILY\r\n')),
       href,
@@ -739,7 +744,7 @@ describe('saying that something was dropped', () => {
     // Reaching it at all is therefore narrow, and the reason to keep the arm is
     // that narrowness: it is the only report for a shape of date that nothing
     // else walks.
-    const budget = { steps: 100_000, results: 1, truncated: false }
+    const budget = { steps: 100_000, results: 1, truncated: false, unreadable: 0 }
     const events = parseEvents(
       calendar(
         vevent(
@@ -762,7 +767,7 @@ describe('saying that something was dropped', () => {
   it('reports events it never even read', () => {
     // The result budget runs out mid-file and the remaining VEVENTs are not
     // looked at: the loudest case of all, since whole events are missing.
-    const budget = { steps: 100_000, results: 1, truncated: false }
+    const budget = { steps: 100_000, results: 1, truncated: false, unreadable: 0 }
     const events = parseEvents(
       calendar(vevent('a', stamp(at(2))), vevent('b', stamp(at(3))), vevent('c', stamp(at(4)))),
       href,
@@ -935,6 +940,45 @@ describe('what it refuses to turn into an event', () => {
     const events = parseEvents(calendar(broken, vevent('good', '20260302T090000Z')), href)
 
     expect(events.map((e) => e.title)).toEqual(['good'])
+  })
+
+  it('counts the VEVENT it could not read, so the skip is not silent', () => {
+    // #112: skipping is right, saying nothing about it is not. The event is on
+    // the server and on no day of the grid, and before this there was no way
+    // for the view to know that the day it drew is incomplete.
+    const broken = 'BEGIN:VEVENT\r\nUID:broken\r\nSUMMARY:broken\r\nEND:VEVENT'
+    const budget = newExpansionBudget()
+    const events = parseEvents(
+      calendar(broken, vevent('good', '20260302T090000Z')),
+      href,
+      undefined,
+      budget
+    )
+
+    expect(events.map((e) => e.title)).toEqual(['good'])
+    expect(budget.unreadable).toBe(1)
+    // Not the same fact as the expansion guards firing, and not reported as if
+    // it were: nothing here was too big to expand.
+    expect(budget.truncated).toBe(false)
+  })
+
+  it('says nothing about a calendar whose skips are all deliberate', () => {
+    // The guard that makes the count worth reading. Everything this loop skips
+    // on purpose leaves by `continue`, so a notice cannot appear on a healthy
+    // calendar - which is what would teach the user to ignore it (#118).
+    const orphan = vevent('orphan', '20260302T090000Z', 'RECURRENCE-ID:20260302T090000Z\r\n')
+    const noTimeStart =
+      'BEGIN:VEVENT\r\nUID:dur\r\nDTSTART;VALUE=DURATION:PT1H\r\n' +
+      'RRULE:FREQ=HOURLY\r\nSUMMARY:nonsense\r\nEND:VEVENT'
+    const budget = newExpansionBudget()
+    parseEvents(
+      calendar(orphan, noTimeStart, vevent('good', '20260302T090000Z')),
+      href,
+      undefined,
+      budget
+    )
+
+    expect(budget.unreadable).toBe(0)
   })
 
   it('skips an exception that has no series to belong to', () => {

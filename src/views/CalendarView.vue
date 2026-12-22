@@ -201,6 +201,19 @@
       {{ t('Some repeating events are not shown: there were too many to expand.') }}
     </p>
 
+    <!-- A different cause with the same symptom, and so a notice of its own: an
+         object of the collection could not be read at all, so an event that is
+         on the server is on no day of the grid. It cannot say which event -
+         being unreadable is why - but saying nothing left the user looking at a
+         day that is wrong with no way to know (#112). -->
+    <p
+      v-if="eventsUnreadable > 0 || subscriptionsUnreadable > 0"
+      class="truncation-notice"
+      role="status"
+    >
+      {{ t('Some events are not shown: the server sent them in a form that could not be read.') }}
+    </p>
+
     <!-- Failure notice. role="alert" so a screen reader announces it without
          the page being taken over the way alert() takes it over. -->
     <div v-if="failure" class="failure-notice" role="alert">
@@ -340,6 +353,7 @@ const {
   loading,
   error,
   eventsTruncated,
+  eventsUnreadable,
   calendars,
   events,
   activeCalendarHref,
@@ -374,6 +388,7 @@ const {
   subscriptionEvents,
   subscriptionErrors,
   subscriptionsTruncated,
+  subscriptionsUnreadable,
   expandFeedsFor,
   fetchingSubscriptions,
   addSubscription,

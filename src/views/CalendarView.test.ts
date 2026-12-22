@@ -94,6 +94,8 @@ const subscriptionEvents = ref<any[]>([])
 const loading = ref<boolean>(false)
 const eventsTruncated = ref<boolean>(false)
 const subscriptionsTruncated = ref<boolean>(false)
+const eventsUnreadable = ref<number>(0)
+const subscriptionsUnreadable = ref<number>(0)
 const expandFeedsFor = vi.fn()
 const fetchingSubscriptions = ref<Set<string>>(new Set())
 
@@ -129,6 +131,7 @@ vi.mock('@/composables/useCalendar', () => ({
     loading,
     error: viewError,
     eventsTruncated,
+    eventsUnreadable,
     calendars,
     events,
     activeCalendarHref,
@@ -182,6 +185,7 @@ vi.mock('@/composables/useSubscriptions', () => ({
       fetchingSubscriptions,
       ...subCalls,
       subscriptionsTruncated,
+      subscriptionsUnreadable,
       expandFeedsFor
     }
   }
@@ -216,6 +220,8 @@ beforeEach(() => {
   loading.value = false
   eventsTruncated.value = false
   subscriptionsTruncated.value = false
+  eventsUnreadable.value = 0
+  subscriptionsUnreadable.value = 0
   expandFeedsFor.mockClear()
   subscriptions.value = []
   subscriptionErrors.value = {}
@@ -273,6 +279,55 @@ describe('saying that the calendar is incomplete', () => {
     expect(w.find('.truncation-notice').exists()).toBe(true)
 
     eventsTruncated.value = false
+    await nextTick()
+
+    expect(w.find('.truncation-notice').exists()).toBe(false)
+  })
+
+  // The other half of the same silence, with a different cause: the object
+  // could not be read at all, so there is no occurrence to be missing and
+  // nothing was too big to expand. Same symptom, separate sentence (#112).
+  it('says an event could not be read, in words that are not the expansion ones', async () => {
+    const w = mountView()
+    eventsUnreadable.value = 1
+    await nextTick()
+
+    const notice = w.find('.truncation-notice')
+    expect(notice.exists()).toBe(true)
+    expect(notice.text()).toContain('could not be read')
+    expect(notice.text()).not.toContain('too many to expand')
+    expect(notice.attributes('role')).toBe('status')
+  })
+
+  it('says it for a subscribed calendar too', async () => {
+    const w = mountView()
+    subscriptionsUnreadable.value = 2
+    await nextTick()
+
+    expect(w.find('.truncation-notice').text()).toContain('could not be read')
+  })
+
+  it('keeps the two notices apart when both are true', async () => {
+    // Two causes, two sentences: collapsing them would tell the user events
+    // were too many to expand when the server sent one that cannot be parsed.
+    const w = mountView()
+    eventsTruncated.value = true
+    eventsUnreadable.value = 1
+    await nextTick()
+
+    const notices = w.findAll('.truncation-notice')
+    expect(notices).toHaveLength(2)
+    expect(notices[0].text()).toContain('too many to expand')
+    expect(notices[1].text()).toContain('could not be read')
+  })
+
+  it('takes the unreadable notice away once nothing is unreadable', async () => {
+    const w = mountView()
+    eventsUnreadable.value = 1
+    await nextTick()
+    expect(w.find('.truncation-notice').exists()).toBe(true)
+
+    eventsUnreadable.value = 0
     await nextTick()
 
     expect(w.find('.truncation-notice').exists()).toBe(false)

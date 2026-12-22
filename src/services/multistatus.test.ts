@@ -678,7 +678,7 @@ describe('the window fetchEvents expands into', () => {
       )
     )
 
-    const budget = { steps: 100_000, results: 600, truncated: false }
+    const budget = { steps: 100_000, results: 600, truncated: false, unreadable: 0 }
     const events = await client().fetchEvents(CALENDAR, at(45), at(-45), undefined, budget)
 
     expect(events).toHaveLength(600)
