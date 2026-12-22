@@ -28,6 +28,33 @@ const EXPAND_YEARS = 2
 const MAX_STEPS_PER_EVENT = 50_000
 const MAX_OCCURRENCES_PER_EVENT = 500
 
+// Frequencies ordered from the coarsest to the finest, so a BY* part can be
+// told apart from the FREQ it qualifies: a part is restricting only when it
+// names a unit coarser than the frequency's own step.
+const FREQ_RANK: Record<string, number> = {
+  YEARLY: 0,
+  MONTHLY: 1,
+  WEEKLY: 2,
+  DAILY: 3,
+  HOURLY: 4,
+  MINUTELY: 5,
+  SECONDLY: 6
+}
+
+// For each part, the unit it names and how many values that unit can hold, with
+// the universe rounded so the share it keeps is never overstated: a listed month
+// is at least 28 days out of a 366-day year, hence 366/28 rather than 12.
+const RESTRICTING_PARTS: Record<string, { rank: number; universe: number }> = {
+  BYMONTH: { rank: 0, universe: 366 / 28 },
+  BYWEEKNO: { rank: 0, universe: 53 },
+  BYYEARDAY: { rank: 0, universe: 366 },
+  BYMONTHDAY: { rank: 1, universe: 31 },
+  BYDAY: { rank: 2, universe: 7 },
+  BYHOUR: { rank: 3, universe: 24 },
+  BYMINUTE: { rank: 4, universe: 60 },
+  BYSECOND: { rank: 5, universe: 60 }
+}
+
 // The longest a single step of each frequency can be, rounded up where the
 // period is not fixed: a day across a DST change is 25 hours and a month can be
 // 31 days. Rounding up keeps the count below a lower bound on the steps a walk
@@ -41,6 +68,60 @@ const LONGEST_STEP_SECONDS: Record<string, number> = {
   WEEKLY: 7 * 25 * 3600,
   MONTHLY: 31 * 24 * 3600,
   YEARLY: 366 * 24 * 3600
+}
+
+/**
+ * How much of a plain FREQ/INTERVAL walk a rule's BY* parts leave behind, as a
+ * fraction that is never larger than the truth, and `null` when no honest
+ * fraction can be given.
+ *
+ * The count above exists to refuse a series that cannot reach the window, so
+ * everything here leans the same way it does: a figure that is too small makes
+ * the series look nearer and gets it walked, which is only slow. A figure that
+ * is too large would make a series that does arrive look unreachable and delete
+ * it from the calendar, so no part is given a factor unless its floor is known.
+ *
+ * Restricting parts keep a share of the periods and are bounded by the smallest
+ * share they can keep - a listed month is at least 28 days of a 366-day year.
+ * Expanding parts, which is any BY* naming a unit larger than FREQ, only add
+ * steps, so they count as 1. A part this table does not name answers `null` and
+ * the series is walked exactly as before, which is why BYSETPOS - a filter that
+ * can cut a period down to a single occurrence, with no floor worth trusting -
+ * is deliberately absent.
+ */
+function thinningFactor(rule: { freq: string; parts?: Record<string, unknown[]> }): number | null {
+  const parts = rule.parts ?? {}
+  const names = Object.keys(parts)
+  if (!names.length) return 1
+
+  // How fine the frequency is, so that a part can be told from the FREQ it sits
+  // under: BYDAY restricts an hourly rule and expands a weekly one.
+  // Unreachable for the same reason the frequency table's own guard is, and
+  // measured the same way: ical.js refuses the body outright for a FREQ outside
+  // the seven - including a lower-case `daily` - so nothing else reaches here.
+  // Kept as this function's precondition, since a rank of `undefined` would
+  // compare false against every part and quietly treat them all as expanding.
+  const rank = FREQ_RANK[rule.freq]
+  if (rank === undefined) return null
+
+  let factor = 1
+  for (const name of names) {
+    const values = parts[name]
+    // The empty half is unreachable, measured: `BYMONTH=` throws out of ical.js
+    // with 'Could not extract integer from ""' and `BYDAY=` with 'invalid BYDAY
+    // value', so a part that exists has at least one value. It stays because a
+    // zero-length list would make the share zero, and a share of zero bounds
+    // every series at no steps at all - the one direction this function must
+    // never take, since it would walk everything instead of refusing anything.
+    if (!Array.isArray(values) || !values.length) return null
+    const part = RESTRICTING_PARTS[name]
+    if (!part) return null
+    // Named a unit no finer than the frequency itself: it expands the period
+    // instead of restricting it, and expansion only ever adds steps.
+    if (rank <= part.rank) continue
+    factor *= Math.min(1, values.length / part.universe)
+  }
+  return factor
 }
 
 /**
@@ -59,7 +140,9 @@ function stepsBefore(vevent: ICAL.Component, from: ICAL.Time): number | null {
   if (rrules.length !== 1) return null
 
   const rule: any = rrules[0].getFirstValue()
-  if (!rule?.freq || (rule.parts && Object.keys(rule.parts).length > 0)) return null
+  if (!rule?.freq) return null
+  const thinning = thinningFactor(rule)
+  if (thinning === null) return null
 
   const seconds = LONGEST_STEP_SECONDS[rule.freq]
   // Unreachable, measured for #268: ical.js refuses the body outright for any
@@ -86,7 +169,7 @@ function stepsBefore(vevent: ICAL.Component, from: ICAL.Time): number | null {
   // *and* for `INTERVAL=0`, so the value is always 1 or more. They stay as the
   // arithmetic's own precondition - dividing by zero here would make every
   // series look infinitely far away and silently vanish from the grid.
-  return Math.floor(gap / (seconds * Math.max(1, rule.interval || 1)))
+  return Math.floor((gap / (seconds * Math.max(1, rule.interval || 1))) * thinning)
 }
 
 /**

@@ -31,10 +31,17 @@ function feed(count: number, rrule: string, dtstart = '19000101T000000Z'): strin
   )
 }
 
-// A rule dense enough to be hopeless and, because of the BY* part, one the
-// arithmetic shortcut cannot count: the tests that have to make a walk happen
-// use this, since a plain FREQ=MINUTELY is now skipped without walking at all.
-const UNWALKABLE = 'FREQ=MINUTELY;BYMONTH=1'
+// A rule dense enough to be hopeless and one the arithmetic refuses to bound,
+// so the tests that have to make a walk actually happen use this. BYSETPOS is
+// what keeps it unbounded: it can cut a period down to a single occurrence, so
+// there is no floor on what the rule emits and no honest figure to compare
+// against the cap (#112). A plain FREQ=MINUTELY, and since #112 a BY* rule with
+// a floor, are both refused without walking at all.
+const UNWALKABLE = 'FREQ=MINUTELY;BYDAY=MO;BYSETPOS=1'
+
+/** Hopeless in the same way, but with parts the arithmetic can bound from
+ *  below, so it is refused before the iterator is touched. */
+const UNREACHABLE = 'FREQ=MINUTELY;BYMONTH=1'
 
 // Expanding a recurrence is the only unbounded work this app does: a malformed
 // or hostile RRULE walks the iterator until the tab dies. Every limit below is
@@ -140,6 +147,153 @@ describe('the expansion budget', () => {
     // Charged to the shared budget too, or one series would be capped while
     // still starving the rest of the calendar.
     expect(budget.results).toBe(19_500)
+  })
+
+  /**
+   * #112: two series the shortcut could not count emptied the shared budget
+   * between them, and every recurring event parsed after them vanished. The
+   * arithmetic now bounds a BY* rule from below, so a rule that provably cannot
+   * reach the window is refused without a step being spent on it.
+   */
+  it('does not let unreachable BY* series starve the rest of the calendar', () => {
+    const budget = newExpansionBudget()
+    const weekly = vevent('weekly', stamp(daysAgo(30)), 'RRULE:FREQ=WEEKLY\r\n')
+    const events = parseEvents(
+      calendar(
+        vevent('h0', '19000101T000000Z', `RRULE:${UNREACHABLE}\r\n`),
+        vevent('h1', '19000101T000000Z', `RRULE:${UNREACHABLE}\r\n`),
+        weekly
+      ),
+      href,
+      undefined,
+      budget
+    )
+
+    expect(events.some((e) => e.uid.startsWith('weekly'))).toBe(true)
+    // And the two that could not arrive are still reported as a loss, since
+    // they never end: the notice is what tells the day apart from an empty one.
+    expect(budget.truncated).toBe(true)
+  })
+
+  it('refuses an unreachable BY* series without spending a step', () => {
+    const budget = newExpansionBudget()
+    parseEvents(feed(1, UNREACHABLE), href, undefined, budget)
+
+    // Was 50,000 - the whole per-event cap, walked to find nothing.
+    expect(newExpansionBudget().steps - budget.steps).toBe(0)
+  })
+
+  /**
+   * The bound only ever refuses, so the risk it carries is refusing a series
+   * that does arrive - which would delete events from the calendar rather than
+   * slow it down. These are real rules, with the steps each needs to reach the
+   * window measured on ical.js itself: every one of them must still be
+   * expanded. The hourly-on-Mondays rule is the close one at 33,769 steps.
+   */
+  it.each([
+    ['clocks change', '19901028T030000Z', 'FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU'],
+    ['last Friday of the month', '19900126T090000Z', 'FREQ=MONTHLY;BYDAY=-1FR'],
+    ['first of the month', '19900101T090000Z', 'FREQ=MONTHLY;BYMONTHDAY=1'],
+    ['every day in January', '19900101T090000Z', 'FREQ=DAILY;BYMONTH=1'],
+    ['weekdays since 1970', '19700105T090000Z', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'],
+    ['hourly on Mondays', '20000103T000000Z', 'FREQ=HOURLY;BYDAY=MO'],
+    ['every Monday', '20000103T090000Z', 'FREQ=WEEKLY;BYDAY=MO'],
+    ['the 100th day of the year', '20000410T090000Z', 'FREQ=YEARLY;BYYEARDAY=100'],
+    ['two hours a day', '20000103T090000Z', 'FREQ=MINUTELY;BYHOUR=9,10;BYMINUTE=0']
+  ])('still expands a BY* rule that does reach the window (%s)', (_name, dtstart, rrule) => {
+    const budget = newExpansionBudget()
+    const events = parseEvents(
+      calendar(vevent('u', dtstart, `RRULE:${rrule}\r\n`)),
+      href,
+      undefined,
+      budget
+    )
+
+    expect(events.length).toBeGreaterThan(0)
+  })
+
+  it('draws nothing for BYWEEKNO, which ical.js does not expand', () => {
+    // Not caused by the bound and not cured by it: measured on the raw ical.js
+    // iterator, a FREQ=YEARLY;BYWEEKNO=20 rule yields no occurrence at all. The
+    // bound leaves such a rule alone - BYWEEKNO names a unit no finer than
+    // YEARLY, so it counts as expanding - and the emptiness comes from the
+    // library. Pinned so that the day ical.js implements it, this test is what
+    // says so.
+    const budget = newExpansionBudget()
+    const events = parseEvents(
+      calendar(vevent('u', '20000103T090000Z', 'RRULE:FREQ=YEARLY;BYWEEKNO=20\r\n')),
+      href,
+      undefined,
+      budget
+    )
+
+    expect(events).toEqual([])
+  })
+
+  /**
+   * The three margins of the bound, each measured rather than argued, and each
+   * written because a mutant that got the margin wrong survived the tests
+   * above. Dates are relative to the current year so the figures do not drift
+   * out from under the assertions as time passes.
+   */
+  describe('the margins of the BY* bound', () => {
+    /** 1 February, `years` ago. February is the point: it is the short month. */
+    const febYearsAgo = (years: number) => `${new Date().getUTCFullYear() - years}0201T000000Z`
+    const janYearsAgo = (years: number) => `${new Date().getUTCFullYear() - years}0101T090000Z`
+
+    it('bounds a listed month by its shortest length, not by a twelfth', () => {
+      // An hourly rule confined to February, old enough to sit in the gap
+      // between the two figures: a twelfth of the periods would bound it at
+      // ~51,100 and refuse it, while 28 days of 366 bounds it at ~46,900 and
+      // walks it. Measured, the walk arrives - 500 occurrences for 47,301 steps
+      // - so the coarser figure would have deleted a series that is there.
+      const budget = newExpansionBudget()
+      const events = parseEvents(
+        calendar(vevent('u', febYearsAgo(70), 'RRULE:FREQ=HOURLY;BYMONTH=2\r\n')),
+        href,
+        undefined,
+        budget
+      )
+
+      expect(events.length).toBeGreaterThan(0)
+    })
+
+    it('treats a part as expanding when it names the frequency own unit', () => {
+      // BYHOUR under DAILY adds occurrences inside each day, so it cannot thin
+      // the walk and counts as 1. Read the other way round - as one hour in
+      // twenty-four - this rule bounds at ~2,100 instead of ~51,500 and gets
+      // walked for nothing: measured, it needs 53,676 steps and never arrives.
+      const budget = newExpansionBudget()
+      parseEvents(
+        calendar(vevent('u', janYearsAgo(146), 'RRULE:FREQ=DAILY;BYHOUR=9\r\n')),
+        href,
+        undefined,
+        budget
+      )
+
+      expect(newExpansionBudget().steps - budget.steps).toBe(0)
+    })
+
+    it('never lets a part count for more than the whole', () => {
+      // BYMONTHDAY holds 62 values for 31 slots, because a day can be counted
+      // from either end. Without the cap at 1 the share comes out as two
+      // periods for every one, which doubles the bound and refuses this series
+      // at ~64,500 - and measured, it arrives in 33,365 steps.
+      const everyDayFromBothEnds = Array.from({ length: 31 }, (_, i) => i + 1)
+        .concat(Array.from({ length: 31 }, (_, i) => -(i + 1)))
+        .join(',')
+      const budget = newExpansionBudget()
+      const events = parseEvents(
+        calendar(
+          vevent('u', janYearsAgo(91), `RRULE:FREQ=DAILY;BYMONTHDAY=${everyDayFromBothEnds}\r\n`)
+        ),
+        href,
+        undefined,
+        budget
+      )
+
+      expect(events.length).toBeGreaterThan(0)
+    })
   })
 
   it('spends at most 50,000 steps on any one series', () => {
