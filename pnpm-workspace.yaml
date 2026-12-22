@@ -16,3 +16,11 @@ overrides:
   # GHSA-68fv-2mgg-jv7q (event-loop DoS); reached only through the Vue
   # compiler at build time, but there is no reason to keep the hit in `pnpm audit`
   source-map-js: '>=1.2.2'
+  # Dependabot alerts were disabled on this repo until #308, so these two sat
+  # in the lockfile unflagged: minimatch at 9.0.9 and 10.2.6 (ranges
+  # >=7.0.0 <11.0.1 and >=7.4.0 <=11.0.7) and glob at 13.0.7 (>=13.0.5
+  # <=14.0.5), which its own author marks deprecated for exactly this. Neither
+  # reaches the browser - glob arrives through the string-extraction CLI of
+  # vue3-gettext, not its runtime - and `dist/` is byte-identical with them in.
+  minimatch: ^11.0.8
+  glob: ^14.0.6
