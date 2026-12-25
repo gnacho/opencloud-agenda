@@ -19,6 +19,54 @@ updates:
         update-types:
           - minor
           - patch
+      # Majors match nothing above, so each arrives as its own single-package
+      # pull request. #316, #318 and #319 were that: one upgrade of the
+      # @opencloud-eu packages split three ways, while eslint-config and
+      # prettier-config were already on 9.0.0 - so main sat on a mixed tree
+      # and #321 had to be written by hand.
+      #
+      # Groups are evaluated in order and a dependency joins the first group it
+      # matches, so these sit after the catch-all on purpose: minor and patch
+      # keep travelling together in one pull request, only majors split by
+      # family. ocphotos has carried this shape from the start, which is why
+      # gnacho/ocnews#201 was one pull request covering five packages.
+      opencloud-major:
+        patterns:
+          - '@opencloud-eu/*'
+        update-types:
+          - major
+      # #315 is why this one is here. @fullcalendar/vue3 7.2.0 arrived alone
+      # while core and the four plugins stayed on 6.1.22, which put two copies
+      # of CalendarOptions in the tree:
+      #
+      #   src/views/CalendarView.vue(190,34): error TS2322:
+      #   Type 'CalendarOptions' is not assignable to type 'CalendarOptions | undefined'
+      #
+      # Tests and the build passed anyway, so only type-check caught it.
+      #
+      # Grouping does not make that upgrade possible - daygrid, interaction,
+      # list and timegrid have no stable 7.x at all (they stopped at
+      # 7.0.0-rc.0 and their latest tag still points at 6.1.22). What it does
+      # is make the next attempt arrive as one pull request that fails
+      # honestly, instead of one that looks like a routine bump.
+      fullcalendar-major:
+        patterns:
+          - '@fullcalendar/*'
+        update-types:
+          - major
+      # @vitejs/plugin-vue@6.1.2 peers vue at '^3.2.25 || ^3.6.0-rc.15', so the
+      # plugin has to cross a Vue major with the framework.
+      #
+      # vue-tsc is deliberately NOT here despite the name. It peers only
+      # 'typescript: >=5.0.0' and nothing from Vue at all - it ships from
+      # vuejs/language-tools on its own track, currently 3.4.4 against vue
+      # 3.5.48. A 'vue*' pattern would have grouped an unrelated package.
+      vue-major:
+        patterns:
+          - 'vue'
+          - '@vitejs/plugin-vue'
+        update-types:
+          - major
 
   # The class no advisory can reach: an action on a deprecated runtime never
   # produces one. Of nine sibling repos checked today, the only one that had
