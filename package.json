@@ -18,12 +18,12 @@
     "verify:bundle": "node scripts/verify-bundle.mjs"
   },
   "dependencies": {
-    "@fullcalendar/core": "^6.1.22",
+    "@fullcalendar/core": "^7.2.0",
     "@fullcalendar/daygrid": "^6.1.22",
     "@fullcalendar/interaction": "^6.1.22",
     "@fullcalendar/list": "^6.1.22",
     "@fullcalendar/timegrid": "^6.1.22",
-    "@fullcalendar/vue3": "^6.1.22",
+    "@fullcalendar/vue3": "^7.2.0",
     "@opencloud-eu/extension-sdk": "^9.0.0",
     "@opencloud-eu/web-client": "^9.0.0",
     "@opencloud-eu/web-pkg": "^9.0.0",
