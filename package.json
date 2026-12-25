@@ -39,7 +39,7 @@
   "devDependencies": {
     "@opencloud-eu/eslint-config": "^9.0.0",
     "@opencloud-eu/prettier-config": "^9.0.0",
-    "@types/node": "^22.20.8",
+    "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "6.1.2",
     "@vue/test-utils": "^2.6.0",
     "eslint": "^10.17.0",
