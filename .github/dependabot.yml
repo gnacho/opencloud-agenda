@@ -1,0 +1,36 @@
+version: 2
+
+updates:
+  # The larger half of #312: one package.json in production with no version
+  # updates at all. Security updates work without this file, but they only
+  # fire on a published advisory - everything merely out of date is invisible.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      minor-and-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+
+  # The class no advisory can reach: an action on a deprecated runtime never
+  # produces one. Of nine sibling repos checked today, the only one that had
+  # not drifted onto Node 20 was the one with this file.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore(ci)
+    groups:
+      actions:
+        patterns:
+          - '*'
