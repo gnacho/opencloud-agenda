@@ -38,8 +38,8 @@ importers:
         specifier: ^8.3.0
         version: 8.3.0(debug@4.4.3)(node-fetch@3.3.2)(rollup@4.60.1)(typescript@6.0.3)(vite@8.4.4(@types/node@22.20.8)(jiti@2.7.0)(yaml@2.8.3))(vitest@5.1.2(@types/node@22.20.8)(happy-dom@21.0.4)(jsdom@31.3.0)(vite@8.4.4(@types/node@22.20.8)(jiti@2.7.0)(yaml@2.8.3)))(vue-tsc@3.3.11(typescript@6.0.3))(vue@3.5.48(typescript@6.0.3))
       '@opencloud-eu/web-client':
-        specifier: ^8.3.0
-        version: 8.3.0(debug@4.4.3)
+        specifier: ^9.0.0
+        version: 9.0.0(debug@4.4.3)
       '@opencloud-eu/web-pkg':
         specifier: ^8.3.0
         version: 8.3.0(@floating-ui/dom@1.8.1)(@tiptap/extension-code-block@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3))(@tiptap/extensions@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3))(@vue/compiler-sfc@3.5.48)(@vue/devtools-api@8.2.1)(debug@4.4.3)(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.4)(rolldown@1.5.1)(rollup@4.60.1)(typescript@6.0.3)(vite@8.4.4(@types/node@22.20.8)(jiti@2.7.0)(yaml@2.8.3))(vue@3.5.48(typescript@6.0.3))
@@ -398,6 +398,9 @@ packages:
 
   '@opencloud-eu/web-client@8.3.0':
     resolution: {integrity: sha512-SDzsBn/ppjq92IAuZI/zPw49PgLSzzOtuHTjzHTGaeyoWB7oTrixzvSxGSfgwRrZgBveSbiQRRNGtZ5dJ+Clnw==}
+
+  '@opencloud-eu/web-client@9.0.0':
+    resolution: {integrity: sha512-K0Ljo+WmbY4hrh7f/PgMBLd0gyVihabiowKmbUNzT9IHDKTMnyL+prtbCUgtFH4ufLIxXTXyQQ3AgVbS4UEY/g==}
 
   '@opencloud-eu/web-pkg@8.3.0':
     resolution: {integrity: sha512-aeakAgx7O6wE1BQ0nFlRlmZR5YzxxW1W80zfE26oPxbKbYEZBVeYLPiXY/Irf4LRfWxvtxkWSMlZg2mQLpOMhQ==}
@@ -2822,6 +2825,7 @@ packages:
   webdav@5.11.0:
     resolution: {integrity: sha512-DbUS8rHvWse55EiHM0q5q1z3eVRCLWW7Va7mUqA2/JJdQHIew4Op2HTglHkBJDOAVrQeQf0I+REUJkIrYqtL+w==}
     engines: {node: '>=14'}
+    deprecated: 'This version of WebDAV contains critical vulnerabilities: please upgrade to at least 5.12.1'
 
   webidl-conversions@8.0.1:
     resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
@@ -3326,6 +3330,19 @@ snapshots:
       lodash-es: 4.18.1
       uuid: 14.0.3
       webdav: 5.11.0
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - debug
+      - supports-color
+
+  '@opencloud-eu/web-client@9.0.0(debug@4.4.3)':
+    dependencies:
+      '@casl/ability': 7.1.4
+      '@microsoft/fetch-event-source': 2.0.1
+      '@nodable/entities': 3.1.0
+      axios: 1.22.0(debug@4.4.3)
+      fast-xml-parser: 5.12.1
+      lodash-es: 4.18.1
       zod: 4.6.7
     transitivePeerDependencies:
       - debug
