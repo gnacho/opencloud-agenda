@@ -25,7 +25,7 @@
     "@fullcalendar/timegrid": "^6.1.22",
     "@fullcalendar/vue3": "^6.1.22",
     "@opencloud-eu/extension-sdk": "^8.3.0",
-    "@opencloud-eu/web-client": "^8.3.0",
+    "@opencloud-eu/web-client": "^9.0.0",
     "@opencloud-eu/web-pkg": "^8.3.0",
     "ical.js": "^2.2.1",
     "qr-creator": "^1.0.0",
